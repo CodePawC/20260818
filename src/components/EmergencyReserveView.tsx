@@ -1314,7 +1314,7 @@ ${suggestion.actionPlan}
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 gap-3">
+    <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden gap-3">
       
       {/* 1. 顶部 Header 统计卡片与功能定位 */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 border border-slate-800 rounded-md p-3 md:p-3.5 text-white shadow-2xs relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
@@ -2308,7 +2308,7 @@ ${suggestion.actionPlan}
               </div>
             ) : (
               /* =============== 2. 列表表格样式 (List Table View 带实物照片缩略图与分类分组) =============== */
-              <div className="flex-1 overflow-auto relative scrollbar-thin scrollbar-thumb-slate-200">
+              <div className="flex-1 min-h-0 overflow-auto relative scrollbar-thin scrollbar-thumb-slate-200">
                 {filteredInventory.length === 0 ? (
                   <div className="p-12 text-center text-slate-500 my-auto">
                     <Boxes className="w-10 h-10 text-slate-300 mx-auto mb-2" />
@@ -2603,7 +2603,7 @@ ${suggestion.actionPlan}
           {/* View B: 借调用记录与流转日志 */}
           {activeSubTab === 'loans' && (
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-              <div className="flex-1 overflow-auto relative scrollbar-thin scrollbar-thumb-slate-200">
+              <div className="flex-1 min-h-0 overflow-auto relative scrollbar-thin scrollbar-thumb-slate-200">
                 {filteredLoanRecords.length === 0 ? (
                 <div className="p-12 text-center text-slate-500 my-auto flex flex-col items-center justify-center min-h-[320px]">
                   <Boxes className="w-12 h-12 text-slate-300 mx-auto mb-3" />

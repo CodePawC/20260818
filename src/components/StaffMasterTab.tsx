@@ -656,7 +656,7 @@ export const StaffMasterTab: React.FC<StaffMasterTabProps> = ({
       )}
 
       {/* 4. Main Data Table View */}
-      <div className="flex-1 overflow-auto p-4">
+      <div className="flex-1 min-h-0 p-3 flex flex-col overflow-hidden">
         {filteredStaff.length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 p-12 text-center flex flex-col items-center justify-center">
             <Users className="w-12 h-12 text-slate-300 mb-3" />
@@ -691,9 +691,9 @@ export const StaffMasterTab: React.FC<StaffMasterTabProps> = ({
             </div>
           </div>
         ) : (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xs flex-1 min-h-0 overflow-hidden flex flex-col">
             {/* 表格顶部数据统计栏 */}
-            <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-slate-800 flex items-center gap-1.5">
                   <Users className="w-4 h-4 text-indigo-600" />
@@ -705,9 +705,9 @@ export const StaffMasterTab: React.FC<StaffMasterTabProps> = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="flex-1 min-h-0 overflow-auto relative panoramic-scrollbar">
               <table className="w-full text-left text-xs border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold text-[11px] select-none">
                     {!readOnly && (
                       <th className="py-2.5 px-3 w-10 text-center">

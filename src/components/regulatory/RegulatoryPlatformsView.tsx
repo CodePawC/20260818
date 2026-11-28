@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Globe,
   Key,
@@ -34,9 +34,18 @@ import {
   Trash2,
   Sparkles,
   Building2,
-  FileSpreadsheet
+  FileSpreadsheet,
+  ChevronRight,
+  Package,
+  Paperclip
 } from 'lucide-react';
-import { RegulatoryPlatform, RegulatoryDocument, PlatformAccessLog } from '../../types/regulatoryPlatformTypes';
+import {
+  RegulatoryPlatform,
+  RegulatoryDocument,
+  PlatformAccessLog,
+  MailingTrackingInfo,
+  RegulatoryWebNewsResult
+} from '../../types/regulatoryPlatformTypes';
 import {
   getStoredPlatforms,
   saveStoredPlatforms,
@@ -48,6 +57,7 @@ import {
 import { NewPlatformLogModal } from './NewPlatformLogModal';
 import { NewPlatformDocModal } from './NewPlatformDocModal';
 import { NewPlatformUnitModal } from './NewPlatformUnitModal';
+import { PlatformDetailView } from './PlatformDetailView';
 
 type SubTab = 'platforms' | 'documents' | 'logs';
 type DisplayMode = 'table' | 'cards';
@@ -56,6 +66,9 @@ export const RegulatoryPlatformsView: React.FC = () => {
   const [platforms, setPlatforms] = useState<RegulatoryPlatform[]>(() => getStoredPlatforms());
   const [documents, setDocuments] = useState<RegulatoryDocument[]>(() => getStoredDocs());
   const [logs, setLogs] = useState<PlatformAccessLog[]>(() => getStoredLogs());
+
+  const [selectedPlatformId, setSelectedPlatformId] = useState<number | null>(null);
+  const [cachedNewsByPlatform, setCachedNewsByPlatform] = useState<Record<number, RegulatoryWebNewsResult>>({});
 
   const [activeSubTab, setActiveSubTab] = useState<SubTab>('platforms');
   const [displayMode, setDisplayMode] = useState<DisplayMode>('table'); // Table view is default for executive ledger clarity
@@ -74,13 +87,58 @@ export const RegulatoryPlatformsView: React.FC = () => {
   const [isDocModalOpen, setIsDocModalOpen] = useState<boolean>(false);
   const [isUnitModalOpen, setIsUnitModalOpen] = useState<boolean>(false);
   const [selectedPlatformForModal, setSelectedPlatformForModal] = useState<number | undefined>(undefined);
+  const [defaultLogMailingMode, setDefaultLogMailingMode] = useState<boolean>(false);
+  const [defaultDocCategoryForModal, setDefaultDocCategoryForModal] = useState<RegulatoryDocument['docCategory']>('许可证照');
   const [editingPlatform, setEditingPlatform] = useState<RegulatoryPlatform | null>(null);
-
-  // Expanded row details for remarks
-  const [expandedRowId, setExpandedRowId] = useState<number | null>(null);
+  const [confirmDeleteUnitId, setConfirmDeleteUnitId] = useState<number | null>(null);
 
   // Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const persistRegulatoryState = useCallback(
+    (nextPlatforms: RegulatoryPlatform[], nextDocs: RegulatoryDocument[], nextLogs: PlatformAccessLog[]) => {
+      saveStoredPlatforms(nextPlatforms);
+      saveStoredDocs(nextDocs);
+      saveStoredLogs(nextLogs);
+      fetch('/api/regulatory/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platforms: nextPlatforms,
+          documents: nextDocs,
+          logs: nextLogs
+        })
+      }).catch(() => {});
+    },
+    []
+  );
+
+  // Hydrate persisted regulatory state from server on mount
+  useEffect(() => {
+    let active = true;
+    fetch('/api/regulatory/state')
+      .then(r => (r.ok ? r.json() : null))
+      .then(payload => {
+        if (!active || !payload?.success || !payload?.data) return;
+        const { platforms: srvPlatforms, documents: srvDocs, logs: srvLogs } = payload.data;
+        if (Array.isArray(srvPlatforms) && srvPlatforms.length > 0) {
+          setPlatforms(srvPlatforms);
+          saveStoredPlatforms(srvPlatforms);
+        }
+        if (Array.isArray(srvDocs)) {
+          setDocuments(srvDocs);
+          saveStoredDocs(srvDocs);
+        }
+        if (Array.isArray(srvLogs)) {
+          setLogs(srvLogs);
+          saveStoredLogs(srvLogs);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -129,47 +187,74 @@ export const RegulatoryPlatformsView: React.FC = () => {
       showToast(`新档案单位【${platformData.platformName}】已录入入库！`);
     }
     setPlatforms(updated);
-    saveStoredPlatforms(updated);
+    persistRegulatoryState(updated, documents, logs);
     setEditingPlatform(null);
   };
 
-  const handleDeleteUnit = (id: number, name: string) => {
-    if (window.confirm(`确认要删除监管档案单位【${name}】及其关联凭据吗？此操作不可逆。`)) {
-      const updated = platforms.filter(p => p.id !== id);
-      setPlatforms(updated);
-      saveStoredPlatforms(updated);
-      showToast(`已删除档案单位【${name}】`);
+  const handleConfirmDeleteUnit = (id: number, name: string) => {
+    const updated = platforms.filter(p => p.id !== id);
+    setPlatforms(updated);
+    persistRegulatoryState(updated, documents, logs);
+    setConfirmDeleteUnitId(null);
+    if (selectedPlatformId === id) {
+      setSelectedPlatformId(null);
     }
+    showToast(`已删除档案单位【${name}】`);
   };
 
-  // Add Log handler
-  const handleSaveLog = (newLog: PlatformAccessLog) => {
-    const updated = [newLog, ...logs];
-    setLogs(updated);
-    saveStoredLogs(updated);
+  // Add Log handler (supports automatic sync of paper-submission copies into Document Archive)
+  const handleSaveLog = (newLog: PlatformAccessLog, syncedDocs?: RegulatoryDocument[]) => {
+    const updatedLogs = [newLog, ...logs];
+    const updatedDocs = syncedDocs && syncedDocs.length > 0 ? [...syncedDocs, ...documents] : documents;
 
     const updatedPlatforms = platforms.map(p => {
       if (p.id === newLog.platformId) {
         return {
           ...p,
           lastLoginDate: newLog.accessTime.split(' ')[0],
-          totalLogins: (p.totalLogins || 0) + 1
+          totalLogins: (p.totalLogins || 0) + 1,
+          docCount: (p.docCount || 0) + (syncedDocs?.length || 0)
         };
       }
       return p;
     });
-    setPlatforms(updatedPlatforms);
-    saveStoredPlatforms(updatedPlatforms);
 
-    showToast('登录与经办记录保存成功！');
+    setLogs(updatedLogs);
+    setDocuments(updatedDocs);
+    setPlatforms(updatedPlatforms);
+    persistRegulatoryState(updatedPlatforms, updatedDocs, updatedLogs);
+
+    showToast(
+      syncedDocs && syncedDocs.length > 0
+        ? `经办事件已保存，并将 ${syncedDocs.length} 份留存材料同步归档！`
+        : '申报与经办记录保存成功！'
+    );
+  };
+
+  // Update mailing status on a specific filing log
+  const handleUpdateLogMailingStatus = (
+    logId: string,
+    nextMailingStatus: MailingTrackingInfo['mailingStatus']
+  ) => {
+    const updatedLogs = logs.map(log => {
+      if (log.id !== logId || !log.mailingInfo) return log;
+      return {
+        ...log,
+        status: nextMailingStatus === '审批通过' ? ('办理完成' as const) : log.status,
+        mailingInfo: {
+          ...log.mailingInfo,
+          mailingStatus: nextMailingStatus
+        }
+      };
+    });
+    setLogs(updatedLogs);
+    persistRegulatoryState(platforms, documents, updatedLogs);
+    showToast(`纸质材料邮寄进度已更新为「${nextMailingStatus}」`);
   };
 
   // Add Doc handler
   const handleSaveDoc = (newDoc: RegulatoryDocument) => {
-    const updated = [newDoc, ...documents];
-    setDocuments(updated);
-    saveStoredDocs(updated);
-
+    const updatedDocs = [newDoc, ...documents];
     const updatedPlatforms = platforms.map(p => {
       if (p.id === newDoc.platformId) {
         return {
@@ -179,20 +264,45 @@ export const RegulatoryPlatformsView: React.FC = () => {
       }
       return p;
     });
-    setPlatforms(updatedPlatforms);
-    saveStoredPlatforms(updatedPlatforms);
 
-    showToast(`公文《${newDoc.docTitle}》已归档入库！`);
+    setDocuments(updatedDocs);
+    setPlatforms(updatedPlatforms);
+    persistRegulatoryState(updatedPlatforms, updatedDocs, logs);
+
+    showToast(`文件《${newDoc.docTitle}》已归档入库！`);
+  };
+
+  // Delete Doc handler
+  const handleDeleteDoc = (docId: string) => {
+    const targetDoc = documents.find(d => d.id === docId);
+    const updatedDocs = documents.filter(d => d.id !== docId);
+    const updatedPlatforms = targetDoc
+      ? platforms.map(p =>
+          p.id === targetDoc.platformId
+            ? { ...p, docCount: Math.max(0, (p.docCount || 1) - 1) }
+            : p
+        )
+      : platforms;
+
+    setDocuments(updatedDocs);
+    setPlatforms(updatedPlatforms);
+    persistRegulatoryState(updatedPlatforms, updatedDocs, logs);
+    showToast('已删除该归档文件记录');
   };
 
   // Modal open helpers
-  const handleOpenLogModal = (platId?: number) => {
+  const handleOpenLogModal = (platId?: number, mailingMode: boolean = false) => {
     setSelectedPlatformForModal(platId);
+    setDefaultLogMailingMode(mailingMode);
     setIsLogModalOpen(true);
   };
 
-  const handleOpenDocModal = (platId?: number) => {
+  const handleOpenDocModal = (
+    platId?: number,
+    docCategory: RegulatoryDocument['docCategory'] = '许可证照'
+  ) => {
     setSelectedPlatformForModal(platId);
+    setDefaultDocCategoryForModal(docCategory);
     setIsDocModalOpen(true);
   };
 
@@ -205,6 +315,16 @@ export const RegulatoryPlatformsView: React.FC = () => {
     setEditingPlatform(plat);
     setIsUnitModalOpen(true);
   };
+
+  const handleCacheNews = useCallback((platId: number, result: RegulatoryWebNewsResult) => {
+    setCachedNewsByPlatform(prev => ({
+      ...prev,
+      [platId]: result
+    }));
+  }, []);
+
+  const activeDetailPlatform =
+    selectedPlatformId !== null ? platforms.find(p => p.id === selectedPlatformId) || null : null;
 
   // Export to CSV
   const handleExportCSV = () => {
@@ -291,6 +411,23 @@ export const RegulatoryPlatformsView: React.FC = () => {
         </div>
       )}
 
+      {activeDetailPlatform ? (
+        <PlatformDetailView
+          platform={activeDetailPlatform}
+          documents={documents.filter(d => d.platformId === activeDetailPlatform.id)}
+          logs={logs.filter(l => l.platformId === activeDetailPlatform.id)}
+          cachedNews={cachedNewsByPlatform[activeDetailPlatform.id] || null}
+          onCacheNews={handleCacheNews}
+          onBack={() => setSelectedPlatformId(null)}
+          onEditPlatform={handleOpenEditUnitModal}
+          onOpenNewLog={(platId, mailingMode) => handleOpenLogModal(platId, mailingMode)}
+          onOpenNewDoc={(platId, cat) => handleOpenDocModal(platId, cat)}
+          onUpdateLogMailingStatus={handleUpdateLogMailingStatus}
+          onDeleteDoc={handleDeleteDoc}
+          onToast={showToast}
+        />
+      ) : (
+        <>
       {/* Top Banner / Hero Overview */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 rounded-2xl p-6 text-white shadow-xl relative overflow-hidden">
         <div className="absolute right-0 top-0 bottom-0 w-1/3 opacity-10 pointer-events-none flex items-center justify-center">
@@ -551,9 +688,9 @@ export const RegulatoryPlatformsView: React.FC = () => {
           {/* 1. TABLE VIEW (DEFAULT & DIRECT MATCH TO ADMINISTRATIVE DATA) */}
           {displayMode === 'table' ? (
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-              <div className="overflow-x-auto">
+              <div className="max-h-[calc(100vh-300px)] min-h-[280px] overflow-auto relative panoramic-scrollbar">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-800 text-white font-semibold tracking-wider text-[11px]">
+                  <thead className="sticky top-0 z-10 bg-slate-800 text-white font-semibold tracking-wider text-[11px] shadow-2xs">
                     <tr>
                       <th className="py-3 px-3 w-12 text-center">ID</th>
                       <th className="py-3 px-3 min-w-[150px]">隶属机关</th>
@@ -564,13 +701,12 @@ export const RegulatoryPlatformsView: React.FC = () => {
                       <th className="py-3 px-3 min-w-[130px]">登录密码</th>
                       <th className="py-3 px-3 min-w-[140px]">链接与直通</th>
                       <th className="py-3 px-4 min-w-[240px]">备注 / 办事指南</th>
-                      <th className="py-3 px-3 min-w-[120px] text-center sticky right-0 bg-slate-800 shadow-l">经办操作</th>
+                      <th className="py-3 px-3 min-w-[120px] text-center sticky right-0 z-20 bg-slate-800 shadow-l">经办操作</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 bg-white">
                     {filteredPlatforms.map((plat, idx) => {
                       const isPwdVisible = !!visiblePasswords[plat.id];
-                      const isExpanded = expandedRowId === plat.id;
                       const hasMailingInfo = plat.remarks && (plat.remarks.includes('邮寄') || plat.remarks.includes('0531') || plat.remarks.includes('窗口'));
 
                       return (
@@ -625,16 +761,24 @@ export const RegulatoryPlatformsView: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* 5. 平台名称 */}
+                          {/* 5. 平台名称 (Click to enter detail view) */}
                           <td className="py-3 px-4">
-                            <div className="font-bold text-slate-900 leading-snug">
-                              {plat.platformName}
-                            </div>
-                            <div className="flex items-center space-x-2 mt-1 text-[11px] text-slate-400">
-                              <span>公文: <strong className="text-slate-600">{documents.filter(d => d.platformId === plat.id).length}</strong></span>
-                              <span>·</span>
-                              <span>登录: <strong className="text-slate-600">{logs.filter(l => l.platformId === plat.id).length}</strong>次</span>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPlatformId(plat.id)}
+                              className="text-left group block w-full"
+                              title="点击进入该平台二层档案详情、纸质留存库与全网监管动态"
+                            >
+                              <div className="font-bold text-slate-900 group-hover:text-blue-700 leading-snug inline-flex items-center space-x-1 transition-colors">
+                                <span>{plat.platformName}</span>
+                                <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+                              </div>
+                              <div className="flex items-center space-x-2 mt-1 text-[11px] text-slate-400">
+                                <span>公文/留存: <strong className="text-slate-600">{documents.filter(d => d.platformId === plat.id).length}</strong></span>
+                                <span>·</span>
+                                <span>经办: <strong className="text-slate-600">{logs.filter(l => l.platformId === plat.id).length}</strong>次</span>
+                              </div>
+                            </button>
                           </td>
 
                           {/* 6. 用户名 */}
@@ -758,27 +902,41 @@ export const RegulatoryPlatformsView: React.FC = () => {
                           {/* 10. 经办操作 (Sticky Column) */}
                           <td className="py-3 px-3 text-center whitespace-nowrap sticky right-0 bg-white/95 backdrop-blur-xs shadow-l">
                             <div className="flex items-center justify-center space-x-1.5">
-                              {/* 登记登录 */}
+                              {/* 进入下一层详情与动态 */}
                               <button
-                                onClick={() => handleOpenLogModal(plat.id)}
-                                className="px-2 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded text-[11px] font-semibold flex items-center space-x-0.5 transition-colors"
-                                title="登记本次登录经办事项"
+                                type="button"
+                                onClick={() => setSelectedPlatformId(plat.id)}
+                                className="px-2 py-1 bg-slate-900 text-white hover:bg-slate-800 rounded text-[11px] font-semibold flex items-center space-x-0.5 transition-colors whitespace-nowrap"
+                                title="进入该监管平台二层详情、文件库与全网动态"
+                              >
+                                <span>进入详情</span>
+                                <ChevronRight className="w-3 h-3" />
+                              </button>
+
+                              {/* 登记申报与邮寄 */}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenLogModal(plat.id, hasMailingInfo)}
+                                className="px-2 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded text-[11px] font-semibold flex items-center space-x-0.5 transition-colors whitespace-nowrap"
+                                title="登记申报事件与纸质材料邮寄留存"
                               >
                                 <Clock className="w-3 h-3" />
-                                <span>登门记录</span>
+                                <span>申报/邮寄</span>
                               </button>
 
                               {/* 归档公文 */}
                               <button
-                                onClick={() => handleOpenDocModal(plat.id)}
+                                type="button"
+                                onClick={() => handleOpenDocModal(plat.id, '纸质申报留存件')}
                                 className="p-1 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded transition-colors"
-                                title="归档该机构下发公文/证书"
+                                title="上传留存材料或部门公文"
                               >
                                 <FolderOpen className="w-3.5 h-3.5" />
                               </button>
 
                               {/* 编辑档案单位 */}
                               <button
+                                type="button"
                                 onClick={() => handleOpenEditUnitModal(plat)}
                                 className="p-1 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded transition-colors"
                                 title="修改单位信息与账号密码"
@@ -786,14 +944,34 @@ export const RegulatoryPlatformsView: React.FC = () => {
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
 
-                              {/* 删除 */}
-                              <button
-                                onClick={() => handleDeleteUnit(plat.id, plat.platformName)}
-                                className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors"
-                                title="删除档案单位"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {/* 内联删除确认 */}
+                              {confirmDeleteUnitId === plat.id ? (
+                                <div className="inline-flex items-center space-x-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleConfirmDeleteUnit(plat.id, plat.platformName)}
+                                    className="px-1.5 py-0.5 bg-rose-600 text-white rounded text-[10px] font-semibold"
+                                  >
+                                    确认删
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteUnitId(null)}
+                                    className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px]"
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteUnitId(plat.id)}
+                                  className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors"
+                                  title="删除档案单位"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -855,11 +1033,18 @@ export const RegulatoryPlatformsView: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Platform Title */}
+                      {/* Platform Title (Clickable to drill down) */}
                       <div className="mt-3">
-                        <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
-                          <span>{plat.platformName}</span>
-                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPlatformId(plat.id)}
+                          className="text-left group w-full"
+                        >
+                          <h3 className="text-base font-bold text-slate-900 group-hover:text-blue-700 flex items-center space-x-1.5 transition-colors">
+                            <span>{plat.platformName}</span>
+                            <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+                          </h3>
+                        </button>
                         {plat.managingAuthority && (
                           <p className="text-xs text-slate-500 mt-0.5 flex items-center space-x-1">
                             <Building className="w-3.5 h-3.5 text-slate-400" />
@@ -993,26 +1178,28 @@ export const RegulatoryPlatformsView: React.FC = () => {
                     </div>
 
                     {/* Card Footer: Metadata & Quick Actions */}
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                       <div className="flex items-center space-x-3">
-                        <span>已归档公文: <strong className="text-slate-700">{relatedDocs.length}</strong></span>
+                        <span>归档公文: <strong className="text-slate-700">{relatedDocs.length}</strong></span>
                         <span>经办记录: <strong className="text-slate-700">{relatedLogs.length}</strong></span>
                       </div>
 
-                      <div className="flex items-center space-x-2">
+                      <div className="flex items-center space-x-1.5">
                         <button
-                          onClick={() => handleOpenLogModal(plat.id)}
-                          className="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-md font-medium text-xs flex items-center space-x-1 transition-colors"
+                          type="button"
+                          onClick={() => setSelectedPlatformId(plat.id)}
+                          className="px-2.5 py-1 bg-slate-900 text-white hover:bg-slate-800 rounded-md font-semibold text-xs flex items-center space-x-1 transition-colors whitespace-nowrap"
                         >
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>记录本次登录</span>
+                          <span>进入档案详情</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => handleOpenDocModal(plat.id)}
-                          className="px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-md font-medium text-xs flex items-center space-x-1 transition-colors"
+                          type="button"
+                          onClick={() => handleOpenLogModal(plat.id, Boolean(plat.remarks?.includes('邮寄')))}
+                          className="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-md font-medium text-xs flex items-center space-x-1 transition-colors whitespace-nowrap"
                         >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>归档文件</span>
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>申报/邮寄</span>
                         </button>
                       </div>
                     </div>
@@ -1038,6 +1225,7 @@ export const RegulatoryPlatformsView: React.FC = () => {
               </span>
               {[
                 { id: 'all', label: '全部公文' },
+                { id: '纸质申报留存件', label: '纸质申报留存件' },
                 { id: '许可证照', label: '许可证照' },
                 { id: '批复批文', label: '批复批文' },
                 { id: '检验报告', label: '检验报告' },
@@ -1135,20 +1323,39 @@ export const RegulatoryPlatformsView: React.FC = () => {
 
                   {/* Doc Actions */}
                   <div className="flex items-center space-x-2 self-end md:self-center shrink-0">
-                    <button
-                      onClick={() => showToast(`已启动公文《${doc.docTitle}》(${doc.fileSize}) 下载`)}
-                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium flex items-center space-x-1.5 transition-colors"
-                    >
-                      <Download className="w-3.5 h-3.5 text-slate-500" />
-                      <span>下载文件 ({doc.fileSize})</span>
-                    </button>
-                    <button
-                      onClick={() => showToast(`已生成公文查阅凭证: ${doc.docNumber}`)}
-                      className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-colors"
-                    >
-                      <span>在线查阅</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
+                    {doc.attachment?.url ? (
+                      <>
+                        <a
+                          href={`${doc.attachment.url}${doc.attachment.url.includes('?') ? '&' : '?'}download=1`}
+                          download={doc.attachment.fileName}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium flex items-center space-x-1.5 transition-colors whitespace-nowrap"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500" />
+                          <span>下载原件 ({doc.fileSize})</span>
+                        </a>
+                        {matchedPlat && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPlatformId(matchedPlat.id)}
+                            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-colors whitespace-nowrap"
+                          >
+                            <span>进平台查阅</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      matchedPlat && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPlatformId(matchedPlat.id)}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center space-x-1 transition-colors whitespace-nowrap"
+                        >
+                          <span>进入平台档案</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
               );
@@ -1201,9 +1408,9 @@ export const RegulatoryPlatformsView: React.FC = () => {
 
           {/* Logs Table */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-            <div className="overflow-x-auto">
+            <div className="max-h-[calc(100vh-300px)] min-h-[280px] overflow-auto relative panoramic-scrollbar">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-800 text-white font-semibold uppercase tracking-wider text-[11px]">
+                <thead className="sticky top-0 z-10 bg-slate-800 text-white font-semibold uppercase tracking-wider text-[11px] shadow-2xs">
                   <tr>
                     <th className="py-3 px-4">登录时间与经办人</th>
                     <th className="py-3 px-4">经办监管平台</th>
@@ -1231,7 +1438,15 @@ export const RegulatoryPlatformsView: React.FC = () => {
                         </td>
 
                         <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{log.platformName}</div>
+                          <button
+                            type="button"
+                            onClick={() => matchedPlat && setSelectedPlatformId(matchedPlat.id)}
+                            className="text-left group"
+                          >
+                            <div className="font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
+                              {log.platformName}
+                            </div>
+                          </button>
                           {matchedPlat && (
                             <div className="text-[11px] text-slate-500 mt-0.5">
                               {matchedPlat.managingAuthority || matchedPlat.superiorMinistry}
@@ -1249,6 +1464,24 @@ export const RegulatoryPlatformsView: React.FC = () => {
                           <p className="text-slate-700 leading-relaxed font-medium">
                             {log.businessSummary}
                           </p>
+                          {log.mailingInfo?.requiresMailing && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-medium">
+                                <Package className="w-3 h-3" />
+                                <span>
+                                  {log.mailingInfo.courierCompany}
+                                  {log.mailingInfo.trackingNumber ? ` ${log.mailingInfo.trackingNumber}` : ''}
+                                  · {log.mailingInfo.mailingStatus}
+                                </span>
+                              </span>
+                            </div>
+                          )}
+                          {log.attachments && log.attachments.length > 0 && (
+                            <div className="mt-1 text-[11px] text-blue-700 inline-flex items-center space-x-1">
+                              <Paperclip className="w-3 h-3" />
+                              <span>已留存电子扫描件 {log.attachments.length} 份</span>
+                            </div>
+                          )}
                           {log.remarks && (
                             <p className="text-[11px] text-amber-700 mt-1 bg-amber-50/80 px-2 py-0.5 rounded border border-amber-200/50">
                               备忘: {log.remarks}
@@ -1301,6 +1534,8 @@ export const RegulatoryPlatformsView: React.FC = () => {
           </div>
         </div>
       )}
+        </>
+      )}
 
       {/* New / Edit Unit Modal */}
       <NewPlatformUnitModal
@@ -1320,6 +1555,7 @@ export const RegulatoryPlatformsView: React.FC = () => {
         onClose={() => setIsLogModalOpen(false)}
         platforms={platforms}
         defaultPlatformId={selectedPlatformForModal}
+        defaultMailingMode={defaultLogMailingMode}
         onSaveLog={handleSaveLog}
       />
 
@@ -1329,6 +1565,7 @@ export const RegulatoryPlatformsView: React.FC = () => {
         onClose={() => setIsDocModalOpen(false)}
         platforms={platforms}
         defaultPlatformId={selectedPlatformForModal}
+        defaultCategory={defaultDocCategoryForModal}
         onSaveDoc={handleSaveDoc}
       />
     </div>

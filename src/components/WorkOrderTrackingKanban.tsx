@@ -276,12 +276,12 @@ export const WorkOrderTrackingKanban: React.FC<WorkOrderTrackingKanbanProps> = (
                                   : 'bg-blue-600 text-white'
                               }`}
                             >
-                              {order.priority.slice(0, 2)}
+                              {(order.priority || 'P3_STANDARD').slice(0, 2)}
                             </span>
                             <span className="font-mono text-2xs font-bold text-slate-700 shrink-0">
                               {order.id}
                             </span>
-                            {(order.source === 'caoliao' || order.id.startsWith('WO-CL-')) && (
+                            {(order.source === 'caoliao' || String(order.id || '').startsWith('WO-CL-')) && (
                               <span className="px-1 py-0.2 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 flex items-center gap-0.5" title="草料微信扫码报修">
                                 <QrCode className="w-2.5 h-2.5" />
                                 <span>草料</span>
@@ -332,6 +332,12 @@ export const WorkOrderTrackingKanban: React.FC<WorkOrderTrackingKanbanProps> = (
                         <p className="text-2xs text-slate-600 line-clamp-1 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100/80">
                           {order.faultDescription}
                         </p>
+
+                        {Array.isArray(order.followupCaoliaoRecordNos) && order.followupCaoliaoRecordNos.length > 0 && (
+                          <div className="text-[11px] font-mono tabular-nums text-emerald-700 font-semibold truncate">
+                            草料 {order.caoliaoRecordNo || order.id} → 维保 {order.followupCaoliaoRecordNos.join('/')} · {order.totalDowntimeHours}h
+                          </div>
+                        )}
 
                         {/* Row 4: Status / Engineer + Discussion + Action button */}
                         <div className="pt-1 border-t border-slate-100 flex items-center justify-between gap-1 text-2xs">

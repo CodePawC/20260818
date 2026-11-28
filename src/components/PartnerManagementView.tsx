@@ -442,16 +442,17 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
 
       {/* 3. Partners Content Area: Grid or Table with Single-Screen Layout & Pagination */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-slate-50/50 rounded-xl border border-slate-200">
-        <div className="flex-1 min-h-0 overflow-y-auto p-3">
-          {filteredPartnersWithStats.length === 0 ? (
+        {filteredPartnersWithStats.length === 0 ? (
+          <div className="flex-1 min-h-0 overflow-y-auto p-3">
             <div className="bg-white rounded-lg border border-slate-200 p-12 text-center text-slate-400 space-y-3">
               <Building2 className="w-12 h-12 text-slate-300 mx-auto" />
               <div className="text-sm font-semibold text-slate-600">未找到符合筛选条件的往来单位</div>
               <p className="text-xs text-slate-400">可尝试调整检索关键词，或点击右上角登记新往来单位。</p>
             </div>
-          ) : viewMode === 'grid' ? (
-            
-            /* GRID VIEW */
+          </div>
+        ) : viewMode === 'grid' ? (
+          <div className="flex-1 min-h-0 overflow-y-auto p-3">
+            {/* GRID VIEW */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-2">
               {paginatedPartners.map(({ partner, managedEquipmentCount, activeFaultEquipmentCount, maintenanceEquipmentCount, totalRepairsCount, totalRepairCost, lastServiceDate }) => {
                 const meta = getTypeMeta(partner.type);
@@ -586,13 +587,12 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
 
                 </div>
               );
-            })}
+              })}
+            </div>
           </div>
-
         ) : (
-
           /* TABLE VIEW */
-          <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-auto relative bg-white panoramic-scrollbar">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 bg-slate-50 z-10 shadow-2xs">
                 <tr className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
@@ -696,7 +696,6 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
             </table>
           </div>
         )}
-        </div>
 
         {/* 固定底部单屏分页栏 */}
         <Pagination

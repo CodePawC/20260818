@@ -202,3 +202,112 @@ export function exportEquipmentToCSV(
     fileName,
   };
 }
+
+/**
+ * 导出用于草料二维码【批量生码】的专用 CSV/Excel 模板
+ * 包含码名称、系统设备ID、出厂编号、安装手术间、初/中/高滤网规格、更换周期及直达扫码换网链接
+ */
+export function exportCaoliaoBatchQrCSV(
+  equipmentList: MedicalEquipment[],
+  options: ExportCsvOptions & { originUrl?: string } = {}
+): ExportResult {
+  if (!equipmentList || equipmentList.length === 0) {
+    return {
+      success: false,
+      count: 0,
+      totalAmount: 0,
+      fileName: '',
+    };
+  }
+
+  const baseOrigin = options.originUrl || (typeof window !== 'undefined' ? window.location.origin : 'https://hospital-ems.local');
+
+  const columns: { header: string; getValue: (item: MedicalEquipment, index: number) => string | number }[] = [
+    { header: '序号', getValue: (_, idx) => idx + 1 },
+    { header: '码名称', getValue: (i) => i.caoliaoCodeName || `${i.department}-${i.name}` },
+    { header: '系统设备ID', getValue: (i) => i.id },
+    { header: '资产编号', getValue: (i) => i.assetNo || `ZC-${i.id}` },
+    { header: '设备属性分类', getValue: (i) => i.assetCategoryType === 'non_medical_special' ? '非医特殊设备' : '医疗器械' },
+    {
+      header: '机组层级角色',
+      getValue: (i) => {
+        const role = i.laminarFilterConfig?.unitRole;
+        if (role === 'fresh_air') return '新风机组 (MAU)';
+        if (role === 'circulating') return '循环机组 (RCU)';
+        if (role === 'room_terminal') return '手术室末端 (HEPA)';
+        return i.specialTag || '层流净化设备';
+      }
+    },
+    { header: '上级关联机组', getValue: (i) => i.laminarFilterConfig?.upstreamUnitId || '-' },
+    {
+      header: '覆盖手术间范围',
+      getValue: (i) =>
+        (i.laminarFilterConfig?.servedRoomNames && i.laminarFilterConfig.servedRoomNames.length > 0)
+          ? i.laminarFilterConfig.servedRoomNames.join('、')
+          : (i.laminarFilterConfig?.roomName || i.usageLocation || i.location || '')
+    },
+    { header: '洁净等级', getValue: (i) => i.laminarFilterConfig?.cleanlinessGrade || '-' },
+    { header: '使用科室', getValue: (i) => i.department || '' },
+    { header: '具体安装位置', getValue: (i) => i.location || '' },
+    { header: '设备型号', getValue: (i) => i.model || '' },
+    { header: '出厂编号(SN)', getValue: (i) => i.sn || '' },
+    { header: '草料活码ID(code_id)', getValue: (i) => i.codeId || `COD-${i.id}` },
+    { header: '初效滤网规格(G4)', getValue: (i) => (i.laminarFilterConfig?.coarse && i.laminarFilterConfig.coarse.enabled !== false) ? `${i.laminarFilterConfig.coarse.gradeCode} ${i.laminarFilterConfig.coarse.specModel} (${i.laminarFilterConfig.coarse.quantity}片)` : '未配置(由上级/其他机组承担)' },
+    { header: '初效更换周期(月)', getValue: (i) => (i.laminarFilterConfig?.coarse && i.laminarFilterConfig.coarse.enabled !== false) ? i.laminarFilterConfig.coarse.cycleMonths : '' },
+    { header: '初效上次更换日', getValue: (i) => (i.laminarFilterConfig?.coarse && i.laminarFilterConfig.coarse.enabled !== false) ? (i.laminarFilterConfig.coarse.lastReplacedDate || '') : '' },
+    { header: '初效下次到期日', getValue: (i) => (i.laminarFilterConfig?.coarse && i.laminarFilterConfig.coarse.enabled !== false) ? (i.laminarFilterConfig.coarse.nextDueDate || '') : '' },
+    { header: '中效滤网规格(F8)', getValue: (i) => (i.laminarFilterConfig?.medium && i.laminarFilterConfig.medium.enabled !== false) ? `${i.laminarFilterConfig.medium.gradeCode} ${i.laminarFilterConfig.medium.specModel} (${i.laminarFilterConfig.medium.quantity}只)` : '未配置(由上级/其他机组承担)' },
+    { header: '中效更换周期(月)', getValue: (i) => (i.laminarFilterConfig?.medium && i.laminarFilterConfig.medium.enabled !== false) ? i.laminarFilterConfig.medium.cycleMonths : '' },
+    { header: '中效上次更换日', getValue: (i) => (i.laminarFilterConfig?.medium && i.laminarFilterConfig.medium.enabled !== false) ? (i.laminarFilterConfig.medium.lastReplacedDate || '') : '' },
+    { header: '中效下次到期日', getValue: (i) => (i.laminarFilterConfig?.medium && i.laminarFilterConfig.medium.enabled !== false) ? (i.laminarFilterConfig.medium.nextDueDate || '') : '' },
+    { header: '高效滤网规格(HEPA)', getValue: (i) => (i.laminarFilterConfig?.hepa && i.laminarFilterConfig.hepa.enabled !== false) ? `${i.laminarFilterConfig.hepa.gradeCode} ${i.laminarFilterConfig.hepa.specModel} (${i.laminarFilterConfig.hepa.quantity}台)` : '未配置(位于手术室末端)' },
+    { header: '高效更换周期(月)', getValue: (i) => (i.laminarFilterConfig?.hepa && i.laminarFilterConfig.hepa.enabled !== false) ? i.laminarFilterConfig.hepa.cycleMonths : '' },
+    { header: '高效上次更换日', getValue: (i) => (i.laminarFilterConfig?.hepa && i.laminarFilterConfig.hepa.enabled !== false) ? (i.laminarFilterConfig.hepa.lastReplacedDate || '') : '' },
+    { header: '高效下次到期日', getValue: (i) => (i.laminarFilterConfig?.hepa && i.laminarFilterConfig.hepa.enabled !== false) ? (i.laminarFilterConfig.hepa.nextDueDate || '') : '' },
+    { header: '扫码更换滤网直链', getValue: (i) => `${baseOrigin}/?laminarScan=${encodeURIComponent(i.id)}` },
+  ];
+
+  const lines: string[] = [];
+  lines.push(columns.map((col) => `"${col.header.replace(/"/g, '""')}"`).join(','));
+
+  equipmentList.forEach((item, index) => {
+    const rowValues = columns.map((col) => {
+      const val = col.getValue(item, index);
+      if (typeof val === 'number') {
+        return val.toString();
+      }
+      const strVal = String(val ?? '').replace(/"/g, '""');
+      if (/^\d{8,}$/.test(strVal)) {
+        return `"\t${strVal}"`;
+      }
+      return `"${strVal}"`;
+    });
+    lines.push(rowValues.join(','));
+  });
+
+  const csvContent = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+
+  const dateStr = new Date().toISOString().split('T')[0];
+  const prefix = options.filenamePrefix || '草料批量生码专用表_手术室层流净化机组';
+  const fileName = `${prefix}_${equipmentList.length}台_${dateStr}.csv`;
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', fileName);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+
+  const totalAmount = equipmentList.reduce((sum, item) => sum + (item.purchasePrice || 0), 0);
+
+  return {
+    success: true,
+    count: equipmentList.length,
+    totalAmount,
+    fileName,
+  };
+}
+

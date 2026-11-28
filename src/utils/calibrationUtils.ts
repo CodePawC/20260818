@@ -56,12 +56,13 @@ export function getEquipmentCalibrationInfo(
   let isPeriodic = false;
   let isExempt = false;
 
-  if (equipment.calibrationType === '强检(国家免费)' || equipment.calibrationType === '强检类' || (equipment.calibrationType && equipment.calibrationType.includes('强检'))) {
-    isMandatory = true;
-  } else if (equipment.calibrationType === '定期校准(自费)' || equipment.calibrationType === '常规校准' || (equipment.calibrationType && equipment.calibrationType.includes('校准'))) {
-    isPeriodic = true;
-  } else if (equipment.calibrationType === '免计量' || equipment.calibration === 'No') {
+  const calTypeStr = String(equipment.calibrationType || '');
+  if (equipment.assetCategoryType === 'non_medical_special' || calTypeStr === '免计量' || equipment.calibration === 'No') {
     isExempt = true;
+  } else if (calTypeStr === '强检(国家免费)' || calTypeStr === '强检类' || calTypeStr.includes('强检')) {
+    isMandatory = true;
+  } else if (calTypeStr === '定期校准(自费)' || calTypeStr === '常规校准' || calTypeStr.includes('校准')) {
+    isPeriodic = true;
   } else {
     // 动态目录匹配判定
     isMandatory = isCal && matchResult.matchType === 'mandatory';

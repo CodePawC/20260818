@@ -271,8 +271,10 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
   engineering_supervisor: [
     'dashboard',
     'welcome',
+    'department_timeline',
     'ledger',
     'project_ledger',
+    'contract_invoice',
     'mobile_inspection',
     'emergency_reserve',
     'digital_twin_sandbox',
@@ -282,7 +284,12 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
     'repair_closed_loop',
     'factory_repair_workflow',
     'dispatch',
+    'duty_roster',
     'maintenance',
+    'non_medical_ledger',
+    'laminar_health',
+    'special_equipment',
+    'radiation_safety',
     'adverse_events',
     'approvals',
     'tracking',
@@ -306,6 +313,7 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
   engineer: [
     'dashboard',
     'welcome',
+    'department_timeline',
     'ledger',
     'mobile_inspection',
     'emergency_reserve',
@@ -314,7 +322,12 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
     'repair_closed_loop',
     'factory_repair_workflow',
     'dispatch',
+    'duty_roster',
     'maintenance',
+    'non_medical_ledger',
+    'laminar_health',
+    'special_equipment',
+    'radiation_safety',
     'adverse_events',
     'approvals',
     'tracking',
@@ -328,13 +341,19 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
   clinical_nurse: [
     'dashboard',
     'welcome',
+    'department_timeline',
     'ledger',
     'mobile_inspection',
     'emergency_reserve',
     'repairs',
     'repair_closed_loop',
     'factory_repair_workflow',
+    'duty_roster',
     'maintenance',
+    'non_medical_ledger',
+    'laminar_health',
+    'special_equipment',
+    'radiation_safety',
     'adverse_events',
     'approvals',
     'tracking',
@@ -350,13 +369,19 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
   clinical_director: [
     'dashboard',
     'welcome',
+    'department_timeline',
     'ledger',
     'mobile_inspection',
     'emergency_reserve',
     'repairs',
     'repair_closed_loop',
     'factory_repair_workflow',
+    'duty_roster',
     'maintenance',
+    'non_medical_ledger',
+    'laminar_health',
+    'special_equipment',
+    'radiation_safety',
     'adverse_events',
     'approvals',
     'tracking',
@@ -374,7 +399,9 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
   financial: [
     'dashboard',
     'welcome',
+    'department_timeline',
     'ledger',
+    'non_medical_ledger',
     'scrap_workflow',
     'approvals',
     'partners',
@@ -392,11 +419,17 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
   executive: [
     'dashboard',
     'welcome',
+    'department_timeline',
     'ledger',
     'scrap_workflow',
     'repairs',
     'repair_closed_loop',
     'factory_repair_workflow',
+    'duty_roster',
+    'non_medical_ledger',
+    'laminar_health',
+    'special_equipment',
+    'radiation_safety',
     'adverse_events',
     'approvals',
     'tracking',
@@ -432,7 +465,10 @@ const TAB_ALLOWLIST_BY_ROLE: Record<RoleArchetype, ActiveTab[] | 'ALL'> = {
 
 export function canAccessTabByPolicy(user: UserIdentityLike | null | undefined, tab: ActiveTab): boolean {
   if (!user) return false;
-  if (tab === 'project_ledger') {
+  if (tab === 'personal_settings') {
+    return true;
+  }
+  if (tab === 'project_ledger' || tab === 'contract_invoice') {
     return canViewProjectLedgerByPolicy(user);
   }
   const arch = resolveRoleArchetype(user);

@@ -46,6 +46,7 @@ interface ProjectDrilldownModalProps {
   onProjectUpdated?: (updatedProject: HospitalProjectRecord) => void;
   onLaunchElectronicApproval?: (project: HospitalProjectRecord) => void;
   onNavigateVendorOrder?: (vendorOrderId: string) => void;
+  onNavigateToContractInvoice?: (projectId: string) => void;
 }
 
 export const ProjectDrilldownModal: React.FC<ProjectDrilldownModalProps> = ({
@@ -60,7 +61,8 @@ export const ProjectDrilldownModal: React.FC<ProjectDrilldownModalProps> = ({
   biddingProjects = [],
   onProjectUpdated,
   onLaunchElectronicApproval,
-  onNavigateVendorOrder
+  onNavigateVendorOrder,
+  onNavigateToContractInvoice
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'compliance' | 'vendor' | 'invoice' | 'timeline' | 'texts'>(
     initialTab || 'overview'
@@ -183,10 +185,25 @@ export const ProjectDrilldownModal: React.FC<ProjectDrilldownModalProps> = ({
             );
           })()}
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => {
+                onClose();
+                if (onNavigateToContractInvoice) {
+                  onNavigateToContractInvoice(project.id);
+                } else {
+                  window.dispatchEvent(new CustomEvent('medtech:focus-contract-invoice', { detail: { projectId: project.id } }));
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+              title="查看或补录该项目绑定的采购合同与电子发票"
+            >
+              <Receipt className="w-3.5 h-3.5 text-emerald-300" />
+              <span>关联合同与发票</span>
+            </button>
             <button
               onClick={handleTryPreApproval}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-white rounded-lg text-xs font-semibold shadow-md transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-white rounded-lg text-xs font-semibold shadow-md transition-all whitespace-nowrap cursor-pointer ${
                 complianceEval && !complianceEval.isAuditReady
                   ? 'bg-rose-600 hover:bg-rose-700'
                   : 'bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700'
@@ -615,6 +632,38 @@ export const ProjectDrilldownModal: React.FC<ProjectDrilldownModalProps> = ({
           {/* TAB 3: INVOICE DETAILS (开票信息与增值税发票核验) */}
           {activeTab === 'invoice' && (
             <div className="space-y-5">
+              {/* Direct Drill-down to Contract & Invoice Closed-Loop Center */}
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                    <Receipt className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h5 className="text-xs font-semibold text-slate-900">
+                      合同与全电发票原件核销闭环（项目 #{project.id}）
+                    </h5>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      支持 1 合同关联多张全电 PDF 发票原件查验、防重复报销核对及财务付款凭证核销
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    if (onNavigateToContractInvoice) {
+                      onNavigateToContractInvoice(project.id);
+                    } else {
+                      window.dispatchEvent(new CustomEvent('medtech:focus-contract-invoice', { detail: { projectId: project.id } }));
+                    }
+                  }}
+                  className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>穿透至合同发票管理</span>
+                </button>
+              </div>
+
               {/* Emulated VAT Invoice Card */}
               <div className="bg-gradient-to-b from-amber-50/60 to-white rounded-2xl border-2 border-amber-300 p-6 shadow-md relative overflow-hidden">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-amber-200/20 rounded-full blur-2xl pointer-events-none"></div>
@@ -680,7 +729,7 @@ export const ProjectDrilldownModal: React.FC<ProjectDrilldownModalProps> = ({
                   <div className="space-y-1">
                     <span className="font-bold text-amber-950 block">购买方信息：</span>
                     <div className="text-slate-600">名称：五莲县人民医院</div>
-                    <div className="text-slate-600">纳税人识别号：12371121493928190X</div>
+                    <div className="text-slate-600">纳税人识别号：12371121494574329G</div>
                     <div className="text-slate-600">科室归属：{project.department}</div>
                   </div>
                   <div className="space-y-1">

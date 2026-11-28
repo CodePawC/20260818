@@ -11,13 +11,20 @@ import {
   getAvailableOutsourcedVendors,
   recommendVendorForOrder,
   OUTSOURCE_SERVICE_MODE_LABELS,
-  OutsourcedVendorOption
+  OutsourcedVendorOption,
+  loadStoredWorkOrders
 } from '../utils/dispatchData';
 import {
   resolveProcurementMode,
   PROCUREMENT_MODE_META,
   buildDynamicProjectIdFromWorkOrder
 } from '../utils/complianceAuditEngine';
+import {
+  getEngineerDutySnapshot,
+  loadDutyShifts,
+  getTodayISO,
+  evaluateSingleDatePmConflict
+} from '../utils/dutyRosterStore';
 import { WorkOrderStepBar } from './WorkOrderStepBar';
 import {
   X,
@@ -233,6 +240,28 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
       setDiscussionInput('');
     }
   }, [isOpen, workOrder?.id]);
+
+  // 实时读取最新排班与在办工单，用于派工建议中的冲突自动比对与红色预警
+  const liveDutyShifts = useMemo(
+    () => (isOpen ? loadDutyShifts(engineers) : []),
+    [isOpen, engineers]
+  );
+
+  const otherActiveWorkOrders = useMemo(
+    () => (isOpen ? loadStoredWorkOrders().filter(o => o.id !== localOrder?.id) : []),
+    [isOpen, localOrder?.id]
+  );
+
+  const selectedEngineerConflict = useMemo(() => {
+    if (!isOpen || !selectedEngineerId || dispatchMode !== 'internal') return null;
+    return evaluateSingleDatePmConflict(
+      selectedEngineerId,
+      getTodayISO(),
+      liveDutyShifts,
+      otherActiveWorkOrders,
+      engineers
+    );
+  }, [isOpen, selectedEngineerId, dispatchMode, liveDutyShifts, otherActiveWorkOrders, engineers]);
 
   if (!isOpen || !localOrder) return null;
 
@@ -1081,27 +1110,70 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
                   </div>
                 ) : (
                   <>
-                {/* Smart Recommendation */}
-                <div className="p-2.5 rounded-lg bg-indigo-50 border border-indigo-200 text-xs flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
-                    <div>
-                      <div className="font-bold text-indigo-900 text-2xs">所属技术组：{localOrder.biomedicalGroup}</div>
-                      {recommendedEngineer && (
-                        <p className="text-indigo-700 text-2xs mt-0.5">
-                          智能推荐对口工程师：<strong>{recommendedEngineer.name}</strong> ({recommendedEngineer.title} · 当前在办 {recommendedEngineer.currentWOCount}单)
-                        </p>
+                {/* Smart Recommendation & Automatic Conflict Warning */}
+                <div className="space-y-2">
+                  <div className="p-2.5 rounded-lg bg-indigo-50 border border-indigo-200 text-xs flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-bold text-indigo-900 text-2xs">所属技术组：{localOrder.biomedicalGroup}</div>
+                        {recommendedEngineer && (
+                          <p className="text-indigo-700 text-2xs mt-0.5 truncate">
+                            智能派工建议：<strong>{recommendedEngineer.name}</strong> ({recommendedEngineer.title} · 当前在办 {recommendedEngineer.currentWOCount}单)
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {recommendedEngineer && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedEngineerId(recommendedEngineer.id)}
+                        className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-2xs font-bold transition shrink-0 cursor-pointer shadow-2xs"
+                      >
+                        选用推荐人
+                      </button>
+                    )}
+                  </div>
+
+                  {dispatchMode === 'internal' && selectedEngineerConflict?.hasConflict && (
+                    <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-300 text-xs text-rose-700 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-bold flex items-center gap-1.5 text-rose-700">
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          <span>
+                            排班与工单负荷冲突预警：{selectedEngineerConflict.engineerName}（{selectedEngineerConflict.alerts.length} 项）
+                          </span>
+                        </div>
+                        <span className="text-[10.5px] font-mono tabular-nums text-rose-600 shrink-0">
+                          在办 {selectedEngineerConflict.activeWorkOrderCount} 单
+                        </span>
+                      </div>
+                      <div className="space-y-0.5 text-[11px] leading-snug text-rose-700">
+                        {selectedEngineerConflict.alerts.slice(0, 2).map(alert => (
+                          <div key={alert.id}>
+                            · <strong>{alert.title}</strong>：{alert.detail}
+                          </div>
+                        ))}
+                      </div>
+                      {selectedEngineerConflict.recommendedAlternatives[0] && (
+                        <div className="pt-1.5 border-t border-rose-200 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-rose-800 truncate">
+                            派工建议：优先改派{' '}
+                            <strong>{selectedEngineerConflict.recommendedAlternatives[0].engineer.name}</strong>（
+                            {selectedEngineerConflict.recommendedAlternatives[0].reason}）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedEngineerId(selectedEngineerConflict.recommendedAlternatives[0].engineer.id)
+                            }
+                            className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold shrink-0 cursor-pointer transition"
+                          >
+                            改派建议人选
+                          </button>
+                        </div>
                       )}
                     </div>
-                  </div>
-                  {recommendedEngineer && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedEngineerId(recommendedEngineer.id)}
-                      className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-2xs font-bold transition shrink-0 cursor-pointer shadow-2xs"
-                    >
-                      选用推荐人
-                    </button>
                   )}
                 </div>
 
@@ -1128,15 +1200,28 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
                         const isSelected = selectedEngineerId === eng.id;
                         const isProposed = localOrder.proposedEngineerId === eng.id;
                         const isRecommended = recommendedEngineer?.id === eng.id;
+                        const liveDuty = getEngineerDutySnapshot(eng.id, getTodayISO(), liveDutyShifts);
+                        const engConflict = evaluateSingleDatePmConflict(
+                          eng.id,
+                          getTodayISO(),
+                          liveDutyShifts,
+                          otherActiveWorkOrders,
+                          engineers
+                        );
+                        const isResting = liveDuty ? !liveDuty.isOnDuty : eng.status === 'off_duty';
                         return (
                           <div
                             key={eng.id}
                             onClick={() => setSelectedEngineerId(eng.id)}
                             className={`p-2 rounded-lg border text-xs flex items-center justify-between transition cursor-pointer ${
                               isSelected
-                                ? isPreDispatched
+                                ? engConflict.hasConflict
+                                  ? 'border-rose-500 bg-rose-50/70 shadow-xs ring-1 ring-rose-400'
+                                  : isPreDispatched
                                   ? 'border-violet-600 bg-violet-50/70 shadow-xs ring-1 ring-violet-500'
                                   : 'border-indigo-600 bg-indigo-50/60 shadow-xs ring-1 ring-indigo-500'
+                                : isResting
+                                ? 'border-slate-200/80 opacity-75 hover:opacity-100 hover:bg-slate-50'
                                 : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                             }`}
                           >
@@ -1159,12 +1244,28 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
                                   )}
                                   {isRecommended && (
                                     <span className="text-[10px] px-1 py-0.2 rounded bg-amber-100 text-amber-800 font-bold">
-                                      匹配推荐
+                                      排班推荐
+                                    </span>
+                                  )}
+                                  {engConflict.hasConflict && (
+                                    <span className="text-[10px] text-rose-600 font-bold inline-flex items-center gap-0.5">
+                                      <AlertTriangle className="w-2.5 h-2.5" />
+                                      冲突预警
                                     </span>
                                   )}
                                   <span className="text-[10px] text-slate-400">· {eng.group.replace(/技术组|组/, '')}</span>
                                 </div>
-                                <div className="flex items-center gap-2 text-2xs text-slate-500 mt-0.5">
+                                <div className="flex items-center gap-2 text-2xs text-slate-500 mt-0.5 flex-wrap">
+                                  {liveDuty && (
+                                    <span
+                                      className={`font-semibold ${
+                                        liveDuty.isOnDuty ? 'text-emerald-700' : 'text-rose-600'
+                                      }`}
+                                    >
+                                      今日排班：{liveDuty.label}
+                                      {!liveDuty.isOnDuty ? '（休班慎派）' : ''}
+                                    </span>
+                                  )}
                                   <span>
                                     平均到场: <strong className="font-mono">{eng.avgMttrHours}h</strong>
                                   </span>
@@ -1178,10 +1279,14 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
                             <div className="flex items-center gap-2 shrink-0">
                               <span
                                 className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                                  eng.status === 'idle' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                                  isResting
+                                    ? 'bg-slate-100 text-slate-500'
+                                    : eng.status === 'idle'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
                                 }`}
                               >
-                                {eng.status === 'idle' ? '空闲' : `${eng.currentWOCount}单在办`}
+                                {isResting ? '今日轮休' : eng.status === 'idle' ? '在岗空闲' : `${eng.currentWOCount}单在办`}
                               </span>
                               <input
                                 type="radio"

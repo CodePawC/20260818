@@ -1,12 +1,12 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  LayoutDashboard, 
-  FileText, 
-  Wrench, 
-  Activity, 
-  PieChart, 
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import {
+  FileText,
+  Wrench,
+  Activity,
+  PieChart,
   ShieldCheck,
-  Building2, Scale,
+  Building2,
+  Scale,
   Boxes,
   FileCheck,
   Coins,
@@ -15,20 +15,14 @@ import {
   Package,
   ShieldAlert,
   Database,
-  Search,
-  X,
-  PanelLeftClose,
-  PanelLeftOpen,
-  DollarSign,
-  RotateCcw,
   GitMerge,
   BookOpen,
   GraduationCap,
-  Bot,
-  HardDrive,
   Palette,
   Sliders,
   ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
   Calculator,
   Smartphone,
   Award,
@@ -36,7 +30,14 @@ import {
   Radio,
   Network,
   BookMarked,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Receipt,
+  Wind,
+  Layers,
+  Gauge,
+  Radiation,
+  CalendarClock,
+  CalendarRange
 } from 'lucide-react';
 import { ActiveTab, AuthUser } from '../types';
 import { canAccessTab, isHeadNurse, isDepartmentRestricted, getUserDepartment } from '../utils/authUtils';
@@ -54,13 +55,14 @@ interface SidebarProps {
   partnerCount?: number;
   departmentCount?: number;
   currentUser?: AuthUser;
+  onGoHome?: () => void;
 }
 
 interface NavItemConfig {
   key: ActiveTab;
   label: string;
   nurseLabel?: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   description: string;
 }
 
@@ -70,83 +72,76 @@ interface NavGroupConfig {
   items: NavItemConfig[];
 }
 
-const GROUP_THEMES: Record<string, { dot: string; border: string; bg: string; text: string; headerBg: string }> = {
-  workspace: { 
-    dot: 'bg-blue-400', 
-    border: 'border-blue-500/30', 
-    bg: 'bg-blue-950/25', 
-    text: 'text-blue-400',
-    headerBg: 'bg-blue-900/40 hover:bg-blue-900/60'
-  },
-  assets: { 
-    dot: 'bg-emerald-400', 
-    border: 'border-emerald-500/30', 
-    bg: 'bg-emerald-950/25', 
-    text: 'text-emerald-400',
-    headerBg: 'bg-emerald-900/40 hover:bg-emerald-900/60'
-  },
-  operations: { 
-    dot: 'bg-amber-400', 
-    border: 'border-amber-500/30', 
-    bg: 'bg-amber-950/25', 
-    text: 'text-amber-400',
-    headerBg: 'bg-amber-900/40 hover:bg-amber-900/60'
-  },
-  workflow: { 
-    dot: 'bg-purple-400', 
-    border: 'border-purple-500/30', 
-    bg: 'bg-purple-950/25', 
-    text: 'text-purple-400',
-    headerBg: 'bg-purple-900/40 hover:bg-purple-900/60'
-  },
-  analytics: { 
-    dot: 'bg-cyan-400', 
-    border: 'border-cyan-500/30', 
-    bg: 'bg-cyan-950/25', 
-    text: 'text-cyan-400',
-    headerBg: 'bg-cyan-900/40 hover:bg-cyan-900/60'
-  },
-  standards_system: { 
-    dot: 'bg-indigo-400', 
-    border: 'border-indigo-500/30', 
-    bg: 'bg-indigo-950/25', 
-    text: 'text-indigo-400',
-    headerBg: 'bg-indigo-900/40 hover:bg-indigo-900/60'
-  }
-};
-
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   setActiveTab,
   faultyCount,
   maintenanceCount,
   pendingApprovalCount = 0,
-  currentUser
+  currentUser,
+  onGoHome
 }) => {
   const isNurse = isHeadNurse(currentUser) || isDepartmentRestricted(currentUser);
   const userDept = getUserDepartment(currentUser);
+  const handleGoHome = () => {
+    if (onGoHome) {
+      onGoHome();
+    } else {
+      setActiveTab('dashboard');
+    }
+  };
 
-  // 侧边栏收起/展开状态 (持久化存储)
+  // 侧边栏收起/展开状态 (持久化存储；窄屏默认收起以腾出主内容宽度)
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('med_sidebar_collapsed') === 'true';
+      const saved = localStorage.getItem('med_sidebar_collapsed');
+      if (saved === 'true') return true;
+      if (saved === 'false') return false;
+      return typeof window !== 'undefined' && window.innerWidth < 1024;
     } catch {
       return false;
     }
   });
 
-  const toggleCollapsed = () => {
-    setIsCollapsed(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem('med_sidebar_collapsed', String(next));
-      } catch {}
-      return next;
-    });
+  // 监听窗口宽度变化：仅当从宽屏跨越到窄屏时自动收起，不覆盖用户手动展开
+  const prevWidthRef = useRef<number>(typeof window !== 'undefined' ? window.innerWidth : 1280);
+  useEffect(() => {
+    const handleResize = () => {
+      const currentWidth = window.innerWidth;
+      if (prevWidthRef.current >= 1024 && currentWidth < 1024) {
+        setIsCollapsed(true);
+      }
+      prevWidthRef.current = currentWidth;
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const toggleSidebarCollapse = () => {
+    const next = !isCollapsed;
+    setIsCollapsed(next);
+    try {
+      localStorage.setItem('med_sidebar_collapsed', String(next));
+    } catch {}
+    window.dispatchEvent(
+      new CustomEvent('medtech:sidebar-collapse-sync', {
+        detail: { collapsed: next, source: 'sidebar' }
+      })
+    );
   };
 
-  // 菜单搜索过滤
-  const [searchQuery, setSearchQuery] = useState('');
+  // 监听个性化设置页面的侧边栏收起/展开同步事件
+  useEffect(() => {
+    const onCollapseSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ collapsed?: boolean; source?: string }>).detail;
+      if (detail?.source === 'sidebar') return;
+      if (typeof detail?.collapsed === 'boolean') {
+        setIsCollapsed(detail.collapsed);
+      }
+    };
+    window.addEventListener('medtech:sidebar-collapse-sync', onCollapseSync);
+    return () => window.removeEventListener('medtech:sidebar-collapse-sync', onCollapseSync);
+  }, []);
 
   // 折叠分组状态管理 (支持各业务模块独立折叠，持久化存储)
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Record<string, boolean>>(() => {
@@ -168,16 +163,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   };
 
-  // 待办/预警徽标快速检索
+  // 待办/预警数字提示（Apple 风格无胶囊纯数字排版）
   const getItemBadge = (key: ActiveTab) => {
     if (key === 'repairs' && faultyCount > 0) {
-      return { count: faultyCount, color: 'bg-rose-500/20 text-rose-300 border-rose-500/30' };
+      return { count: faultyCount, textColor: 'text-[#D70015]', dotColor: 'bg-[#FF3B30]' };
     }
     if (key === 'maintenance' && maintenanceCount > 0) {
-      return { count: maintenanceCount, color: 'bg-amber-500/20 text-amber-300 border-amber-500/30' };
+      return { count: maintenanceCount, textColor: 'text-[#B25000]', dotColor: 'bg-[#FF9500]' };
     }
     if (key === 'approvals' && pendingApprovalCount > 0) {
-      return { count: pendingApprovalCount, color: 'bg-blue-500/20 text-blue-300 border-blue-500/30' };
+      return { count: pendingApprovalCount, textColor: 'text-[#0066CC]', dotColor: 'bg-[#0071E3]' };
     }
     return null;
   };
@@ -187,31 +182,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return canAccessTab(currentUser, tab);
   };
 
-  // 规范化 5 大核心业务模块体系 (分类名称统一定为 5 字，子菜单项严格统一定为 6 字，严禁省略号)
+  // 规范化业务模块体系（首页已抽离为顶置固定返回按键，菜单仅保留纯业务分组）
   const navGroups: NavGroupConfig[] = useMemo(() => [
-    {
-      id: 'workspace',
-      title: '综合工作台',
-      items: [
-        {
-          key: 'dashboard',
-          label: '综合监控大盘',
-          nurseLabel: '科室运行大盘',
-          icon: LayoutDashboard,
-          description: isNurse ? '科室在册设备晨间核查与状态看板' : '全院设备运行负荷与监控大盘'
-        }
-      ]
-    },
     {
       id: 'assets',
       title: '资产与库房',
       items: [
         {
           key: 'ledger',
-          label: '设备技术台账',
-          nurseLabel: '科室设备台账',
+          label: '医疗器械台账',
+          nurseLabel: '科室医械台账',
           icon: FileText,
-          description: '全生命周期设备技术档案与动态'
+          description: '国家药监22大类医疗器械全生命周期技术档案与合规动态'
         },
         {
           key: 'project_ledger',
@@ -219,6 +201,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           nurseLabel: '设备项目台账',
           icon: FileSpreadsheet,
           description: '443项立项报批、经办公司与发票查验全生命周期台账（指定人员权限）'
+        },
+        {
+          key: 'contract_invoice',
+          label: '合同发票管理',
+          nurseLabel: '合同发票管理',
+          icon: Receipt,
+          description: '合同履约、全电发票查重核验与项目预批强绑定闭环'
         },
         {
           key: 'mobile_inspection',
@@ -258,6 +247,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ]
     },
     {
+      id: 'special_regulatory',
+      title: '专项与非医',
+      items: [
+        {
+          key: 'non_medical_ledger',
+          label: '非医设备台账',
+          nurseLabel: '科室非医台账',
+          icon: Layers,
+          description: '无医疗器械注册证资产隔离台账（医用气水、冷链辅助、卫消证字感控等）'
+        },
+        {
+          key: 'laminar_health',
+          label: '层流净化管理',
+          nurseLabel: '手术层流管理',
+          icon: Wind,
+          description: '洁净手术间台账、初/中/高滤网更换存证与压差洁净度年度检测'
+        },
+        {
+          key: 'special_equipment',
+          label: '特种设备监管',
+          nurseLabel: '特种设备监管',
+          icon: Gauge,
+          description: '承压灭菌器双轨联动、液氧罐/电梯/压力管道、安全阀与作业人员持证'
+        },
+        {
+          key: 'radiation_safety',
+          label: '射线场所监管',
+          nurseLabel: '射线场所监管',
+          icon: Radiation,
+          description: 'II/III类射线装置双轨联动、放射机房屏蔽防护、双许可证与个人剂量'
+        }
+      ]
+    },
+    {
       id: 'operations',
       title: '运维与质控',
       items: [
@@ -281,6 +304,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           nurseLabel: '智能派工调度',
           icon: Send,
           description: '工单调度分配与响应时效管控'
+        },
+        {
+          key: 'duty_roster',
+          label: '值班排班管理',
+          nurseLabel: '医工值班排班',
+          icon: CalendarClock,
+          description: '医工团队与个人排班矩阵、定期维保周期班次及派工实时联动'
         },
         {
           key: 'maintenance',
@@ -312,7 +342,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           key: 'tracking',
           label: '设备变动轨迹',
-          nurseLabel: '设备流转轨迹',
+          nurseLabel: '科室变动轨迹',
           icon: Activity,
           description: '在院设备位置迁徙与变动时间轴'
         },
@@ -353,7 +383,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           key: 'roi',
           label: '单机效益核算',
-          nurseLabel: '成本效益核算',
+          nurseLabel: '单机效益核算',
           icon: Coins,
           description: '大型高价值设备单机保本点与ROI测算'
         },
@@ -434,123 +464,148 @@ export const Sidebar: React.FC<SidebarProps> = ({
           description: '草料二维码API接口报修回调与关联审计日志'
         }
       ]
+    },
+    {
+      id: 'system_settings',
+      title: '系统设置',
+      items: [
+        {
+          key: 'personal_settings',
+          label: '个人偏好设置',
+          nurseLabel: '个人偏好设置',
+          icon: Palette,
+          description: '系统字号、交互音效、护眼底色、排版密度与动效偏好'
+        }
+      ]
     }
   ], [
     isNurse,
     userDept
   ]);
 
-  // 根据用户权限及搜索过滤
+  // 根据用户权限过滤
   const filteredGroups = useMemo(() => {
     return navGroups.map(group => {
       const authorizedItems = group.items.filter(item => canAccess(item.key));
-      if (!searchQuery.trim()) {
-        return { ...group, items: authorizedItems };
-      }
-      const query = searchQuery.trim().toLowerCase();
-      const matchedItems = authorizedItems.filter(item => {
-        const title = (isNurse && item.nurseLabel ? item.nurseLabel : item.label).toLowerCase();
-        const desc = item.description.toLowerCase();
-        return title.includes(query) || desc.includes(query);
-      });
-      return { ...group, items: matchedItems };
+      return { ...group, items: authorizedItems };
     }).filter(group => group.items.length > 0);
-  }, [navGroups, currentUser, searchQuery, isNurse]);
+  }, [navGroups, currentUser]);
 
   return (
-    <aside 
-      className={`flex-none bg-slate-900 text-slate-300 border-r border-slate-800/90 flex flex-col h-full shrink-0 select-none z-20 transition-all duration-300 ease-in-out relative ${
-        isCollapsed ? 'w-16' : 'w-64'
+    <aside
+      className={`group/sidebar flex-none bg-[var(--sidebar-bg)] text-[var(--sidebar-text)] border-r border-[var(--sidebar-border)] rounded-none flex flex-col h-full shrink-0 select-none z-20 transition-[width,background-color,border-color] duration-200 ease-out relative print:hidden ${
+        isCollapsed ? 'w-[64px]' : 'w-[232px] xl:w-[252px]'
       }`}
       aria-label="系统主导航菜单"
     >
-      {/* 1. 统一 64px 高度品牌区：高级大气、严密防溢出 */}
-      <div className="h-16 flex items-center px-3.5 border-b border-slate-800/90 bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 shrink-0 relative overflow-hidden select-none">
-        {/* 顶部微光光晕修饰线 */}
-        <div className="absolute top-0 left-0 right-0 h-[1.5px] bg-gradient-to-r from-blue-500/70 via-cyan-400/50 to-transparent pointer-events-none" />
-
-        <div 
-          onClick={() => setActiveTab('dashboard')}
-          className="flex items-center min-w-0 cursor-pointer hover:opacity-90 transition-opacity w-full"
-          title="MED-TECH OS 医学装备全生命周期闭环管理系统"
+      {/* 1. 56px 国际化极简英文品牌栏（与顶栏精确对齐） */}
+      <div className="h-14 flex items-center px-3.5 border-b border-[var(--sidebar-divider)] bg-[var(--sidebar-bg)] shrink-0 select-none rounded-none transition-colors duration-200">
+        <button
+          type="button"
+          onClick={handleGoHome}
+          className="flex items-center min-w-0 cursor-pointer group/brand text-left w-full focus:outline-none"
+          title="MEDTECH OS"
+          aria-label="MEDTECH OS"
         >
           {isCollapsed ? (
-            <div className="mx-auto flex items-center justify-center p-1">
+            <div className="mx-auto flex items-center justify-center transition-transform duration-200 group-hover/brand:scale-[1.04]">
               <MedTechLogo size="md" variant="icon" />
             </div>
           ) : (
-            <div className="flex items-center gap-2.5 min-w-0 w-full overflow-hidden">
-              <div className="shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0 w-full">
+              <div className="shrink-0 transition-transform duration-200 group-hover/brand:scale-[1.04]">
                 <MedTechLogo size="md" variant="icon" />
               </div>
-              <div className="min-w-0 flex-1 flex flex-col justify-center">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-black font-sans tracking-wide text-white text-[14px] leading-tight whitespace-nowrap">
-                    MED-TECH OS
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-blue-500/20 text-blue-400 border border-blue-400/30 shrink-0 leading-tight">
-                    v2.4
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium tracking-tight mt-0.5 min-w-0">
-                  <span className="truncate">医学装备闭环管理系统</span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 shadow-[0_0_6px_rgba(52,211,153,0.8)]" title="系统正常在线" />
-                </div>
+              <div className="min-w-0 flex-1 flex items-baseline gap-1 whitespace-nowrap">
+                <span className="font-semibold tracking-[-0.035em] text-[var(--sidebar-brand-text)] text-[1.1875rem] leading-[1.2]">
+                  MEDTECH
+                </span>
+                <span className="font-light tracking-[0.03em] text-[var(--app-accent)] text-[1.1875rem] leading-[1.2]">
+                  OS
+                </span>
               </div>
             </div>
           )}
-        </div>
+        </button>
       </div>
 
-      {/* 2. 紧凑型快捷搜索框 (高度压至 32px，快速过滤) */}
-      {!isCollapsed && (
-        <div className="px-2.5 py-1.5 border-b border-slate-800/60 bg-slate-900/40 shrink-0">
-          <div className="relative flex items-center">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 text-slate-400 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="快速查找菜单..."
-              className="w-full h-8 pl-8 pr-7 bg-slate-950/80 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
-            />
-            {searchQuery && (
+      {/* 2. 分组导航列表（Apple 极简留白层次：无彩框、无胶囊、细线分隔、精准字重与对比度） */}
+      <nav className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-5 sidebar-subtle-scrollbar select-none rounded-none">
+        {/* 置顶独立一级菜单：科室主线日程 */}
+        {canAccess('department_timeline') && (
+          isCollapsed ? (
+            <div className="pb-2.5 mb-1 border-b border-[var(--sidebar-divider)] flex flex-col items-center">
+              <div className="relative group flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('department_timeline')}
+                  className={`w-9 h-9 rounded-[9px] flex items-center justify-center transition-all duration-150 cursor-pointer relative ${
+                    activeTab === 'department_timeline'
+                      ? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-text)] shadow-[var(--sidebar-active-shadow)] ring-1 ring-[var(--sidebar-active-ring)]'
+                      : 'text-[var(--sidebar-icon)] hover:text-[var(--sidebar-text-strong)] hover:bg-[var(--sidebar-hover)]'
+                  }`}
+                  title="科室主线日程 - 按日期汇聚排班PM、派工单、计量层流、特设射线、合同质保与晨会交办"
+                >
+                  <CalendarRange className="w-[17px] h-[17px]" strokeWidth={activeTab === 'department_timeline' ? 2 : 1.75} />
+                </button>
+                <div className="fixed left-[72px] ml-1 px-3 py-2 bg-[#1D1D1F]/95 backdrop-blur-md border border-white/10 rounded-[10px] shadow-xl text-left pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-50 min-w-44 whitespace-nowrap">
+                  <div className="text-[0.8125rem] font-semibold text-white whitespace-nowrap">科室主线日程</div>
+                  <div className="text-[0.75rem] text-white/65 mt-0.5 leading-snug whitespace-normal">
+                    未来14天必做主线 · 国家法定假日与休班冲突预警
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="pb-3 mb-3 border-b border-[var(--sidebar-divider)]">
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 p-0.5 text-slate-400 hover:text-slate-200 rounded cursor-pointer"
-                title="清空搜索"
+                onClick={() => setActiveTab('department_timeline')}
+                className={`group w-full min-h-[38px] py-[7px] flex items-center px-2.5 rounded-[8px] text-left text-[0.875rem] tracking-[-0.008em] transition-all duration-150 cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)]/40 ${
+                  activeTab === 'department_timeline'
+                    ? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-text)] font-semibold shadow-[var(--sidebar-active-shadow)] ring-1 ring-[var(--sidebar-active-ring)]'
+                    : 'text-[var(--sidebar-text-strong)] font-semibold hover:bg-[var(--sidebar-hover)]'
+                }`}
+                title="科室主线日程 · 按日期汇聚排班PM、派工单、计量层流、特设射线、合同质保与晨会交办"
               >
-                <X className="w-3.5 h-3.5" />
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="w-4 h-4 flex items-center justify-center shrink-0">
+                    <CalendarRange
+                      className={`w-[15px] h-[15px] transition-colors duration-150 ${
+                        activeTab === 'department_timeline'
+                          ? 'text-[var(--sidebar-active-icon)]'
+                          : 'text-[var(--app-accent)]'
+                      }`}
+                      strokeWidth={activeTab === 'department_timeline' ? 2.1 : 1.85}
+                    />
+                  </div>
+                  <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap select-none leading-[1.45]">
+                    科室主线日程
+                  </span>
+                </div>
               </button>
-            )}
-          </div>
-        </div>
-      )}
+            </div>
+          )
+        )}
 
-      {/* 3. 紧凑型分组导航列表 (彻底去除滚动条，垂直间距极度集约，支持分组折叠) */}
-      <nav className="flex-1 overflow-y-auto px-2 py-1.5 space-y-1.5 sidebar-no-scrollbar select-none">
         {filteredGroups.length === 0 ? (
-          <div className="py-6 text-center text-xs text-slate-400 px-3">
-            未找到匹配的功能模块
+          <div className="py-8 text-center text-[0.8125rem] text-[var(--sidebar-text-muted)] px-3">
+            暂无可访问的功能模块
           </div>
         ) : (
-          filteredGroups.map((group) => {
+          filteredGroups.map((group, groupIndex) => {
             const containsActive = group.items.some(it => it.key === activeTab);
-            const isGroupCollapsed = !searchQuery.trim() && Boolean(collapsedGroupIds[group.id]);
-            const theme = GROUP_THEMES[group.id] || { 
-              dot: 'bg-blue-400', 
-              border: 'border-slate-800', 
-              bg: 'bg-slate-900/30', 
-              text: 'text-slate-300', 
-              headerBg: 'bg-slate-800/60 hover:bg-slate-800' 
-            };
+            const isGroupCollapsed = Boolean(collapsedGroupIds[group.id]);
 
             // 紧凑图标模式 (Rail mode)
             if (isCollapsed) {
               return (
-                <div key={group.id} className="py-2 border-b border-slate-800/80 last:border-b-0 flex flex-col items-center">
-                  <div className={`w-5 h-1 rounded-full ${theme.dot} opacity-70 mb-2`} title={group.title} />
+                <div
+                  key={group.id}
+                  className={`py-2.5 flex flex-col items-center ${
+                    groupIndex > 0 ? 'border-t border-[var(--sidebar-divider)]' : ''
+                  }`}
+                >
                   <div className="space-y-1 w-full flex flex-col items-center">
                     {group.items.map(item => {
                       const isActive = activeTab === item.key;
@@ -563,30 +618,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <button
                             type="button"
                             onClick={() => setActiveTab(item.key)}
-                            className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer relative ${
+                            className={`w-9 h-9 rounded-[9px] flex items-center justify-center transition-all duration-150 cursor-pointer relative ${
                               isActive
-                                ? 'bg-blue-600 text-white shadow-md shadow-blue-950/60 ring-2 ring-blue-400/40'
-                                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                ? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-text)] shadow-[var(--sidebar-active-shadow)] ring-1 ring-[var(--sidebar-active-ring)]'
+                                : 'text-[var(--sidebar-icon)] hover:text-[var(--sidebar-text-strong)] hover:bg-[var(--sidebar-hover)]'
                             }`}
                             title={`${displayLabel} - ${item.description}`}
                           >
-                            <Icon className="w-4.5 h-4.5" />
+                            <Icon className="w-[17px] h-[17px]" strokeWidth={isActive ? 2 : 1.75} />
                             {badge && (
-                              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-slate-900" />
+                              <span className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${badge.dotColor}`} />
                             )}
                           </button>
 
-                          {/* 紧凑悬浮浮窗 Tooltip */}
-                          <div className="fixed left-18 ml-2 px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg shadow-xl text-left pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity z-50 min-w-44 whitespace-nowrap">
+                          {/* Apple 风格深色毛玻璃悬浮提示 */}
+                          <div className="fixed left-[72px] ml-1 px-3 py-2 bg-[#1D1D1F]/95 backdrop-blur-md border border-white/10 rounded-[10px] shadow-xl text-left pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-50 min-w-44 whitespace-nowrap">
                             <div className="flex items-center justify-between gap-3">
-                              <span className="text-xs font-bold text-white whitespace-nowrap">{displayLabel}</span>
+                              <span className="text-[0.8125rem] font-semibold text-white whitespace-nowrap">{displayLabel}</span>
                               {badge && (
-                                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold border ${badge.color}`}>
+                                <span className="text-[0.75rem] font-medium text-white/80 tabular-nums">
                                   {badge.count}
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-300 mt-0.5 leading-snug whitespace-normal">
+                            <div className="text-[0.75rem] text-white/65 mt-0.5 leading-snug whitespace-normal">
                               {item.description}
                             </div>
                           </div>
@@ -598,40 +653,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
               );
             }
 
-            // 完整紧凑模式 (分组独立容器化、带视觉色彩标示、层次显著、可折叠)
+            // 完整 Apple 极简导航模式
             return (
-              <div 
-                key={group.id} 
-                className={`rounded-xl border ${theme.border} ${theme.bg} p-1 mb-2.5 transition-all shadow-xs`}
+              <div
+                key={group.id}
+                className={groupIndex > 0 ? 'mt-3.5 pt-3.5 border-t border-[var(--sidebar-divider)]' : ''}
               >
-                {/* 显著可折叠分类栏标题 (带有色标识条、5字分类名称、项数徽章) */}
+                {/* 静谧分类标题行（无色块、无数字胶囊、纯排版层次） */}
                 <button
                   type="button"
                   onClick={() => toggleGroupCollapse(group.id)}
-                  className={`w-full px-2 py-1.5 flex items-center justify-between rounded-lg ${theme.headerBg} text-slate-200 transition-colors cursor-pointer select-none group/hdr`}
+                  className="w-full px-2.5 pb-1.5 flex items-center justify-between text-left cursor-pointer select-none group/hdr focus:outline-none"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-1.5 h-3.5 rounded-full ${theme.dot} shrink-0`} />
-                    <span className="font-bold text-xs tracking-wider text-slate-100">{group.title}</span>
-                    {containsActive && isGroupCollapsed && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block shrink-0 animate-pulse" title="当前激活项在此分类中" />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5 text-slate-400 group-hover/hdr:text-slate-200 shrink-0">
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-950/80 text-slate-300 font-mono border border-slate-800">
-                      {group.items.length}项
-                    </span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                        isGroupCollapsed ? '-rotate-90' : 'rotate-0'
-                      }`}
-                    />
-                  </div>
+                  <span className={`text-[0.75rem] font-semibold tracking-[0.02em] leading-[1.4] transition-colors duration-150 ${
+                    containsActive && isGroupCollapsed
+                      ? 'text-[var(--sidebar-active-text)]'
+                      : 'text-[var(--sidebar-text-muted)] group-hover/hdr:text-[var(--sidebar-text-strong)]'
+                  }`}>
+                    {group.title}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-[var(--sidebar-text-muted)] opacity-75 group-hover/hdr:text-[var(--sidebar-text-strong)] group-hover/hdr:opacity-100 transition-transform duration-200 ${
+                      isGroupCollapsed ? '-rotate-90' : 'rotate-0'
+                    }`}
+                    strokeWidth={1.75}
+                  />
                 </button>
 
-                {/* 分组内菜单项列表 (带左侧引导线连接) */}
+                {/* 分组内菜单项列表 */}
                 {!isGroupCollapsed && (
-                  <div className="mt-1 space-y-0.5 pl-1.5 border-l-2 border-slate-800/80 ml-2">
+                  <div className="space-y-[2px]">
                     {group.items.map(item => {
                       const isActive = activeTab === item.key;
                       const Icon = item.icon;
@@ -643,29 +694,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           key={item.key}
                           type="button"
                           onClick={() => setActiveTab(item.key)}
-                          className={`group w-full h-8 flex items-center px-2 rounded-lg text-left text-[13px] transition cursor-pointer relative ${
+                          className={`group w-full min-h-[36px] py-[7px] flex items-center px-2.5 rounded-[8px] text-left text-[0.875rem] tracking-[-0.008em] transition-all duration-150 cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)]/40 ${
                             isActive
-                              ? 'bg-blue-600 text-white font-medium shadow-xs'
-                              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                              ? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-text)] font-semibold shadow-[var(--sidebar-active-shadow)] ring-1 ring-[var(--sidebar-active-ring)]'
+                              : 'text-[var(--sidebar-text)] font-medium hover:bg-[var(--sidebar-hover)] hover:text-[var(--sidebar-text-strong)]'
                           }`}
-                          title={item.description}
+                          title={`${displayLabel} · ${item.description}`}
                         >
-                          {/* 激活指示白条 */}
-                          {isActive && (
-                            <span className="absolute left-1 top-2 bottom-2 w-1 bg-white rounded-full" />
-                          )}
-
-                          <div className="flex items-center gap-2 min-w-0 flex-1 pl-1">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <div className="w-4 h-4 flex items-center justify-center shrink-0">
-                              <Icon 
-                                className={`w-4 h-4 transition-colors ${
-                                  isActive ? 'text-white' : 'text-slate-400 group-hover:text-blue-300'
-                                }`} 
+                              <Icon
+                                className={`w-[15px] h-[15px] transition-colors duration-150 ${
+                                  isActive
+                                    ? 'text-[var(--sidebar-active-icon)]'
+                                    : 'text-[var(--sidebar-icon)] group-hover:text-[var(--sidebar-text-strong)]'
+                                }`}
+                                strokeWidth={isActive ? 2 : 1.75}
                               />
                             </div>
-                            <span className="truncate select-none font-medium tracking-tight">{displayLabel}</span>
+                            <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap select-none leading-[1.45]">
+                              {displayLabel}
+                            </span>
                             {badge && (
-                              <span className={`ml-auto text-[10px] px-1.5 py-0.5 rounded-full font-bold border ${badge.color}`}>
+                              <span
+                                className={`ml-2 shrink-0 text-[0.75rem] font-semibold tabular-nums leading-[1.35] ${
+                                  isActive ? 'text-[var(--sidebar-active-text)]' : badge.textColor
+                                }`}
+                              >
                                 {badge.count}
                               </span>
                             )}
@@ -681,24 +736,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </nav>
 
-      {/* 底部折叠/展开操作栏 (极度扁平集约，高度压至 36px) */}
-      <div className="p-1.5 border-t border-slate-800/80 bg-slate-950/60 shrink-0">
+      {/* 3. 底部极简纯图标收起/恢复切换栏（无文字、无框、直角贴合菜单底边） */}
+      <div
+        className={`relative z-10 h-11 border-t border-[var(--sidebar-divider)] bg-[var(--sidebar-bg)] rounded-none shrink-0 flex items-center transition-colors duration-200 ${
+          isCollapsed ? 'justify-center px-0' : 'justify-end px-3'
+        }`}
+      >
         <button
           type="button"
-          onClick={toggleCollapsed}
-          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer text-xs font-medium ${
-            isCollapsed ? 'justify-center px-0' : ''
-          }`}
-          title={isCollapsed ? '展开完整导航菜单' : '收起导航菜单为图标模式'}
-          aria-label={isCollapsed ? '展开完整导航菜单' : '收起导航菜单为图标模式'}
+          onClick={toggleSidebarCollapse}
+          title={isCollapsed ? '展开菜单栏' : '收起菜单栏'}
+          aria-label={isCollapsed ? '展开菜单栏' : '收起菜单栏'}
+          aria-expanded={!isCollapsed}
+          className="w-8 h-8 rounded-[8px] flex items-center justify-center text-[var(--sidebar-icon)] opacity-60 hover:opacity-100 hover:bg-[var(--sidebar-hover)] hover:text-[var(--sidebar-text-strong)] transition-all duration-150 cursor-pointer focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)]/35"
         >
           {isCollapsed ? (
-            <PanelLeftOpen className="w-4.5 h-4.5 text-blue-400" />
+            <PanelLeftOpen className="w-[16px] h-[16px]" strokeWidth={1.75} />
           ) : (
-            <>
-              <PanelLeftClose className="w-4 h-4 text-slate-400" />
-              <span>收起侧边菜单</span>
-            </>
+            <PanelLeftClose className="w-[16px] h-[16px]" strokeWidth={1.75} />
           )}
         </button>
       </div>

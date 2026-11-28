@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
   MedicalEquipment, 
-  AuthUser 
+  AuthUser,
+  LaminarFilterStageKey
 } from '../types';
 import { 
   Calendar, 
@@ -22,11 +23,14 @@ import {
   RefreshCw,
   Sparkles,
   TrendingDown,
-  Info
+  Info,
+  Wind
 } from 'lucide-react';
 import { getUserDepartment, isHeadNurse, isClinicalStaff } from '../utils/authUtils';
 import { Pagination } from './Pagination';
 import { getEquipmentCalibrationInfo, CalibrationInfo } from '../utils/calibrationUtils';
+import { isNonMedicalSpecialEquipment } from '../utils/laminarFilterUtils';
+import { LaminarAirflowHealthDashboard } from './LaminarAirflowHealthDashboard';
 import { MetrologyCertificateViewModal } from './metrology/MetrologyCertificateViewModal';
 import { MetrologyRegistrationModal } from './metrology/MetrologyRegistrationModal';
 import { MetrologyBatchDispatchModal } from './metrology/MetrologyBatchDispatchModal';
@@ -37,6 +41,10 @@ interface MaintenancePlansViewProps {
   onOpenRepairModalForDevice: (device: MedicalEquipment) => void;
   onUpdateEquipment?: (updated: MedicalEquipment) => void;
   onViewDeviceDetail?: (device: MedicalEquipment) => void;
+  onOpenLaminarScan?: (device: MedicalEquipment, stages?: LaminarFilterStageKey[]) => void;
+  onOpenLaminarExport?: () => void;
+  includeNonMedicalSpecial?: boolean;
+  onToggleIncludeNonMedicalSpecial?: (checked: boolean) => void;
 }
 
 export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
@@ -44,13 +52,17 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
   currentUser,
   onOpenRepairModalForDevice,
   onUpdateEquipment,
-  onViewDeviceDetail
+  onViewDeviceDetail,
+  onOpenLaminarScan,
+  onOpenLaminarExport,
+  includeNonMedicalSpecial: externalIncludeNonMed,
+  onToggleIncludeNonMedicalSpecial
 }) => {
   const userDept = getUserDepartment(currentUser);
   const isNurse = isHeadNurse(currentUser) || isClinicalStaff(currentUser);
 
-  // 顶层子视图切换: 'metrology' (计量强检与校准台账) | 'pm_plans' (预防性维护PM排程) | 'agencies' (送检机构资质)
-  const [activeSubTab, setActiveSubTab] = useState<'metrology' | 'pm_plans' | 'agencies'>('metrology');
+  // 顶层子视图切换: 'metrology' (计量强检与校准台账) | 'pm_plans' (预防性维护PM排程) | 'laminar_health' (手术室层流健康) | 'agencies' (送检机构资质)
+  const [activeSubTab, setActiveSubTab] = useState<'metrology' | 'pm_plans' | 'laminar_health' | 'agencies'>('metrology');
 
   // 计量台账筛选状态
   const [deptFilter, setDeptFilter] = useState<string>(() => (isNurse && userDept ? userDept : ''));
@@ -73,13 +85,33 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  const [localIncludeNonMed, setLocalIncludeNonMed] = useState<boolean>(false);
+  const includeNonMed = externalIncludeNonMed !== undefined ? externalIncludeNonMed : localIncludeNonMed;
+  const handleToggleNonMed = (checked: boolean) => {
+    if (onToggleIncludeNonMedicalSpecial) {
+      onToggleIncludeNonMedicalSpecial(checked);
+    } else {
+      setLocalIncludeNonMed(checked);
+    }
+  };
+
+  const nonMedicalSpecialCount = useMemo(
+    () => equipmentList.filter(eq => isNonMedicalSpecialEquipment(eq)).length,
+    [equipmentList]
+  );
+
+  const scopedEquipmentList = useMemo(
+    () => (includeNonMed ? equipmentList : equipmentList.filter(eq => !isNonMedicalSpecialEquipment(eq))),
+    [equipmentList, includeNonMed]
+  );
+
   const departmentsList = useMemo(() => {
     const set = new Set<string>();
-    equipmentList.forEach(e => {
+    scopedEquipmentList.forEach(e => {
       if (e.department) set.add(e.department);
     });
     return Array.from(set);
-  }, [equipmentList]);
+  }, [scopedEquipmentList]);
 
   // 全院计量数据聚合与统计
   const metrologyStats = useMemo(() => {
@@ -90,7 +122,7 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
     let validCount = 0;
     let totalSavingsEst = 0;
 
-    equipmentList.forEach(eq => {
+    scopedEquipmentList.forEach(eq => {
       const info = getEquipmentCalibrationInfo(eq);
       if (info.isMandatory) {
         totalMandatory++;
@@ -116,11 +148,11 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
       validCount,
       totalSavingsEst
     };
-  }, [equipmentList]);
+  }, [scopedEquipmentList]);
 
   // 计量台账设备列表过滤
   const filteredMetrologyList = useMemo(() => {
-    return equipmentList.filter(item => {
+    return scopedEquipmentList.filter(item => {
       if (deptFilter && item.department !== deptFilter) return false;
       
       const cal = getEquipmentCalibrationInfo(item);
@@ -143,11 +175,11 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
       }
       return true;
     });
-  }, [equipmentList, deptFilter, calTypeFilter, searchKey]);
+  }, [scopedEquipmentList, deptFilter, calTypeFilter, searchKey]);
 
   // PM 预防性维护计划过滤
   const filteredPmList = useMemo(() => {
-    return equipmentList.filter(item => {
+    return scopedEquipmentList.filter(item => {
       if (deptFilter && item.department !== deptFilter) return false;
 
       if (quarterFilter !== 'all') {
@@ -169,7 +201,7 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
       }
       return true;
     });
-  }, [equipmentList, deptFilter, quarterFilter, searchKey]);
+  }, [scopedEquipmentList, deptFilter, quarterFilter, searchKey]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -248,8 +280,20 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
           </p>
         </div>
 
-        {/* View Switcher Tabs */}
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg border border-slate-200 self-start md:self-auto">
+        {/* 统计口径切换 + View Switcher Tabs */}
+        <div className="flex flex-wrap items-center gap-2.5 self-start md:self-auto">
+          {nonMedicalSpecialCount > 0 && (
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeNonMed}
+                onChange={(e) => handleToggleNonMed(e.target.checked)}
+                className="rounded border-slate-300 text-cyan-700 focus:ring-cyan-500 cursor-pointer"
+              />
+              <span>计入非医特殊设备 ({nonMedicalSpecialCount}台)</span>
+            </label>
+          )}
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg border border-slate-200">
           <button
             onClick={() => setActiveSubTab('metrology')}
             className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
@@ -275,8 +319,20 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
           </button>
 
           <button
+            onClick={() => setActiveSubTab('laminar_health')}
+            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'laminar_health'
+                ? 'bg-white text-cyan-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Wind className="w-3.5 h-3.5 text-cyan-600" />
+            <span>手术室层流健康</span>
+          </button>
+
+          <button
             onClick={() => setActiveSubTab('agencies')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
               activeSubTab === 'agencies'
                 ? 'bg-white text-indigo-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -285,10 +341,12 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
             <Building2 className="w-3.5 h-3.5 text-emerald-600" />
             <span>资质送检机构名录</span>
           </button>
+          </div>
         </div>
       </div>
 
-      {/* KPI Alert Strip */}
+      {/* KPI Alert Strip (hidden on Laminar Health sub-tab which renders its own KPI cards) */}
+      {activeSubTab !== 'laminar_health' && (
       <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 p-3 bg-slate-50/80 border-b border-slate-200 text-xs shrink-0">
         <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-2xs">
           <div className="text-slate-500 text-[11px] font-medium flex items-center gap-1">
@@ -352,8 +410,10 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
           <div className="text-[10px] text-slate-400 mt-0.5">财税〔2017〕20号</div>
         </div>
       </div>
+      )}
 
       {/* Filter and Action Bar */}
+      {activeSubTab !== 'laminar_health' && (
       <div className="p-3 border-b border-slate-200 bg-white flex flex-col md:flex-row md:items-center justify-between gap-2.5 shrink-0 text-xs">
         <div className="flex flex-wrap items-center gap-2 flex-1">
           {/* Department Filter */}
@@ -448,6 +508,7 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Main Table / Sub-view Content */}
       <div className="flex-1 min-h-0 overflow-auto">
@@ -694,10 +755,22 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
             ))}
           </div>
         )}
+
+        {/* TAB 4: 手术室层流健康看板 (Laminar Airflow Health) */}
+        {activeSubTab === 'laminar_health' && (
+          <div className="p-4 bg-slate-50/70 min-h-full">
+            <LaminarAirflowHealthDashboard
+              equipmentList={equipmentList}
+              onOpenFilterScan={onOpenLaminarScan}
+              onOpenExportQr={onOpenLaminarExport}
+              onSelectDeviceDetail={(dev) => onViewDeviceDetail?.(dev)}
+            />
+          </div>
+        )}
       </div>
 
       {/* Pagination Footer */}
-      {activeSubTab !== 'agencies' && (
+      {activeSubTab !== 'agencies' && activeSubTab !== 'laminar_health' && (
         <Pagination
           currentPage={currentPage}
           pageSize={pageSize}

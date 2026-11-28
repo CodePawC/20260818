@@ -564,7 +564,7 @@ export const EquipmentGroupedCardDeck: React.FC<EquipmentGroupedCardDeckProps> =
       </div>
 
       {/* 3. 动态聚合卡片组内容列表 */}
-      <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4">
         {groups.length === 0 ? (
           <div className="p-12 text-center text-slate-500 bg-white rounded-xl border border-slate-200 shadow-2xs my-auto">
             <AlertCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />

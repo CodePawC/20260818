@@ -136,7 +136,7 @@ export const VendorDossierPdfModal: React.FC<VendorDossierPdfModalProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {order.quoteParts.map((part, idx) => (
+                {(order.quoteParts || []).map((part, idx) => (
                   <tr key={part.id} className="hover:bg-slate-50">
                     <td className="border border-slate-200 p-2 text-center text-slate-500">{idx + 1}</td>
                     <td className="border border-slate-200 p-2 font-medium text-slate-800">{part.name}</td>
@@ -146,25 +146,25 @@ export const VendorDossierPdfModal: React.FC<VendorDossierPdfModalProps> = ({
                         {part.isOriginal ? '原厂正品' : '兼容认证'}
                       </span>
                     </td>
-                    <td className="border border-slate-200 p-2 text-center">{part.quantity}</td>
-                    <td className="border border-slate-200 p-2 text-right font-mono">¥{part.unitPrice.toLocaleString()}</td>
-                    <td className="border border-slate-200 p-2 text-right font-mono font-semibold">¥{part.totalPrice.toLocaleString()}</td>
-                    <td className="border border-slate-200 p-2 text-center text-slate-600">{part.warrantyPeriodMonths} 个月</td>
+                    <td className="border border-slate-200 p-2 text-center">{part.quantity ?? 1}</td>
+                    <td className="border border-slate-200 p-2 text-right font-mono">¥{(part.unitPrice ?? 0).toLocaleString()}</td>
+                    <td className="border border-slate-200 p-2 text-right font-mono font-semibold">¥{(part.totalPrice ?? 0).toLocaleString()}</td>
+                    <td className="border border-slate-200 p-2 text-center text-slate-600">{part.warrantyPeriodMonths ?? 0} 个月</td>
                   </tr>
                 ))}
                 <tr className="bg-slate-50">
                   <td colSpan={6} className="border border-slate-200 p-2 text-right text-slate-600">工时费：</td>
-                  <td className="border border-slate-200 p-2 text-right font-mono">¥{order.quoteLaborCost.toLocaleString()}</td>
+                  <td className="border border-slate-200 p-2 text-right font-mono">¥{(order.quoteLaborCost ?? 0).toLocaleString()}</td>
                   <td className="border border-slate-200 p-2"></td>
                 </tr>
                 <tr className="bg-slate-50">
                   <td colSpan={6} className="border border-slate-200 p-2 text-right text-slate-600">差旅检测费：</td>
-                  <td className="border border-slate-200 p-2 text-right font-mono">¥{order.quoteTravelCost.toLocaleString()}</td>
+                  <td className="border border-slate-200 p-2 text-right font-mono">¥{(order.quoteTravelCost ?? 0).toLocaleString()}</td>
                   <td className="border border-slate-200 p-2"></td>
                 </tr>
                 <tr className="bg-slate-100 font-bold">
                   <td colSpan={6} className="border border-slate-200 p-2 text-right text-slate-800">供应商初始报价合计：</td>
-                  <td className="border border-slate-200 p-2 text-right text-indigo-700 font-mono text-sm">¥{order.quoteGrandTotal.toLocaleString()}</td>
+                  <td className="border border-slate-200 p-2 text-right text-indigo-700 font-mono text-sm">¥{(order.quoteGrandTotal ?? 0).toLocaleString()}</td>
                   <td className="border border-slate-200 p-2 text-center text-slate-500">有效期至 {order.quoteValidUntil || '30天'}</td>
                 </tr>
               </tbody>
@@ -183,16 +183,16 @@ export const VendorDossierPdfModal: React.FC<VendorDossierPdfModalProps> = ({
                 <span>第三部分：医院多部门多科室联合审价与议价会签表</span>
               </div>
               <div className="flex items-center space-x-4 text-xs font-semibold">
-                <span className="text-slate-600">初始报价：¥{order.quoteGrandTotal.toLocaleString()}</span>
-                <span className="text-emerald-700">最终成交价：¥{order.finalNegotiatedPrice.toLocaleString()}</span>
+                <span className="text-slate-600">初始报价：¥{(order.quoteGrandTotal ?? 0).toLocaleString()}</span>
+                <span className="text-emerald-700">最终成交价：¥{(order.finalNegotiatedPrice ?? order.quoteGrandTotal ?? 0).toLocaleString()}</span>
                 <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded font-bold">
-                  审减节约：¥{order.savingsAmount.toLocaleString()} ({order.savingsRate}%)
+                  审减节约：¥{(order.savingsAmount ?? 0).toLocaleString()} ({order.savingsRate ?? 0}%)
                 </span>
               </div>
             </div>
 
             <div className="space-y-3">
-              {order.multiDeptOpinions.map((op, idx) => (
+              {(order.multiDeptOpinions || []).map((op, idx) => (
                 <div key={idx} className="bg-white p-3 rounded-lg border border-slate-200 text-xs">
                   <div className="flex items-center justify-between mb-1.5">
                     <div className="flex items-center space-x-2">
@@ -224,10 +224,10 @@ export const VendorDossierPdfModal: React.FC<VendorDossierPdfModalProps> = ({
                         <span><strong>第 {r.round} 轮议价函</strong> ({r.initiatorDept} - {r.initiatorName})</span>
                         <span className="text-slate-500">{r.initiatedAt}</span>
                       </div>
-                      <p className="text-slate-700 mb-1.5"><span className="text-red-700 font-semibold">[要求目标价 ¥{r.demandedPrice.toLocaleString()}]</span> {r.hospitalNote}</p>
-                      {r.vendorResponsePrice && (
+                      <p className="text-slate-700 mb-1.5"><span className="text-red-700 font-semibold">[要求目标价 ¥{(r.demandedPrice ?? 0).toLocaleString()}]</span> {r.hospitalNote}</p>
+                      {r.vendorResponsePrice !== undefined && (
                         <div className="mt-1 pt-1 border-t border-dashed border-slate-200 text-emerald-800">
-                          <span className="font-semibold">[供应商反馈 ¥{r.vendorResponsePrice.toLocaleString()}]</span> {r.vendorNote}
+                          <span className="font-semibold">[供应商反馈 ¥{(r.vendorResponsePrice ?? 0).toLocaleString()}]</span> {r.vendorNote}
                         </div>
                       )}
                     </div>
@@ -298,9 +298,9 @@ export const VendorDossierPdfModal: React.FC<VendorDossierPdfModalProps> = ({
                 <div><span className="text-slate-500">发票代码：</span><span className="font-mono text-slate-700">{order.invoiceRecord.invoiceCode}</span></div>
                 <div><span className="text-slate-500">发票号码：</span><span className="font-mono font-bold text-indigo-700">{order.invoiceRecord.invoiceNo}</span></div>
                 <div><span className="text-slate-500">开票日期：</span><span className="text-slate-700">{order.invoiceRecord.invoiceDate}</span></div>
-                <div><span className="text-slate-500">不含税金额：</span><span className="font-mono text-slate-700">¥{order.invoiceRecord.untaxedAmount?.toLocaleString()}</span></div>
-                <div><span className="text-slate-500">税率及税额：</span><span className="font-mono text-slate-700">{order.invoiceRecord.taxRate}% (¥{order.invoiceRecord.taxAmount?.toLocaleString()})</span></div>
-                <div><span className="text-slate-500">开票总金额(价税合计)：</span><span className="font-mono font-bold text-base text-red-600">¥{order.invoiceRecord.invoiceAmount.toLocaleString()}</span></div>
+                <div><span className="text-slate-500">不含税金额：</span><span className="font-mono text-slate-700">¥{(order.invoiceRecord.untaxedAmount ?? 0).toLocaleString()}</span></div>
+                <div><span className="text-slate-500">税率及税额：</span><span className="font-mono text-slate-700">{order.invoiceRecord.taxRate ?? 0}% (¥{(order.invoiceRecord.taxAmount ?? 0).toLocaleString()})</span></div>
+                <div><span className="text-slate-500">开票总金额(价税合计)：</span><span className="font-mono font-bold text-base text-red-600">¥{(order.invoiceRecord.invoiceAmount ?? 0).toLocaleString()}</span></div>
                 <div><span className="text-slate-500">销售方(供应商)：</span><span className="text-slate-700">{order.invoiceRecord.sellerName}</span></div>
                 <div><span className="text-slate-500">销方税号：</span><span className="font-mono text-slate-700">{order.invoiceRecord.sellerTaxNo}</span></div>
                 <div className="col-span-3 pt-2 border-t border-slate-200 flex justify-between items-center">

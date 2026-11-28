@@ -95,6 +95,27 @@ export interface OutsourcedDispatchMeta {
   autoCreateProjectLedger?: boolean;
 }
 
+export interface MergedCaoliaoFollowupRecord {
+  recordNo: string;
+  originalWorkOrderId: string;
+  recordId?: string;
+  codeId?: string;
+  maintenanceTime: string;
+  engineerName: string;
+  engineerPhone?: string;
+  maintenanceProject?: string;
+  faultDescription: string;
+  solutionDescription?: string;
+  maintenanceResult?: string;
+  photoUrl?: string;
+  photoUrls?: string[];
+  acceptanceSignature?: string;
+  mergedAt: string;
+  mergeMode: 'auto' | 'manual';
+  mergedBy?: string;
+  originalWorkOrderSnapshot?: Partial<EngineeringWorkOrder>;
+}
+
 export interface EngineeringWorkOrder {
   id: string; // e.g. "WO-20260906-001"
   equipmentId: string;
@@ -121,7 +142,25 @@ export interface EngineeringWorkOrder {
   caoliaoRecordId?: number;
   caoliaoRecordNo?: string;
   caoliaoCodeId?: string;
+  followupCaoliaoRecordNos?: string[];
+  mergedFollowupRecords?: MergedCaoliaoFollowupRecord[];
+  preMergeStateSnapshot?: {
+    status: WorkOrderStatus;
+    totalDowntimeHours: number;
+    isSlaResponseMet: boolean;
+    isSlaRepairMet: boolean;
+    assignedEngineerName?: string;
+    repairAction?: string;
+    solutionDescription?: string;
+    repairFinishedTime?: string;
+    acceptanceTime?: string;
+    acceptanceStaffName?: string;
+    acceptanceSignature?: string;
+    clinicalFeedback?: string;
+  };
+  solutionDescription?: string;
   photoUrl?: string;
+  photoUrls?: string[];
   videoUrl?: string;
 
   // 预派工 / 拟定工程师内部讨论暂存信息

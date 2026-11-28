@@ -26,6 +26,7 @@ import {
 import { getEquipmentValidityInfo } from '../utils/validityUtils';
 import { calculateHospitalBudgetOverview } from '../utils/budgetExecutionUtils';
 import { BudgetExecutionWarningSection } from './BudgetExecutionWarningSection';
+import { Pagination } from './Pagination';
 
 interface AnalyticsViewProps {
   equipmentList: MedicalEquipment[];
@@ -43,6 +44,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<string>('2026-08');
   const [selectedDate, setSelectedDate] = useState<string>('2026-08-07');
   const [overdueSectionTab, setOverdueSectionTab] = useState<'permitted' | 'pending'>('permitted');
+  const [overduePage, setOverduePage] = useState<number>(1);
+  const [overduePageSize, setOverduePageSize] = useState<number>(6);
 
   // Extract available years, months, and dates from equipment list
   const { years, months, dates } = useMemo(() => {
@@ -98,32 +101,27 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return { totalCost: cost, recordCount: count, deptCostMap };
   }, [timeScope, selectedYear, selectedMonth, selectedDate, equipmentList]);
 
-  // Category breakdown
-  const categoryCounts: Record<string, number> = {};
-  const deptCounts: Record<string, number> = {};
-  let totalCostAll = 0;
+  // 单次扫描聚合分类、科室、维保总费用、效期风险及超期准用备案统计
+  const {
+    categoryCounts,
+    deptCounts,
+    totalCostAll,
+    highRiskCount,
+    mediumRiskCount,
+    lowRiskCount,
+    unknownValidityCount,
+    normalRunningCount,
+    overdueAnalytics
+  } = useMemo(() => {
+    const catMap: Record<string, number> = {};
+    const dptMap: Record<string, number> = {};
+    let costAll = 0;
+    let high = 0;
+    let med = 0;
+    let low = 0;
+    let unknown = 0;
+    let normalRunning = 0;
 
-  let highRiskCount = 0;
-  let mediumRiskCount = 0;
-  let lowRiskCount = 0;
-  let unknownValidityCount = 0;
-
-  equipmentList.forEach(e => {
-    categoryCounts[e.category] = (categoryCounts[e.category] || 0) + 1;
-    deptCounts[e.department] = (deptCounts[e.department] || 0) + 1;
-    e.repairRecords?.forEach(r => {
-      totalCostAll += r.cost || 0;
-    });
-
-    const vInfo = getEquipmentValidityInfo(e);
-    if (vInfo.riskLevel === 'high') highRiskCount++;
-    else if (vInfo.riskLevel === 'medium') mediumRiskCount++;
-    else if (vInfo.riskLevel === 'low') lowRiskCount++;
-    else unknownValidityCount++;
-  });
-
-  // 超期服役与准用备案专项指标统计
-  const overdueAnalytics = useMemo(() => {
     let totalExpired = 0;
     let permittedActive = 0;
     let pendingFiling = 0;
@@ -138,19 +136,34 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       vInfo: ReturnType<typeof getEquipmentValidityInfo>;
     }> = [];
 
-    equipmentList.forEach((eq) => {
-      const vInfo = getEquipmentValidityInfo(eq);
+    equipmentList.forEach(e => {
+      const cat = e.category || '未分类装备';
+      const dept = e.department || '未知科室';
+      catMap[cat] = (catMap[cat] || 0) + 1;
+      dptMap[dept] = (dptMap[dept] || 0) + 1;
+      if (e.status === '正常运行') normalRunning++;
+
+      e.repairRecords?.forEach(r => {
+        costAll += r.cost || 0;
+      });
+
+      const vInfo = getEquipmentValidityInfo(e);
+      if (vInfo.riskLevel === 'high') high++;
+      else if (vInfo.riskLevel === 'medium') med++;
+      else if (vInfo.riskLevel === 'low') low++;
+      else unknown++;
+
       if (vInfo.isExpired) {
         totalExpired++;
         if (vInfo.isFilingActive) {
           permittedActive++;
-          permittedDevices.push({ equipment: eq, vInfo });
-          if (eq.overdueFiling?.refurbishCost) {
-            totalRefurbishInvestment += eq.overdueFiling.refurbishCost;
+          permittedDevices.push({ equipment: e, vInfo });
+          if (e.overdueFiling?.refurbishCost) {
+            totalRefurbishInvestment += e.overdueFiling.refurbishCost;
           }
         } else {
           pendingFiling++;
-          pendingDevices.push({ equipment: eq, vInfo });
+          pendingDevices.push({ equipment: e, vInfo });
         }
       } else if (vInfo.isExpiringSoon) {
         expiringSoon++;
@@ -158,16 +171,35 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     });
 
     return {
-      totalExpired,
-      permittedActive,
-      pendingFiling,
-      expiringSoon,
-      totalRefurbishInvestment,
-      permittedDevices,
-      pendingDevices,
-      complianceRate: totalExpired > 0 ? Math.round((permittedActive / totalExpired) * 100) : 100
+      categoryCounts: catMap,
+      deptCounts: dptMap,
+      totalCostAll: costAll,
+      highRiskCount: high,
+      mediumRiskCount: med,
+      lowRiskCount: low,
+      unknownValidityCount: unknown,
+      normalRunningCount: normalRunning,
+      overdueAnalytics: {
+        totalExpired,
+        permittedActive,
+        pendingFiling,
+        expiringSoon,
+        totalRefurbishInvestment,
+        permittedDevices,
+        pendingDevices,
+        complianceRate: totalExpired > 0 ? Math.round((permittedActive / totalExpired) * 100) : 100
+      }
     };
   }, [equipmentList]);
+
+  const activeOverdueList =
+    overdueSectionTab === 'permitted'
+      ? overdueAnalytics.permittedDevices
+      : overdueAnalytics.pendingDevices;
+  const paginatedOverdueList = useMemo(() => {
+    const start = (overduePage - 1) * overduePageSize;
+    return activeOverdueList.slice(start, start + overduePageSize);
+  }, [activeOverdueList, overduePage, overduePageSize]);
 
   // 预算执行与折旧进度宏观统计
   const budgetOverview = useMemo(() => {
@@ -203,7 +235,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-2xs">
             <p className="text-xs text-slate-500 font-medium">设备综合完好率</p>
             <p className="text-xl font-bold text-emerald-600 mt-1">
-              {Math.round((equipmentList.filter(e => e.status === '正常运行').length / totalDevices) * 100)}%
+              {Math.round((normalRunningCount / totalDevices) * 100)}%
             </p>
           </div>
 
@@ -250,7 +282,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   预算执行红线预警：全院共检出 {budgetOverview.exceededCount} 台设备累计维保已触及原值40%预算上限、{budgetOverview.approachingCount} 台设备即将触及上限
                 </span>
                 <p className="text-amber-800 text-[11px] mt-0.5">
-                  全院平均折旧进度达 {budgetOverview.overallDepreciationProgressRate}%，维保预算整体执行率 {budgetOverview.overallBudgetExecutionRate}%。对即将触及预算上限的设备，建议实施严格大修限额审批或纳入更新论证储备。
+                  全院平均折旧进度达 {budgetOverview.averageDepreciationRate}%，维保预算整体执行率 {budgetOverview.averageExecutionRate}%。对即将触及预算上限的设备，建议实施严格大修限额审批或纳入更新论证储备。
                 </p>
               </div>
             </div>
@@ -358,7 +390,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setOverdueSectionTab('permitted')}
+                onClick={() => {
+                  setOverdueSectionTab('permitted');
+                  setOverduePage(1);
+                }}
                 className={`pb-2 px-2 text-xs font-bold border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
                   overdueSectionTab === 'permitted'
                     ? 'border-emerald-600 text-emerald-700'
@@ -371,7 +406,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => setOverdueSectionTab('pending')}
+                onClick={() => {
+                  setOverdueSectionTab('pending');
+                  setOverduePage(1);
+                }}
                 className={`pb-2 px-2 text-xs font-bold border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
                   overdueSectionTab === 'pending'
                     ? 'border-amber-600 text-amber-700'
@@ -397,7 +435,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {overdueAnalytics.permittedDevices.map(({ equipment: eq, vInfo }) => {
+                  {paginatedOverdueList.map(({ equipment: eq, vInfo }) => {
                     const filing = eq.overdueFiling;
                     return (
                       <div
@@ -479,7 +517,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {overdueAnalytics.pendingDevices.map(({ equipment: eq, vInfo }) => (
+                  {paginatedOverdueList.map(({ equipment: eq, vInfo }) => (
                     <div
                       key={eq.id}
                       className="p-3 rounded-lg border border-amber-200 bg-amber-50/40 hover:bg-amber-50/70 transition flex flex-col justify-between gap-2.5"
@@ -524,6 +562,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {activeOverdueList.length > overduePageSize && (
+            <div className="rounded-lg border border-slate-200 overflow-hidden">
+              <Pagination
+                currentPage={overduePage}
+                pageSize={overduePageSize}
+                totalCount={activeOverdueList.length}
+                onPageChange={setOverduePage}
+                onPageSizeChange={(sz) => {
+                  setOverduePageSize(sz);
+                  setOverduePage(1);
+                }}
+              />
             </div>
           )}
         </div>
@@ -648,6 +701,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         {/* 关键功能集成：台账预算执行预警与折旧进度管控看板 */}
         <BudgetExecutionWarningSection
           equipmentList={equipmentList}
+          precomputedOverview={budgetOverview}
           onViewDeviceDetail={onViewDeviceDetail}
           onNavigateToApprovals={onNavigateToApprovals}
         />
@@ -744,8 +798,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
 
               <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span>全院平均折旧进度: <strong className="text-slate-800 font-mono">{budgetOverview.overallDepreciationProgressRate}%</strong></span>
-                <span>预算整体执行: <strong className="text-slate-800 font-mono">{budgetOverview.overallBudgetExecutionRate}%</strong></span>
+                <span>全院平均折旧进度: <strong className="text-slate-800 font-mono">{budgetOverview.averageDepreciationRate}%</strong></span>
+                <span>预算整体执行: <strong className="text-slate-800 font-mono">{budgetOverview.averageExecutionRate}%</strong></span>
               </div>
             </div>
           </div>
@@ -756,58 +810,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <BarChart3 className="w-4 h-4 text-blue-600" /> 设备资产类别分布 Category
             </h3>
             <div className="space-y-3">
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-semibold text-rose-700">
-                  <span className="flex items-center gap-1"><AlertTriangle className="w-3 h-3 text-rose-500" /> 高风险 (已超期)</span>
-                  <span>{highRiskCount} 台 ({Math.round((highRiskCount / totalDevices) * 100)}%)</span>
-                </div>
-                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-rose-500 rounded-full transition-all" style={{ width: `${Math.round((highRiskCount / totalDevices) * 100)}%` }}></div>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-semibold text-amber-700">
-                  <span className="flex items-center gap-1"><AlertCircle className="w-3 h-3 text-amber-500" /> 中风险 (临期预警)</span>
-                  <span>{mediumRiskCount} 台 ({Math.round((mediumRiskCount / totalDevices) * 100)}%)</span>
-                </div>
-                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-amber-500 rounded-full transition-all" style={{ width: `${Math.round((mediumRiskCount / totalDevices) * 100)}%` }}></div>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-semibold text-emerald-700">
-                  <span className="flex items-center gap-1"><CheckCircle2 className="w-3 h-3 text-emerald-500" /> 低风险 (效期正常)</span>
-                  <span>{lowRiskCount} 台 ({Math.round((lowRiskCount / totalDevices) * 100)}%)</span>
-                </div>
-                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${Math.round((lowRiskCount / totalDevices) * 100)}%` }}></div>
-                </div>
-              </div>
-
-              {unknownValidityCount > 0 && (
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs font-semibold text-slate-500">
-                    <span>未设定效期</span>
-                    <span>{unknownValidityCount} 台 ({Math.round((unknownValidityCount / totalDevices) * 100)}%)</span>
-                  </div>
-                  <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div className="h-full bg-slate-400 rounded-full transition-all" style={{ width: `${Math.round((unknownValidityCount / totalDevices) * 100)}%` }}></div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Category Distribution */}
-          <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-2xs space-y-3">
-            <h3 className="text-xs font-bold text-slate-800 flex items-center gap-2 border-b border-slate-100 pb-2.5">
-              <BarChart3 className="w-4 h-4 text-blue-600" /> 设备资产类别分布 Category
-            </h3>
-            <div className="space-y-3">
-              {Object.entries(categoryCounts).map(([cat, count]) => {
-                const percent = Math.round((count / totalDevices) * 100);
+              {(Object.entries(categoryCounts) as Array<[string, number]>).map(([cat, count]) => {
+                const percent = totalDevices > 0 ? Math.round((count / totalDevices) * 100) : 0;
                 return (
                   <div key={cat} className="space-y-1">
                     <div className="flex justify-between text-xs font-semibold text-slate-700">
@@ -829,8 +833,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <TrendingUp className="w-4 h-4 text-emerald-600" /> 使用科室分布密度 Department
             </h3>
             <div className="space-y-3">
-              {Object.entries(deptCounts).map(([dept, count]) => {
-                const percent = Math.round((count / totalDevices) * 100);
+              {(Object.entries(deptCounts) as Array<[string, number]>).map(([dept, count]) => {
+                const percent = totalDevices > 0 ? Math.round((count / totalDevices) * 100) : 0;
                 return (
                   <div key={dept} className="space-y-1">
                     <div className="flex justify-between text-xs font-semibold text-slate-700">

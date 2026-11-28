@@ -825,9 +825,9 @@ export const AdverseEventReportingView: React.FC<AdverseEventReportingViewProps>
               </div>
             </div>
 
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <div className="max-h-[420px] overflow-auto relative panoramic-scrollbar border border-slate-200 rounded-lg">
               <table className="w-full text-left text-xs border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 text-3xs uppercase font-bold">
                     <th className="py-2.5 px-3">国家直报回执编号</th>
                     <th className="py-2.5 px-3">直报时间</th>

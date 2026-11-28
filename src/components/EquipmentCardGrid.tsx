@@ -102,24 +102,24 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
     switch (status) {
       case '正常运行':
         return (
-          <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-md text-[11px] font-bold inline-flex items-center gap-1 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-xs"></span>
-            正常运行
+          <span className="inline-flex items-center gap-1.5 text-[0.74rem] font-medium text-[var(--app-text)] shrink-0">
+            <span className="w-[6px] h-[6px] rounded-full bg-emerald-500" />
+            <span>正常运行</span>
           </span>
         );
       case '维护保养中':
         return (
-          <span className="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-300 rounded-md text-[11px] font-bold inline-flex items-center gap-1 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shadow-xs"></span>
-            维护保养中
+          <span className="inline-flex items-center gap-1.5 text-[0.74rem] font-medium text-amber-700 dark:text-amber-400 shrink-0">
+            <span className="w-[6px] h-[6px] rounded-full bg-amber-500" />
+            <span>维护保养中</span>
           </span>
         );
       case '故障待修':
         return (
-          <div className="inline-flex items-center gap-1 shrink-0">
-            <span className="px-2 py-0.5 bg-rose-50 text-rose-800 border border-rose-300 rounded-md text-[11px] font-bold inline-flex items-center gap-1 shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shadow-xs"></span>
-              故障待修
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            <span className="inline-flex items-center gap-1.5 text-[0.74rem] font-semibold text-rose-600 dark:text-rose-400 shrink-0">
+              <span className="w-[6px] h-[6px] rounded-full bg-rose-500" />
+              <span>故障待修</span>
             </span>
             {allowStatus && (
               <button
@@ -128,10 +128,10 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
                   e.stopPropagation();
                   onChangeStatusForDevice(item);
                 }}
-                className="px-1.5 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold inline-flex items-center gap-0.5 shadow-2xs transition cursor-pointer"
+                className="px-1.5 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[0.68rem] font-medium inline-flex items-center gap-0.5 transition cursor-pointer"
                 title="快速标记故障已排除并恢复正常运行"
               >
-                <CheckCircle2 className="w-3 h-3" />
+                <CheckCircle2 className="w-2.5 h-2.5" />
                 <span>修复</span>
               </button>
             )}
@@ -139,14 +139,14 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
         );
       case '停用/报废':
         return (
-          <span className="px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-300 rounded-md text-[11px] font-bold inline-flex items-center gap-1 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
-            停用/报废
+          <span className="inline-flex items-center gap-1.5 text-[0.74rem] font-medium text-[var(--app-text-muted)] shrink-0">
+            <span className="w-[6px] h-[6px] rounded-full bg-slate-400/80" />
+            <span>停用/报废</span>
           </span>
         );
       default:
         return (
-          <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md text-[11px] font-bold shrink-0">
+          <span className="text-[0.74rem] font-medium text-[var(--app-text-secondary)] shrink-0">
             {status}
           </span>
         );
@@ -155,17 +155,17 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
 
   if (equipmentList.length === 0) {
     return (
-      <div className="p-12 text-center text-slate-500 my-auto">
-        <AlertCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-        <p className="text-base font-semibold text-slate-700">未找到符合条件的设备记录</p>
-        <p className="text-xs text-slate-400 mt-1">请尝试修改关键字、科室或运行状态筛选条件</p>
+      <div className="p-16 text-center text-[var(--app-text-muted)] my-auto">
+        <AlertCircle className="w-9 h-9 text-[var(--app-text-muted)]/40 mx-auto mb-2.5" strokeWidth={1.5} />
+        <p className="text-[0.92rem] font-semibold text-[var(--app-text)]">未找到符合条件的设备记录</p>
+        <p className="text-[0.76rem] text-[var(--app-text-muted)] mt-1">请尝试调整关键字、科室或运行状态筛选条件</p>
       </div>
     );
   }
 
   return (
-    <div className="p-3 sm:p-4 bg-slate-50/60 overflow-y-auto flex-1">
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5">
+    <div className="p-4 sm:p-5 bg-[var(--app-bg)] overflow-y-auto flex-1 min-h-0">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
         {equipmentList.map((item, index) => {
           const isSelected = selectedIds.includes(item.id);
           const photoUrl = getEquipmentPhoto(item);
@@ -182,15 +182,15 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
             <div
               key={item.id}
               onClick={() => onViewDetails(item)}
-              className={`bg-white rounded-xl border transition-all duration-200 shadow-2xs hover:shadow-md flex flex-col justify-between overflow-hidden cursor-pointer relative group ${
+              className={`bg-[var(--app-surface)] rounded-2xl border transition-all duration-200 shadow-[var(--app-shadow-card)] hover:shadow-[var(--app-shadow-float)] flex flex-col justify-between overflow-hidden cursor-pointer relative group ${
                 isSelected
-                  ? 'border-blue-500 ring-2 ring-blue-400/40 bg-blue-50/20'
-                  : 'border-slate-200/90 hover:border-slate-300'
+                  ? 'border-[var(--app-accent)] ring-2 ring-[var(--app-accent)]/25'
+                  : 'border-[var(--app-border)] hover:border-[var(--app-border-strong)]'
               }`}
             >
-              {/* 卡片顶部：勾选、编号、状态与AI健康分 */}
+              {/* 卡片顶部：勾选、编号、状态与健康分 */}
               <div
-                className="px-3.5 py-2.5 bg-slate-50/80 border-b border-slate-150 flex items-center justify-between gap-2"
+                className="px-4 py-2.5 bg-[var(--app-surface-subtle)] border-b border-[var(--app-border-subtle)] flex items-center justify-between gap-2"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -198,49 +198,42 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
                     type="checkbox"
                     checked={isSelected}
                     onChange={() => onToggleSelectRow(item.id)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0 w-3.5 h-3.5"
+                    className="rounded border-[var(--app-border-strong)] accent-[var(--app-accent-solid)] cursor-pointer shrink-0 w-3.5 h-3.5"
                     title={isSelected ? '取消选中' : '选中本设备'}
                   />
-                  <span className="text-2xs font-mono font-bold text-slate-400 shrink-0">
+                  <span className="text-[0.72rem] font-mono tabular-nums text-[var(--app-text-muted)] shrink-0">
                     #{rowIndex}
                   </span>
-                  {item.internalNo ? (
-                    <span className="px-1.5 py-0.2 rounded text-2xs font-bold bg-amber-50 text-amber-800 border border-amber-200 truncate" title={`临床自编号: ${item.internalNo}`}>
-                      {item.internalNo}
-                    </span>
-                  ) : (
-                    <span className="text-2xs font-mono text-slate-500 truncate" title={item.id}>
-                      {item.id}
-                    </span>
-                  )}
+                  <span className="text-[0.72rem] font-mono tabular-nums text-[var(--app-text-secondary)] truncate" title={item.internalNo || item.id}>
+                    {item.internalNo ? `#${item.internalNo}` : item.id}
+                  </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {/* 状态徽章 */}
+                <div className="flex items-center gap-2.5 shrink-0">
+                  {/* 状态点 */}
                   {renderStatusBadge(item.status, item)}
 
-                  {/* AI健康得分 */}
+                  {/* 健康得分 */}
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       if (onHealthScoreClick) onHealthScoreClick(item);
                     }}
-                    className={`px-1.5 py-0.5 rounded text-2xs font-bold border inline-flex items-center gap-0.5 transition cursor-pointer hover:scale-105 ${health.badgeBg}`}
+                    className="font-mono tabular-nums text-[0.74rem] font-semibold text-[var(--app-text-secondary)] hover:text-[var(--app-accent)] transition-colors cursor-pointer"
                     title={`AI健康评估: ${health.score}分 (${health.label})，点击查看扣分归因`}
                   >
-                    <Sparkles className="w-2.5 h-2.5 text-cyan-600 shrink-0" />
-                    <span>{health.score}分</span>
+                    {health.score}分
                   </button>
                 </div>
               </div>
 
               {/* 卡片主体：图片 + 核心规格 */}
-              <div className="p-3.5 space-y-3 flex-1">
+              <div className="p-4 space-y-3 flex-1">
                 {/* 顶部横排：缩略图 + 标题型号 */}
                 <div className="flex items-start gap-3">
-                  {/* 缩略图（带悬停大图入口与修改入口） */}
-                  <div className="relative w-18 h-18 sm:w-20 sm:h-20 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0 group/img">
+                  {/* 缩略图 */}
+                  <div className="relative w-18 h-18 sm:w-20 sm:h-20 rounded-xl overflow-hidden border border-[var(--app-border-subtle)] bg-[var(--app-surface-subtle)] shrink-0 group/img">
                     <img
                       src={photoUrl}
                       alt={item.name}
@@ -248,14 +241,14 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
                       className="w-full h-full object-cover transition-transform duration-300 group-hover/img:scale-105"
                       loading="lazy"
                     />
-                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
+                    <div className="absolute inset-0 bg-black/35 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setPreviewDevice(item);
                         }}
-                        className="p-1 rounded bg-white/90 text-slate-800 hover:bg-white transition cursor-pointer shadow-xs"
+                        className="p-1.5 rounded-lg bg-white/90 text-slate-800 hover:bg-white transition cursor-pointer shadow-xs"
                         title="查看实物高清大图"
                       >
                         <Maximize2 className="w-3.5 h-3.5" />
@@ -266,7 +259,7 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
                           e.stopPropagation();
                           setUploadDevice(item);
                         }}
-                        className="p-1 rounded bg-white/90 text-slate-800 hover:bg-white transition cursor-pointer shadow-xs"
+                        className="p-1.5 rounded-lg bg-white/90 text-slate-800 hover:bg-white transition cursor-pointer shadow-xs"
                         title="更换/上传实物照片"
                       >
                         <Camera className="w-3.5 h-3.5" />
@@ -277,23 +270,22 @@ export const EquipmentCardGrid: React.FC<EquipmentCardGridProps> = ({
                   {/* 设备名称与分类 */}
                   <div className="flex-1 min-w-0">
                     <h4
-                      className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors line-clamp-1"
+                      className="text-[0.88rem] font-semibold tracking-[-0.01em] text-[var(--app-text)] group-hover:text-[var(--app-accent)] transition-colors line-clamp-1"
                       title={item.name}
                     >
                       {item.name}
                     </h4>
-                    <p className="text-2xs font-mono font-medium text-slate-600 mt-0.5 line-clamp-1" title={item.model}>
-                      型号: {item.model || '未标注'}
+                    <p className="text-[0.74rem] font-mono text-[var(--app-text-muted)] mt-0.5 line-clamp-1" title={item.model}>
+                      {item.model || '未标注型号'}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                      <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
-                        {mainCategory.name}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[0.72rem] text-[var(--app-text-muted)]">
+                      <span>{mainCategory.name}</span>
                       {level1Category && level1Category.name !== mainCategory.name && (
-                        <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                          {level1Category.name}
-                        </span>
+                        <>
+                          <span className="opacity-40">·</span>
+                          <span className="text-[var(--app-text-secondary)]">{level1Category.name}</span>
+                        </>
                       )}
                     </div>
                   </div>

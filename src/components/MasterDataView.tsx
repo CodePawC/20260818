@@ -538,7 +538,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-50 gap-3">
       {/* 1. Header Banner & Global KPI */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-indigo-600 text-white rounded-xl shadow-xs">
             <Building2 className="w-6 h-6" />
@@ -601,7 +601,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
       </div>
 
       {/* 2. SubTabs Navigation & Action Toolbar (空间与院区置于第一位) */}
-      <div className="bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3 shrink-0">
         {/* Navigation Tabs */}
         <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
           {/* TAB 1: 院区与楼宇空间 (首位) */}
@@ -807,7 +807,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         {subTab === 'space' && (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             {/* Campus Selector & Spatial Breadcrumb */}
-            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
               <div className="flex items-center gap-2">
                 <span className="text-slate-600 font-bold shrink-0">院区机构筛选:</span>
                 <div className="flex items-center gap-1.5">
@@ -1025,9 +1025,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                   </h3>
                 </div>
 
-                <div className="border border-slate-200 rounded-xl overflow-hidden shadow-2xs bg-white">
+                <div className="border border-slate-200 rounded-xl overflow-auto max-h-[420px] shadow-2xs bg-white relative panoramic-scrollbar">
                   <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+                    <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
                       <tr>
                         <th className="py-2.5 px-3">空间编码</th>
                         <th className="py-2.5 px-3">房间/安装点名称</th>
@@ -1099,7 +1099,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         {subTab === 'workplaces' && (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             {/* 1. KPI Metric Summary Bar */}
-            <div className="p-3 bg-slate-50 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-xs">
+            <div className="p-3 bg-slate-50 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-xs shrink-0">
               <div className="p-2 bg-white rounded-lg border border-slate-200 shadow-2xs">
                 <span className="text-[10px] text-slate-500 block">在册场所/安装点</span>
                 <span className="font-mono font-bold text-base text-slate-900">{rooms.length} <span className="text-xs font-normal text-slate-500">处</span></span>
@@ -1140,7 +1140,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
             </div>
 
             {/* 2. Multi-dimensional Filter Toolbar */}
-            <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 {/* 院区 */}
                 <select
@@ -1213,10 +1213,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
             </div>
 
             {/* 3. Workplace Data Table */}
-            <div className="flex-1 overflow-y-auto p-4">
-              <div className="border border-slate-200 rounded-xl overflow-hidden shadow-2xs bg-white">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 sticky top-0 z-10 shadow-2xs">
+            <div className="flex-1 min-h-0 overflow-auto relative panoramic-scrollbar bg-white">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 sticky top-0 z-10 shadow-2xs">
                     <tr>
                       <th className="py-2.5 px-3 w-28">ID_场所信息</th>
                       <th className="py-2.5 px-3 w-40">ID_科室信息</th>
@@ -1369,7 +1368,6 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                     )}
                   </tbody>
                 </table>
-              </div>
             </div>
 
             {/* Workplaces Footer Pagination */}
@@ -1463,7 +1461,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         {subTab === 'departments' && (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             {/* Filter Bar */}
-            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 {/* 医院筛选 */}
                 <select
@@ -1560,7 +1558,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
             </div>
 
             {/* Department Table with All User Columns */}
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 min-h-0 overflow-auto relative panoramic-scrollbar">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="bg-slate-100 text-slate-700 font-bold sticky top-0 z-10 border-b border-slate-200">
                   <tr>
@@ -1743,7 +1741,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
           const currentArch = resolveRoleArchetype(currentUser);
           return (
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-slate-50/40">
-              <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-indigo-600" />
@@ -1761,10 +1759,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-auto p-4">
-                <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 sticky top-0 z-10">
+              <div className="flex-1 min-h-0 overflow-auto relative panoramic-scrollbar bg-white">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 sticky top-0 z-10">
                       <tr>
                         <th className="py-2.5 px-3 w-36 border-r border-slate-200">岗位原型 (8类)</th>
                         <th className="py-2.5 px-3 w-36 border-r border-slate-200">典型示例人员</th>
@@ -1867,7 +1864,6 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                       })}
                     </tbody>
                   </table>
-                </div>
               </div>
             </div>
           );

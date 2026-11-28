@@ -563,10 +563,10 @@ export const VendorReportPrintTemplate: React.FC<VendorReportPrintTemplateProps>
                                 <div className="line-clamp-1 text-slate-500 text-[10px]">故障: {o.faultDescription}</div>
                               </td>
                               <td className="py-2 px-2.5 text-right font-mono text-slate-800 border-r border-slate-200">
-                                ￥{o.quoteGrandTotal.toLocaleString()}
+                                ￥{(o.quoteGrandTotal ?? 0).toLocaleString()}
                               </td>
                               <td className="py-2 px-2.5 text-right font-mono font-bold text-emerald-800 border-r border-slate-200">
-                                ￥{(o.finalPrice || o.quoteGrandTotal).toLocaleString()}
+                                ￥{(o.finalPrice || o.quoteGrandTotal || 0).toLocaleString()}
                               </td>
                               <td className="py-2 px-2 text-center text-slate-600 text-[11px]">
                                 {o.invoiceInfo?.invoiceNumber ? '已验真入账' : '待开具'}

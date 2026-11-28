@@ -77,6 +77,7 @@ interface HospitalProjectLedgerViewProps {
   biddingProjects?: BiddingProject[];
   onStartProjectApproval?: (project: HospitalProjectRecord) => void;
   onNavigateToVendorOrder?: (vendorOrderId: string) => void;
+  onNavigateToContractInvoice?: (projectId: string) => void;
 }
 
 export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps> = ({
@@ -89,7 +90,8 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
   vendorOrders: propVendorOrders,
   biddingProjects: propBiddingProjects,
   onStartProjectApproval,
-  onNavigateToVendorOrder
+  onNavigateToVendorOrder,
+  onNavigateToContractInvoice
 }) => {
   const deptRestricted = isDepartmentRestricted(currentUser);
   const hasMasterDataRole = canManageMasterData(currentUser);
@@ -104,20 +106,41 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
   const [localApprovals, setLocalApprovals] = useState<ApprovalApplication[]>([]);
   const [localVendorOrders, setLocalVendorOrders] = useState<VendorCollaborationOrder[]>([]);
   const [localBiddingProjects, setLocalBiddingProjects] = useState<BiddingProject[]>([]);
+  const [contractInvoiceMap, setContractInvoiceMap] = useState<
+    Record<string, { contractCount: number; invoiceCount: number; invoicedAmount: number; closureStage: string }>
+  >({});
 
   const effectiveApprovals = propApprovals && propApprovals.length > 0 ? propApprovals : localApprovals;
   const effectiveVendorOrders = propVendorOrders && propVendorOrders.length > 0 ? propVendorOrders : localVendorOrders;
   const effectiveBiddingProjects =
     propBiddingProjects && propBiddingProjects.length > 0 ? propBiddingProjects : localBiddingProjects;
 
+  const handleJumpToContractInvoice = React.useCallback(
+    (projectId?: string) => {
+      if (projectId) {
+        if (onNavigateToContractInvoice) {
+          onNavigateToContractInvoice(projectId);
+        } else {
+          window.dispatchEvent(new CustomEvent('medtech:focus-contract-invoice', { detail: { projectId } }));
+        }
+      } else if (onNavigateTab) {
+        onNavigateTab('contract_invoice');
+      } else {
+        window.dispatchEvent(new CustomEvent('medtech:focus-contract-invoice', { detail: {} }));
+      }
+    },
+    [onNavigateToContractInvoice, onNavigateTab]
+  );
+
   const refreshProjectLedgerFromServer = React.useCallback(async () => {
     if (!canViewLedger) return;
     try {
-      const [projRes, appRes, voRes, bidRes] = await Promise.all([
+      const [projRes, appRes, voRes, bidRes, ciRes] = await Promise.all([
         fetch('/api/project-ledger'),
         fetch('/api/approvals').catch(() => null),
         fetch('/api/vendor-collaboration/orders').catch(() => null),
-        fetch('/api/bidding-projects').catch(() => null)
+        fetch('/api/bidding-projects').catch(() => null),
+        fetch('/api/contract-invoice/overview').catch(() => null)
       ]);
       const json = await projRes.json().catch(() => ({}));
       if (projRes.status === 403 || !projRes.ok || !json.success) {
@@ -145,6 +168,23 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
       if (bidRes && bidRes.ok) {
         const bidJson = await bidRes.json().catch(() => ({}));
         if (Array.isArray(bidJson.data)) setLocalBiddingProjects(bidJson.data);
+      }
+      if (ciRes && ciRes.ok) {
+        const ciJson = await ciRes.json().catch(() => ({}));
+        if (Array.isArray(ciJson.data?.projectClosures)) {
+          const map: Record<string, { contractCount: number; invoiceCount: number; invoicedAmount: number; closureStage: string }> = {};
+          ciJson.data.projectClosures.forEach((item: any) => {
+            if (item?.projectId && (item.contractCount > 0 || item.invoiceCount > 0)) {
+              map[String(item.projectId)] = {
+                contractCount: Number(item.contractCount || 0),
+                invoiceCount: Number(item.invoiceCount || 0),
+                invoicedAmount: Number(item.invoicedAmount || 0),
+                closureStage: String(item.closureStage || '')
+              };
+            }
+          });
+          setContractInvoiceMap(map);
+        }
       }
     } catch {
       if (!canViewLedger) {
@@ -643,9 +683,9 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
   }
 
   return (
-    <div className="w-full flex flex-col gap-3.5">
+    <div className="flex-1 min-h-0 h-full w-full flex flex-col gap-3.5 overflow-hidden">
       {/* 指定人员专属授权提示条 */}
-      <div className="bg-slate-900 text-slate-100 rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs border border-slate-800">
+      <div className="bg-slate-900 text-slate-100 rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs border border-slate-800 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="font-semibold text-white">管理员与医工主管专属受控台账</span>
@@ -848,9 +888,9 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
       </div>
 
       {/* ==================== Segment 2: White Card Container (仿照设备技术台账) ==================== */}
-      <div className="bg-white rounded-md border border-slate-200 flex flex-col shadow-xs w-full">
+      <div className="bg-white rounded-md border border-slate-200 flex-1 min-h-0 flex flex-col overflow-hidden shadow-xs w-full">
         {/* 2.1 Filter Bar */}
-        <div className="p-3 sm:p-3.5 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
+        <div className="p-3 sm:p-3.5 border-b border-slate-200 bg-slate-50/70 space-y-2.5 shrink-0">
           {/* Main search and dropdowns line */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[280px]">
@@ -997,6 +1037,15 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
                 <Hash className="w-3.5 h-3.5 text-indigo-600" />
                 <span>编码钩稽规范</span>
               </button>
+
+              <button
+                onClick={() => handleJumpToContractInvoice()}
+                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
+                title="前往合同与发票全链条闭环管理中心"
+              >
+                <Receipt className="w-3.5 h-3.5 text-emerald-600" />
+                <span>合同发票中心</span>
+              </button>
             </div>
           </div>
 
@@ -1055,10 +1104,10 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
         </div>
 
         {/* 2.2 Full-Width Responsive Data Table */}
-        <div className="w-full overflow-x-auto min-h-[360px]">
+        <div className="flex-1 min-h-0 w-full overflow-auto relative panoramic-scrollbar">
           <table className="w-full text-left border-collapse border-spacing-0 text-xs">
-            <thead>
-              <tr className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs border-b border-slate-200 text-slate-700 font-bold text-[11px] uppercase tracking-wider shadow-2xs">
+            <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs shadow-2xs">
+              <tr className="border-b border-slate-200 text-slate-700 font-bold text-[11px] uppercase tracking-wider">
                 <th className="py-2.5 px-3 pl-4 whitespace-nowrap w-[70px]">ID_项目</th>
                 <th className="py-2.5 px-3 whitespace-nowrap w-[110px]">所属科室</th>
                 <th className="py-2.5 px-4 min-w-[200px] max-w-[340px]">项目名称</th>
@@ -1221,14 +1270,30 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
                         </div>
                       </td>
 
-                      {/* Invoice Amount */}
+                      {/* Invoice Amount & Linked Contract/Invoice Summary */}
                       <td className={`${rowPadding} px-3 text-right whitespace-nowrap tabular-nums`}>
                         <div className="font-mono font-bold text-amber-600 text-xs">
                           ¥{project.invoice?.totalAmount?.toFixed(2)}
                         </div>
-                        <div className="text-[10px] text-emerald-600 font-medium">
-                          {project.invoice?.invoiceType.includes('专用') ? '增值税专票' : '电子普票'}
-                        </div>
+                        {contractInvoiceMap[project.id] ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleJumpToContractInvoice(project.id);
+                            }}
+                            className="text-[10px] text-emerald-700 hover:text-emerald-900 font-semibold hover:underline cursor-pointer"
+                            title="点击穿透查看该项目绑定的正式合同与电子发票"
+                          >
+                            {contractInvoiceMap[project.id].contractCount > 0
+                              ? `${contractInvoiceMap[project.id].contractCount}合同 · ${contractInvoiceMap[project.id].invoiceCount}发票`
+                              : `小额直连 · ${contractInvoiceMap[project.id].invoiceCount}发票`}
+                          </button>
+                        ) : (
+                          <div className="text-[10px] text-slate-500 font-medium">
+                            {project.invoice?.invoiceType.includes('专用') ? '增值税专票' : '电子普票'}
+                          </div>
+                        )}
                       </td>
 
                       {/* Actions */}
@@ -1241,6 +1306,14 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
                           >
                             <Eye className="w-3.5 h-3.5" />
                             <span>{project.complianceDossier ? '合规补办' : '下钻'}</span>
+                          </button>
+                          <button
+                            onClick={() => handleJumpToContractInvoice(project.id)}
+                            className="px-2 py-1 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100/60 rounded text-xs font-semibold flex items-center gap-0.5 transition-colors cursor-pointer"
+                            title="一键穿透至合同发票管理，查看或补录该项目绑定的合同与全电发票"
+                          >
+                            <Receipt className="w-3.5 h-3.5" />
+                            <span>合同发票</span>
                           </button>
                           <button
                             onClick={() => handleOpenPreApproval(project)}
@@ -1405,6 +1478,14 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
             onNavigateToVendorOrder(vendorOrderId);
           } else {
             window.dispatchEvent(new CustomEvent('medtech:focus-vendor-order', { detail: { vendorOrderId } }));
+          }
+        }}
+        onNavigateToContractInvoice={(projectId) => {
+          setIsDrilldownOpen(false);
+          if (onNavigateToContractInvoice) {
+            onNavigateToContractInvoice(projectId);
+          } else {
+            window.dispatchEvent(new CustomEvent('medtech:focus-contract-invoice', { detail: { projectId } }));
           }
         }}
         onOpenPreApproval={(proj) => {

@@ -141,7 +141,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin, onLoginAsVendor, 
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between selection:bg-indigo-500 selection:text-white relative overflow-x-hidden">
+    <div className="h-screen w-full bg-slate-900 text-slate-100 flex flex-col justify-between selection:bg-indigo-500 selection:text-white relative overflow-y-auto overflow-x-hidden">
       {/* 顶部环境与品牌状态条 */}
       <div className="bg-slate-950/80 border-b border-slate-800/80 px-4 md:px-8 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">

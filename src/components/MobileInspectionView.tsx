@@ -2071,7 +2071,7 @@ export const MobileInspectionView: React.FC<MobileInspectionViewProps> = ({
                 </div>
 
                 {/* 表格内容 */}
-                <div className="flex-1 overflow-auto">
+                <div className="flex-1 min-h-0 overflow-auto relative panoramic-scrollbar">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead className="bg-slate-100 text-slate-600 font-bold sticky top-0 border-b border-slate-200 z-10">
                       <tr>

@@ -1802,7 +1802,7 @@ export const VendorMonthlyQuoteReportModal: React.FC<VendorMonthlyQuoteReportMod
                             ￥{laborTravel.toLocaleString()}
                           </td>
                           <td className="py-2.5 px-2.5 text-right font-mono font-bold text-slate-950 whitespace-nowrap border-r border-slate-200">
-                            ￥{order.quoteGrandTotal.toLocaleString()}
+                            ￥{(order.quoteGrandTotal ?? 0).toLocaleString()}
                           </td>
                           <td className="py-2.5 px-2 text-center whitespace-nowrap border-r border-slate-200">
                             {order.status === 'MULTI_DEPT_NEGOTIATING' ? (

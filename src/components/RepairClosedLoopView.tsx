@@ -871,7 +871,7 @@ export const RepairClosedLoopView: React.FC<RepairClosedLoopViewProps> = ({
           <FactoryRepairWorkflowView currentUser={currentUser || undefined} />
         </div>
       ) : (
-        <div className="flex-1 p-4 sm:p-5 overflow-y-auto space-y-4 flex flex-col min-h-0">
+        <div className={`flex-1 p-4 sm:p-5 space-y-4 flex flex-col min-h-0 ${showFlowchart || showCaoliaoOverview ? 'overflow-y-auto' : 'overflow-hidden'}`}>
         {/* Flowchart Diagram (Collapsible) */}
         {showFlowchart && (
           <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 text-white shadow-lg border border-slate-800">
@@ -962,7 +962,7 @@ export const RepairClosedLoopView: React.FC<RepairClosedLoopViewProps> = ({
         )}
 
           {/* Equipment Technical Ledger-Style List Container (参照设备技术台账列表规范设计) */}
-          <div className="bg-white rounded-md border border-slate-200 flex-1 flex flex-col overflow-hidden shadow-xs min-h-[580px]">
+          <div className={`bg-white rounded-md border border-slate-200 flex flex-col overflow-hidden shadow-xs ${showFlowchart || showCaoliaoOverview ? 'h-[calc(100vh-220px)] min-h-[420px] shrink-0' : 'flex-1 min-h-0'}`}>
             {/* Segment 1: Filter Bar with Search, Dropdowns, Quick Filters, Density & Column Visibility Controls */}
             <ClosedLoopFilterBar
               searchKeyword={searchKeyword}

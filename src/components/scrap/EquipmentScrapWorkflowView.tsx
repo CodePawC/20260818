@@ -330,9 +330,9 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
         </div>
 
         {/* 报废工单列表 */}
-        <div className="overflow-x-auto">
+        <div className="max-h-[calc(100vh-300px)] min-h-[280px] overflow-auto relative panoramic-scrollbar">
           <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-slate-50 text-slate-600 uppercase font-semibold">
+            <thead className="sticky top-0 z-10 bg-slate-50 text-slate-600 uppercase font-semibold shadow-2xs">
               <tr>
                 <th className="py-3 px-3.5 border-b border-slate-200">申请单号</th>
                 <th className="py-3 px-3.5 border-b border-slate-200">设备名称与资产编号</th>

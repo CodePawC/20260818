@@ -1078,6 +1078,63 @@ export const initialVendorCollaborationOrders: VendorCollaborationOrder[] = [
 const COLLAB_ORDERS_STORAGE_KEY = 'med_equip_vendor_collab_orders_v1';
 const PARTNERS_STORAGE_KEY = 'med_equip_partners_v1';
 
+export function normalizeVendorCollaborationOrder(
+  raw: Partial<VendorCollaborationOrder> & { id: string }
+): VendorCollaborationOrder {
+  const quoteLaborCost = Number(raw.quoteLaborCost ?? 0);
+  const quoteTravelCost = Number(raw.quoteTravelCost ?? 0);
+  const quoteParts = Array.isArray(raw.quoteParts) ? raw.quoteParts : [];
+  const quotePartsTotal =
+    raw.quotePartsTotal !== undefined
+      ? Number(raw.quotePartsTotal)
+      : quoteParts.reduce((s, p) => s + Number(p.totalPrice ?? 0), 0);
+  const computedTotal = quotePartsTotal + quoteLaborCost + quoteTravelCost;
+  const quoteGrandTotal = Number(raw.quoteGrandTotal ?? computedTotal ?? 0);
+  const finalNegotiatedPrice =
+    raw.finalNegotiatedPrice !== undefined ? Number(raw.finalNegotiatedPrice) : quoteGrandTotal;
+  const savingsAmount =
+    raw.savingsAmount !== undefined
+      ? Number(raw.savingsAmount)
+      : Math.max(0, quoteGrandTotal - finalNegotiatedPrice);
+  const savingsRate =
+    raw.savingsRate !== undefined
+      ? Number(raw.savingsRate)
+      : quoteGrandTotal > 0
+      ? Number(((savingsAmount / quoteGrandTotal) * 100).toFixed(2))
+      : 0;
+
+  return {
+    ...(raw as VendorCollaborationOrder),
+    workOrderId: raw.workOrderId || '',
+    equipmentId: raw.equipmentId || '',
+    equipmentName: raw.equipmentName || '未命名设备',
+    equipmentModel: raw.equipmentModel || '标准型号',
+    equipmentSerialNo: raw.equipmentSerialNo || '-',
+    equipmentDept: raw.equipmentDept || '临床科室',
+    faultDescription: raw.faultDescription || '',
+    faultImages: Array.isArray(raw.faultImages) ? raw.faultImages : [],
+    urgencyLevel: raw.urgencyLevel || 'NORMAL',
+    vendorId: raw.vendorId || '',
+    vendorName: raw.vendorName || '外协服务商',
+    vendorContact: raw.vendorContact || '-',
+    vendorPhone: raw.vendorPhone || '-',
+    createdAt: raw.createdAt || '',
+    status: raw.status || 'PENDING_QUOTE',
+    quoteLaborCost,
+    quoteTravelCost,
+    quotePartsTotal,
+    quoteGrandTotal,
+    quoteParts,
+    multiDeptOpinions: Array.isArray(raw.multiDeptOpinions) ? raw.multiDeptOpinions : [],
+    negotiationRounds: Array.isArray(raw.negotiationRounds) ? raw.negotiationRounds : [],
+    finalNegotiatedPrice,
+    savingsAmount,
+    savingsRate,
+    messages: Array.isArray(raw.messages) ? raw.messages : [],
+    isDossierArchived: Boolean(raw.isDossierArchived),
+  };
+}
+
 // 获取所有外协协同单
 export function getVendorCollaborationOrders(): VendorCollaborationOrder[] {
   try {
@@ -1088,15 +1145,16 @@ export function getVendorCollaborationOrders(): VendorCollaborationOrder[] {
     if (saved) {
       const parsed: VendorCollaborationOrder[] = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // 与主数据科室字典强制标准化对齐
+        // 与主数据科室字典强制标准化对齐并补全缺失数值/数组字段
         let hasUpdatedDept = false;
         const normalized = parsed.map(o => {
           const masterDept = getDepartmentMasterInfo(o.equipmentDept).department;
-          if (masterDept && masterDept !== o.equipmentDept) {
+          const base = normalizeVendorCollaborationOrder(o);
+          if (masterDept && masterDept !== base.equipmentDept) {
             hasUpdatedDept = true;
-            return { ...o, equipmentDept: masterDept };
+            return { ...base, equipmentDept: masterDept };
           }
-          return o;
+          return base;
         });
 
         const existingIds = new Set(normalized.map(o => o.id));

@@ -20,7 +20,9 @@ import {
   Table2,
   LayoutGrid,
   Images,
-  Activity
+  Activity,
+  Wind,
+  Camera
 } from 'lucide-react';
 import { 
   canAddEquipment, 
@@ -59,6 +61,10 @@ interface EquipmentFilterBarProps {
   onOpenQrModal?: () => void;
   onExportCsv?: () => void;
   onOpenAiDimensionModal?: () => void;
+  onOpenLaminarModal?: (tab: 'scan_replace' | 'caoliao_export') => void;
+  onOpenLaminarHealth?: () => void;
+  onOpenNonMedicalLedger?: () => void;
+  nonMedicalSpecialCount?: number;
 }
 
 export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
@@ -84,6 +90,10 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
   onOpenQrModal,
   onExportCsv,
   onOpenAiDimensionModal,
+  onOpenLaminarModal,
+  onOpenLaminarHealth,
+  onOpenNonMedicalLedger,
+  nonMedicalSpecialCount = 0,
 }) => {
   const [isColumnConfigOpen, setIsColumnConfigOpen] = useState(false);
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
@@ -181,79 +191,135 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
     Boolean(filterState.validityRisk) ||
     Boolean(filterState.overdueStatus) ||
     Boolean(filterState.calibrationStatus) ||
+    Boolean(filterState.assetCategoryType && filterState.assetCategoryType !== 'all') ||
     Boolean(filterState.quickFilter && filterState.quickFilter !== 'all');
 
+  const activeCategoryType = filterState.assetCategoryType || 'all';
+
   return (
-    <div className="px-4 py-2.5 border-b border-slate-200/80 bg-white flex-none flex flex-col gap-2.5 shadow-2xs">
+    <div className="px-4 py-3 border-b border-[var(--app-border)] bg-[var(--app-surface)] flex-none flex flex-col gap-2.5">
       
-      {/* 行 1: 台账核心业务工具栏 (大气、开阔、高频操作聚合) */}
+      {/* 行 1: 台账核心业务工具栏 */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        {/* 左侧：搜索框与台账数量 */}
-        <div className="flex items-center gap-3 min-w-0">
+        {/* 左侧：搜索框、资产属性分段筛查、台账数量 */}
+        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
           <div className="relative shrink-0">
             <input
               type="text"
               value={filterState.keyword}
               onChange={(e) => handleChange('keyword', e.target.value)}
               placeholder="按设备名称、内部编号、出厂SN搜索..."
-              className="pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white rounded-xl text-xs sm:text-sm w-64 lg:w-80 focus:ring-2 focus:ring-blue-100 text-slate-900 placeholder-slate-400 font-medium transition shadow-2xs"
+              className="pl-9 pr-8 py-1.5 bg-[var(--app-surface-subtle)] border border-[var(--app-border)] focus:border-[var(--app-accent)] focus:bg-[var(--app-surface)] rounded-xl text-[0.8rem] w-56 lg:w-72 text-[var(--app-text)] placeholder:text-[var(--app-text-muted)] font-normal transition"
             />
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+            <Search className="w-4 h-4 text-[var(--app-text-muted)] absolute left-3 top-2 pointer-events-none" />
             {filterState.keyword && (
               <button
                 type="button"
                 onClick={() => handleChange('keyword', '')}
-                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+                className="absolute right-2.5 top-2 text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer p-0.5"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          <span className="text-xs sm:text-sm text-slate-600 font-medium whitespace-nowrap">
-            共 <strong className="text-blue-600 font-bold font-mono text-sm sm:text-base">{totalFilteredCount}</strong> 台
+          {/* 医疗器械合规口径指示 + 一键直达非医设备独立台账 */}
+          <div className="inline-flex items-center gap-2 shrink-0">
+            <span className="text-[0.76rem] font-medium text-[var(--app-accent)] whitespace-nowrap">
+              医疗器械合规口径
+            </span>
+            {onOpenNonMedicalLedger && (
+              <button
+                type="button"
+                onClick={onOpenNonMedicalLedger}
+                className="px-2.5 py-1 rounded-lg text-[0.76rem] font-medium text-[var(--app-text-secondary)] hover:text-[var(--app-accent)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-hover)] border border-[var(--app-border-subtle)] transition cursor-pointer whitespace-nowrap flex items-center gap-1"
+                title="非医设备已按医疗器械监管要求单独建账管理，点击前往非医设备台账"
+              >
+                <Layers className="w-3 h-3" />
+                <span>非医独立台账</span>
+                {nonMedicalSpecialCount > 0 && (
+                  <span className="font-mono tabular-nums text-[0.72rem] opacity-75">
+                    ({nonMedicalSpecialCount})
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+
+          <span className="text-[0.8rem] text-[var(--app-text-muted)] font-normal whitespace-nowrap">
+            共 <strong className="text-[var(--app-text)] font-semibold font-mono tabular-nums">{totalFilteredCount}</strong> 台
           </span>
 
           {hasActiveFilters && (
             <button
               type="button"
               onClick={onReset}
-              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-2xs"
+              className="px-2.5 py-1.5 bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-hover)] text-[var(--app-text-secondary)] hover:text-[var(--app-text)] border border-[var(--app-border)] rounded-lg text-[0.76rem] font-medium transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
               title="重置所有筛选条件"
             >
-              <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+              <RotateCcw className="w-3.5 h-3.5" />
               <span>清空筛选</span>
             </button>
           )}
         </div>
 
-        {/* 右侧：台账操作功能菜单（集成业务操作、视图模式切换、分类排版与列配置） */}
+        {/* 右侧：台账操作功能菜单 */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {onOpenLaminarModal && (
+            <div className="flex items-center gap-1.5">
+              {onOpenLaminarHealth && (
+                <button
+                  type="button"
+                  onClick={onOpenLaminarHealth}
+                  className="px-2.5 py-1.5 rounded-xl text-[0.78rem] font-medium transition border border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text-secondary)] hover:text-[var(--app-text)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  title="进入层流净化管理（手术间台账、滤网健康与洁净度检测）"
+                >
+                  <Wind className="w-3.5 h-3.5 text-[var(--app-accent)]" />
+                  <span>层流净化管理</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenLaminarModal('scan_replace')}
+                className="px-2.5 py-1.5 rounded-xl text-[0.78rem] font-medium transition border border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text-secondary)] hover:text-[var(--app-text)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="手术室层流初/中/高效滤网更换扫码拍照存证"
+              >
+                <Camera className="w-3.5 h-3.5 text-[var(--app-accent)]" />
+                <span>层流换网拍照</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLaminarModal('caoliao_export')}
+                className="px-2.5 py-1.5 rounded-xl text-[0.78rem] font-medium transition border border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text-secondary)] hover:text-[var(--app-text)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="导出草料二维码批量生码专用 CSV 模板"
+              >
+                <QrCode className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>导出草料生码表</span>
+              </button>
+            </div>
+          )}
+
           {/* AI 交互式多维研判中心快捷入口 */}
           {onOpenAiDimensionModal && (
             <button
               type="button"
               onClick={() => onOpenAiDimensionModal()}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer select-none bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white"
+              className="px-3 py-1.5 rounded-xl text-[0.78rem] font-medium transition border border-[var(--app-accent-border)] bg-[var(--app-accent-soft)] hover:opacity-90 active:scale-[0.98] text-[var(--app-accent)] flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap"
               title="AI 医疗设备多维度智能研判"
             >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-200" />
+              <Sparkles className="w-3.5 h-3.5" />
               <span>AI 多维研判</span>
             </button>
           )}
 
-          <div className="h-4 w-px bg-slate-200 hidden sm:block"></div>
+          <div className="h-4 w-px bg-[var(--app-border)] hidden sm:block"></div>
 
-          {/* 整合台账操作菜单：新增设备、批量导入、二维码、导出、视图模式、排版与列配置 */}
+          {/* 整合台账操作菜单（唯一主色 CTA） */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setIsActionsMenuOpen(prev => !prev)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs flex items-center gap-1.5 cursor-pointer select-none ${
-                isActionsMenuOpen
-                  ? 'bg-blue-700 text-white ring-2 ring-blue-300'
-                  : 'bg-blue-600 hover:bg-blue-700 active:scale-95 text-white'
-              }`}
+              className="px-3.5 py-1.5 rounded-xl text-[0.78rem] font-semibold transition flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap bg-[var(--app-accent-solid)] hover:bg-[var(--app-accent-hover)] active:scale-[0.98] text-white shadow-2xs"
               title="台账操作菜单"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -267,7 +333,7 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
                   className="fixed inset-0 z-20 cursor-default"
                   onClick={() => setIsActionsMenuOpen(false)}
                 />
-                <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-xl shadow-2xl border border-slate-200 p-2 z-40 text-xs animate-in fade-in zoom-in-95 duration-100 overflow-hidden">
+                <div className="absolute right-0 mt-1.5 w-60 bg-[var(--app-surface)] rounded-2xl shadow-[var(--app-shadow-float)] border border-[var(--app-border)] p-2 z-40 text-xs animate-in fade-in zoom-in-95 duration-100 overflow-hidden">
                   <div className="flex flex-col gap-0.5">
                     {/* 0. AI 多维智能研判 */}
                     {onOpenAiDimensionModal && (
@@ -536,7 +602,7 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
       </div>
 
       {/* 行 2: 细化多维度过滤选择器 (科室、分类、状态、计量、排序) */}
-      <div className="flex items-center gap-1.5 md:gap-2 overflow-x-auto flex-nowrap whitespace-nowrap scrollbar-none py-0.5">
+      <div className="flex items-center gap-2 overflow-x-auto flex-nowrap whitespace-nowrap scrollbar-none py-0.5">
         {/* 科室专属视角过滤 */}
         {(() => {
           const userDept = getUserDepartment(currentUser);
@@ -544,9 +610,9 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
 
           if (isRestricted && userDept) {
             return (
-              <div className="flex items-center gap-1 px-2 py-1 bg-blue-50/90 border border-blue-200/80 rounded-md text-xs font-semibold text-blue-800 shrink-0 shadow-2xs">
-                <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span>科室: {userDept}</span>
+              <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--app-accent-soft)] border border-[var(--app-accent-border)] rounded-lg text-[0.76rem] font-medium text-[var(--app-accent)] shrink-0">
+                <Building2 className="w-3.5 h-3.5 shrink-0" />
+                <span>科室：{userDept}</span>
               </div>
             );
           }
@@ -556,10 +622,10 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
               <select
                 value={filterState.department}
                 onChange={(e) => handleChange('department', e.target.value === '全部科室' ? '' : e.target.value)}
-                className={`px-2 py-1 border rounded-md text-xs font-medium focus:ring-2 focus:ring-blue-100 cursor-pointer ${
+                className={`px-2.5 py-1 border rounded-lg text-[0.76rem] font-medium cursor-pointer transition ${
                   filterState.department
-                    ? 'bg-blue-50/90 border-blue-300 text-blue-800 font-bold'
-                    : 'bg-slate-100 border-slate-200 hover:border-slate-300 text-slate-800'
+                    ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+                    : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] hover:border-[var(--app-border-strong)] text-[var(--app-text)]'
                 }`}
               >
                 {departmentsList.map((dept) => (
@@ -573,10 +639,10 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
                 <button
                   type="button"
                   onClick={() => handleChange('department', '')}
-                  className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-xs font-bold transition cursor-pointer flex items-center gap-1 whitespace-nowrap shadow-2xs"
+                  className="px-2 py-1 bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-hover)] text-[var(--app-accent)] border border-[var(--app-border)] rounded-lg text-[0.74rem] font-medium transition cursor-pointer flex items-center gap-1 whitespace-nowrap"
                   title="恢复全院视角"
                 >
-                  <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+                  <Building2 className="w-3.5 h-3.5" />
                   <span>全院</span>
                 </button>
               )}
@@ -588,7 +654,11 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
         <select
           value={filterState.category}
           onChange={(e) => handleCategoryChange(e.target.value)}
-          className="px-2 py-1 bg-slate-100 border border-slate-200 hover:border-slate-300 rounded-md text-xs font-medium text-slate-800 focus:ring-2 focus:ring-blue-100 cursor-pointer max-w-[150px] truncate"
+          className={`px-2.5 py-1 border rounded-lg text-[0.76rem] font-medium cursor-pointer max-w-[155px] truncate transition ${
+            filterState.category
+              ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+              : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] hover:border-[var(--app-border-strong)] text-[var(--app-text)]'
+          }`}
           title="国家药监局 (NMPA) 22类医疗器械分类"
         >
           <option value="">全部分类 (22类)</option>
@@ -607,7 +677,7 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
           <select
             value={filterState.level1Category || ''}
             onChange={(e) => handleChange('level1Category', e.target.value)}
-            className="px-2 py-1 bg-blue-50/80 border border-blue-200 text-blue-800 rounded-md text-xs font-medium focus:ring-2 focus:ring-blue-100 cursor-pointer max-w-[150px] truncate animate-in fade-in duration-150"
+            className="px-2.5 py-1 bg-[var(--app-accent-soft)] border border-[var(--app-accent-border)] text-[var(--app-accent)] rounded-lg text-[0.76rem] font-medium cursor-pointer max-w-[155px] truncate animate-in fade-in duration-150"
             title="选择一级子分类"
           >
             <option value="">全部一级分类</option>
@@ -623,99 +693,105 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
         <select
           value={filterState.status}
           onChange={(e) => handleChange('status', e.target.value)}
-          className="px-2 py-1 bg-slate-100 border border-slate-200 hover:border-slate-300 rounded-md text-xs font-medium text-slate-800 focus:ring-2 focus:ring-blue-100 cursor-pointer"
+          className={`px-2.5 py-1 border rounded-lg text-[0.76rem] font-medium cursor-pointer transition ${
+            filterState.status
+              ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+              : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] hover:border-[var(--app-border-strong)] text-[var(--app-text)]'
+          }`}
         >
           <option value="">全部状态</option>
-          <option value="正常运行">🟢 正常运行</option>
-          <option value="维护保养中">🟡 维护保养中</option>
-          <option value="故障待修">🔴 故障待修</option>
-          <option value="已报废">⚫ 已报废</option>
+          <option value="正常运行">正常运行</option>
+          <option value="维护保养中">维护保养中</option>
+          <option value="故障待修">故障待修</option>
+          <option value="已报废">已报废</option>
         </select>
 
         {/* Loan & Circulation Status */}
         <select
           value={filterState.loanStatus || ''}
           onChange={(e) => handleChange('loanStatus', e.target.value)}
-          className={`px-2 py-1 border rounded-md text-xs font-medium focus:ring-2 focus:ring-blue-100 cursor-pointer ${
+          className={`px-2.5 py-1 border rounded-lg text-[0.76rem] font-medium cursor-pointer transition ${
             filterState.loanStatus
-              ? 'bg-amber-50 border-amber-300 text-amber-900 font-bold'
-              : 'bg-slate-100 border-slate-200 hover:border-slate-300 text-slate-800'
+              ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+              : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] hover:border-[var(--app-border-strong)] text-[var(--app-text)]'
           }`}
           title="按科室流转状态过滤"
         >
           <option value="">全部流转</option>
-          <option value="self_use">🏠 本科室在库</option>
-          <option value="lent_out">🔄 跨科借出</option>
-          <option value="borrowed_in">📥 跨科借入</option>
-          <option value="overdue">🚨 借用超期</option>
+          <option value="self_use">本科室在库</option>
+          <option value="lent_out">跨科借出</option>
+          <option value="borrowed_in">跨科借入</option>
+          <option value="overdue">借用超期</option>
         </select>
 
         {/* Metrology & Calibration Status */}
         <select
           value={filterState.calibrationStatus || ''}
           onChange={(e) => handleChange('calibrationStatus', e.target.value)}
-          className="px-2 py-1 bg-slate-100 border border-slate-200 hover:border-slate-300 rounded-md text-xs font-medium text-slate-800 focus:ring-2 focus:ring-blue-100 cursor-pointer"
+          className={`px-2.5 py-1 border rounded-lg text-[0.76rem] font-medium cursor-pointer transition ${
+            filterState.calibrationStatus
+              ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+              : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] hover:border-[var(--app-border-strong)] text-[var(--app-text)]'
+          }`}
           title="按计量定标状态过滤"
         >
           <option value="">全部计量</option>
-          <option value="valid">⚖️ 强检合格</option>
-          <option value="due_soon">⚖️ 临期待检</option>
-          <option value="overdue">🚨 强检脱检</option>
-          <option value="warning">⚡ 计量异常</option>
-          <option value="exempt">⚪ 非强检</option>
+          <option value="valid">强检合格</option>
+          <option value="due_soon">临期待检</option>
+          <option value="overdue">强检脱检</option>
+          <option value="warning">计量异常</option>
+          <option value="exempt">非强检</option>
         </select>
 
         {/* Overdue / Lifespan Status */}
         <select
           value={filterState.overdueStatus || ''}
           onChange={(e) => handleChange('overdueStatus', e.target.value)}
-          className={`px-2 py-1 border rounded-md text-xs font-medium focus:ring-2 focus:ring-blue-100 cursor-pointer ${
+          className={`px-2.5 py-1 border rounded-lg text-[0.76rem] font-medium cursor-pointer transition ${
             filterState.overdueStatus
-              ? 'bg-amber-50 border-amber-300 text-amber-900 font-bold'
-              : 'bg-slate-100 border-slate-200 hover:border-slate-300 text-slate-800'
+              ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+              : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] hover:border-[var(--app-border-strong)] text-[var(--app-text)]'
           }`}
           title="按服役寿命及备案状态过滤"
         >
           <option value="">全部寿命状态</option>
-          <option value="filed_permitted">🛡️ 超期特许准用</option>
-          <option value="unfiled_pending">⚠️ 超期待备案</option>
-          <option value="near_expiry">⏳ 寿命临期</option>
-          <option value="all_overdue">📜 全部超期设备</option>
+          <option value="filed_permitted">超期特许准用</option>
+          <option value="unfiled_pending">超期待备案</option>
+          <option value="near_expiry">寿命临期</option>
+          <option value="all_overdue">全部超期设备</option>
         </select>
 
-        {/* 快速筛选下拉框 (与排序位于同一行) */}
-        <div className="flex items-center gap-1 border-l border-slate-200 pl-2 shrink-0">
-          <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          <span className="text-[11px] font-bold text-slate-400">快速筛选:</span>
+        {/* 快速筛选下拉框 */}
+        <div className="flex items-center gap-1.5 border-l border-[var(--app-border)] pl-2.5 shrink-0">
+          <span className="text-[0.74rem] font-medium text-[var(--app-text-muted)]">快速筛选</span>
           <select
             value={filterState.quickFilter || 'all'}
             onChange={(e) => handleChange('quickFilter', e.target.value)}
-            className={`px-2 py-1 rounded-md text-xs font-medium focus:ring-2 focus:ring-blue-100 cursor-pointer ${
+            className={`px-2.5 py-1 border rounded-lg text-[0.76rem] font-medium cursor-pointer transition ${
               filterState.quickFilter && filterState.quickFilter !== 'all'
-                ? 'bg-amber-50 border border-amber-300 text-amber-900 font-bold'
-                : 'bg-slate-100 border border-slate-200 hover:border-slate-300 text-slate-800'
+                ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+                : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] hover:border-[var(--app-border-strong)] text-[var(--app-text)]'
             }`}
             title="常用状态与特殊设备快速筛选"
           >
-            <option value="all">⚡ 全部设备</option>
-            <option value="pending_repair">🔧 待维修 (故障/保养)</option>
-            <option value="high_value">💰 高价值设备 (≥50万)</option>
-            <option value="low_health">📉 健康预警 (&lt;80分)</option>
-            <option value="calibration_due">⚖️ 计量待校准/脱检</option>
-            <option value="overdue_service">⏳ 超期/近失效设备</option>
-            <option value="in_loan">🔄 跨科借调流转中</option>
-            <option value="with_real_photo">📷 有实物照片</option>
+            <option value="all">全部设备</option>
+            <option value="pending_repair">待维修 (故障/保养)</option>
+            <option value="high_value">高价值设备 (≥50万)</option>
+            <option value="low_health">健康预警 (&lt;80分)</option>
+            <option value="calibration_due">计量待校准/脱检</option>
+            <option value="overdue_service">超期/近失效设备</option>
+            <option value="in_loan">跨科借调流转中</option>
+            <option value="with_real_photo">有实物照片</option>
           </select>
         </div>
 
         {/* Sorting Dropdown */}
-        <div className="flex items-center gap-1 border-l border-slate-200 pl-2 shrink-0">
-          <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-          <span className="text-[11px] font-bold text-slate-400">排序:</span>
+        <div className="flex items-center gap-1.5 border-l border-[var(--app-border)] pl-2.5 shrink-0">
+          <ArrowUpDown className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
           <select
             value={currentSortKey}
             onChange={(e) => handleSortSelect(e.target.value)}
-            className="px-2 py-1 bg-blue-50/80 border border-blue-200 rounded-md text-xs font-medium text-blue-800 focus:ring-2 focus:ring-blue-100 cursor-pointer"
+            className="px-2.5 py-1 bg-[var(--app-surface-subtle)] border border-[var(--app-border)] hover:border-[var(--app-border-strong)] rounded-lg text-[0.76rem] font-medium text-[var(--app-text)] cursor-pointer transition"
           >
             <option value="categoryNo-asc">分类编号 (升序)</option>
             <option value="categoryNo-desc">分类编号 (降序)</option>
@@ -799,6 +875,16 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px]">
               <span>寿命: {filterState.overdueStatus}</span>
               <button type="button" onClick={() => handleChange('overdueStatus', '')} className="hover:text-amber-900 cursor-pointer p-0.5">
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          {filterState.assetCategoryType && filterState.assetCategoryType !== 'all' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200 text-[11px] font-medium">
+              <span>
+                设备属性: {filterState.assetCategoryType === 'non_medical_special' ? '非医特殊设备' : '医疗器械'}
+              </span>
+              <button type="button" onClick={() => handleChange('assetCategoryType', 'all')} className="hover:text-cyan-950 cursor-pointer p-0.5">
                 <X className="w-3 h-3" />
               </button>
             </span>

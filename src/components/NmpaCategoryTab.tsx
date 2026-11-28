@@ -335,9 +335,9 @@ export const NmpaCategoryTab: React.FC<NmpaCategoryTabProps> = ({
       </div>
 
       {/* 品类数据表格 */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs flex flex-col">
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs flex flex-col shrink-0">
         {/* 表格顶部数据统计栏 */}
-        <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
           <div className="flex items-center gap-2">
             <span className="font-bold text-slate-800 flex items-center gap-1.5">
               <Layers className="w-4 h-4 text-indigo-600" />
@@ -349,9 +349,9 @@ export const NmpaCategoryTab: React.FC<NmpaCategoryTabProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider">
+        <div className="max-h-[calc(100vh-300px)] min-h-[280px] overflow-auto relative panoramic-scrollbar">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider shadow-2xs">
               <tr>
                 <th className="py-3 px-3.5">编码 / 大类</th>
                 <th className="py-3 px-3.5">一级分类 (子类目)</th>

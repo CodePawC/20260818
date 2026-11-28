@@ -28,7 +28,12 @@ import {
   MessageSquare,
   Scale,
   FolderKanban,
-  Lock
+  Lock,
+  GitMerge,
+  Scissors,
+  ExternalLink,
+  Image as ImageIcon,
+  FileSignature
 } from 'lucide-react';
 import { WorkOrderStepBar, getWorkOrderFlowStage } from './WorkOrderStepBar';
 import { RepairTrackingTimeline } from './RepairTrackingTimeline';
@@ -41,14 +46,22 @@ import {
   PROCUREMENT_MODE_META
 } from '../utils/complianceAuditEngine';
 
+function isSafeMediaUrl(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/');
+}
+
 interface WorkOrderTrackingModalProps {
   isOpen: boolean;
   workOrder: EngineeringWorkOrder | null;
+  allWorkOrders?: EngineeringWorkOrder[];
   onClose: () => void;
   onAssignEngineer?: (order: EngineeringWorkOrder) => void;
   onFieldOperation?: (order: EngineeringWorkOrder) => void;
   onClinicalAcceptance?: (order: EngineeringWorkOrder) => void;
   onPrint?: (order: EngineeringWorkOrder) => void;
+  onCaoliaoMergedOrSplit?: (updatedOrder: EngineeringWorkOrder | null, message: string) => void;
   canDispatch?: boolean;
   canDiscuss?: boolean;
   canFieldOp?: boolean;
@@ -58,11 +71,13 @@ interface WorkOrderTrackingModalProps {
 export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
   isOpen,
   workOrder,
+  allWorkOrders = [],
   onClose,
   onAssignEngineer,
   onFieldOperation,
   onClinicalAcceptance,
   onPrint,
+  onCaoliaoMergedOrSplit,
   canDispatch = true,
   canDiscuss = true,
   canFieldOp = true,
@@ -91,13 +106,98 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
     linkedProjectId?: string;
   } | null>(null);
   const [auditClearedInfo, setAuditClearedInfo] = React.useState<string | null>(null);
+  const [confirmSplitRecordNo, setConfirmSplitRecordNo] = React.useState<string | null>(null);
+  const [isSplitting, setIsSplitting] = React.useState(false);
+  const [showManualMergePicker, setShowManualMergePicker] = React.useState(false);
+  const [selectedMergeTargetId, setSelectedMergeTargetId] = React.useState('');
+  const [isMerging, setIsMerging] = React.useState(false);
+  const [mergeFeedback, setMergeFeedback] = React.useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const manualMergeCandidates = React.useMemo(() => {
+    if (!workOrder || !allWorkOrders.length) return [];
+    return allWorkOrders
+      .filter(o => o.id !== workOrder.id && o.source === 'caoliao' && !(o.mergedFollowupRecords && o.mergedFollowupRecords.length > 0))
+      .sort((a, b) => {
+        const aSameEq = (a.equipmentId && a.equipmentId === workOrder.equipmentId) || (a.caoliaoCodeId && a.caoliaoCodeId === workOrder.caoliaoCodeId) ? 1 : 0;
+        const bSameEq = (b.equipmentId && b.equipmentId === workOrder.equipmentId) || (b.caoliaoCodeId && b.caoliaoCodeId === workOrder.caoliaoCodeId) ? 1 : 0;
+        if (aSameEq !== bSameEq) return bSameEq - aSameEq;
+        return String(b.reportTime || '').localeCompare(String(a.reportTime || ''));
+      })
+      .slice(0, 40);
+  }, [workOrder, allWorkOrders]);
 
   React.useEffect(() => {
     setAuditBlockError(null);
     setAuditClearedInfo(null);
+    setConfirmSplitRecordNo(null);
+    setShowManualMergePicker(false);
+    setSelectedMergeTargetId('');
+    setMergeFeedback(null);
   }, [isOpen, workOrder?.id]);
 
   if (!isOpen || !workOrder) return null;
+
+  const mergedFollowups = Array.isArray(workOrder.mergedFollowupRecords) ? workOrder.mergedFollowupRecords : [];
+  const followupNos = Array.isArray(workOrder.followupCaoliaoRecordNos) ? workOrder.followupCaoliaoRecordNos : [];
+
+  const handleConfirmSplit = async (followupRecordNo: string) => {
+    if (isSplitting) return;
+    setIsSplitting(true);
+    setMergeFeedback(null);
+    try {
+      const resp = await fetch(`/api/work-orders/${encodeURIComponent(workOrder.id)}/split-caoliao-followup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ followupRecordNo })
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json.success) {
+        setMergeFeedback({ type: 'error', text: json.error || '拆分操作失败，请核对当前账户权限' });
+        return;
+      }
+      setConfirmSplitRecordNo(null);
+      setMergeFeedback({ type: 'success', text: json.message || '已拆分为两张独立工单并登记豁免' });
+      window.dispatchEvent(new CustomEvent('work_orders_updated'));
+      window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
+      if (onCaoliaoMergedOrSplit) {
+        onCaoliaoMergedOrSplit(json.primaryOrder || null, json.message || '已拆分为独立工单');
+      }
+    } catch {
+      setMergeFeedback({ type: 'error', text: '网络请求失败，无法完成拆分' });
+    } finally {
+      setIsSplitting(false);
+    }
+  };
+
+  const handleConfirmManualMerge = async () => {
+    if (!selectedMergeTargetId || isMerging) return;
+    setIsMerging(true);
+    setMergeFeedback(null);
+    try {
+      const resp = await fetch(`/api/work-orders/${encodeURIComponent(workOrder.id)}/merge-caoliao-followup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ followupWorkOrderId: selectedMergeTargetId })
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json.success) {
+        setMergeFeedback({ type: 'error', text: json.error || '手动合并失败，请核对当前账户权限' });
+        return;
+      }
+      setShowManualMergePicker(false);
+      setSelectedMergeTargetId('');
+      setMergeFeedback({ type: 'success', text: json.message || '已成功合并为同一闭环工单' });
+      window.dispatchEvent(new CustomEvent('work_orders_updated'));
+      window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
+      if (onCaoliaoMergedOrSplit) {
+        onCaoliaoMergedOrSplit(json.data || null, json.message || '已手动合并为同一闭环工单');
+      }
+    } catch {
+      setMergeFeedback({ type: 'error', text: '网络请求失败，无法完成合并' });
+    } finally {
+      setIsMerging(false);
+    }
+  };
 
   const isPaidOrder = isWorkOrderPaid(workOrder);
   const effectiveOrderAmount = getWorkOrderEstimatedOrActualAmount(workOrder);
@@ -254,6 +354,250 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
               <span>{workOrder.faultDescription}</span>
             </div>
           </div>
+
+          {/* 草料双单号闭环合并溯源 & 人工一键拆分/合并控制区 */}
+          {(mergedFollowups.length > 0 || (canDispatch && workOrder.source === 'caoliao' && workOrder.status !== 'closed')) && (
+            <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+                <div className="flex items-center gap-2 min-w-0">
+                  <GitMerge className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span className="font-semibold text-slate-900">草料双单号闭环溯源</span>
+                  {followupNos.length > 0 ? (
+                    <span className="font-mono tabular-nums text-emerald-700 font-semibold">
+                      草料 {workOrder.caoliaoRecordNo || workOrder.id} → 维保 {followupNos.join(' / ')} · 历时 {workOrder.totalDowntimeHours}h
+                    </span>
+                  ) : (
+                    <span className="text-slate-500">
+                      未关联后续维保单 · 可手动并入同设备草料维保记录
+                    </span>
+                  )}
+                </div>
+
+                {canDispatch && followupNos.length === 0 && workOrder.status !== 'closed' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowManualMergePicker(v => !v)}
+                    className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition"
+                  >
+                    <GitMerge className="w-3.5 h-3.5 text-slate-600" />
+                    <span>关联已有维保并合并</span>
+                  </button>
+                )}
+              </div>
+
+              {mergeFeedback && (
+                <div className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                  mergeFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}>
+                  <span>{mergeFeedback.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setMergeFeedback(null)}
+                    className="text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* 手动合并选择器 */}
+              {showManualMergePicker && canDispatch && (
+                <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2.5">
+                  <div className="text-slate-700 font-medium">
+                    选择要并入当前报修单（<span className="font-mono">{workOrder.caoliaoRecordNo || workOrder.id}</span>）的草料维保工单（同设备记录已优先置顶）：
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <select
+                      value={selectedMergeTargetId}
+                      onChange={(e) => setSelectedMergeTargetId(e.target.value)}
+                      className="flex-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-800 font-mono focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+                    >
+                      <option value="">请选择待合并的草料维保单...</option>
+                      {manualMergeCandidates.map(cand => {
+                        const isSameEq =
+                          (cand.equipmentId && cand.equipmentId === workOrder.equipmentId) ||
+                          (cand.caoliaoCodeId && cand.caoliaoCodeId === workOrder.caoliaoCodeId);
+                        return (
+                          <option key={cand.id} value={cand.id}>
+                            {isSameEq ? '[同设备] ' : ''}
+                            {cand.caoliaoRecordNo || cand.id} · {cand.reportTime} · {cand.assignedEngineerName || cand.reporterName} · {String(cand.faultDescription || '').slice(0, 32)}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!selectedMergeTargetId || isMerging}
+                        onClick={handleConfirmManualMerge}
+                        className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-md font-semibold cursor-pointer whitespace-nowrap shrink-0 transition"
+                      >
+                        {isMerging ? '合并中...' : '确认合并闭环'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowManualMergePicker(false);
+                          setSelectedMergeTargetId('');
+                        }}
+                        className="px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded-md cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 已合并记录双阶段对照详情 + 一键拆分撤销 */}
+              {mergedFollowups.map((mf) => (
+                <div key={mf.recordNo} className="space-y-2.5">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* 阶段 1：临床原始报修凭证 */}
+                    <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                        <span className="font-semibold text-slate-900">
+                          报修凭证 · <span className="font-mono tabular-nums">{workOrder.caoliaoRecordNo || workOrder.id}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500">{workOrder.reportTime}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 space-y-1">
+                        <div>
+                          <span className="text-slate-400">报修人：</span>
+                          <span className="font-medium text-slate-800">{workOrder.reporterName}</span>
+                          {workOrder.reporterPhone && (
+                            <span className="font-mono tabular-nums text-slate-500 ml-1">({workOrder.reporterPhone})</span>
+                          )}
+                        </div>
+                        <div className="text-slate-700 leading-relaxed">{workOrder.faultDescription}</div>
+                      </div>
+                      {isSafeMediaUrl(workOrder.photoUrl) && (
+                        <div className="pt-1.5 border-t border-slate-100 flex items-center gap-2.5">
+                          <a
+                            href={workOrder.photoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block w-14 h-14 rounded-md overflow-hidden border border-slate-200 shrink-0 bg-slate-50"
+                            title="查看报修原始现场照"
+                          >
+                            <img src={workOrder.photoUrl} alt="报修现场照" className="w-full h-full object-cover" />
+                          </a>
+                          <a
+                            href={workOrder.photoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] text-slate-700 hover:text-indigo-700 font-medium inline-flex items-center gap-1 hover:underline"
+                          >
+                            <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
+                            <span>报修现场原始照片</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 阶段 2：医工后续维保结案凭证 */}
+                    <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                        <span className="font-semibold text-emerald-800">
+                          维保结案 · <span className="font-mono tabular-nums">{mf.recordNo}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500">{mf.maintenanceTime}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 space-y-1">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span>
+                            <span className="text-slate-400">处置工程师：</span>
+                            <span className="font-medium text-slate-900">{mf.engineerName}</span>
+                            {mf.engineerPhone && (
+                              <span className="font-mono tabular-nums text-slate-500 ml-1">({mf.engineerPhone})</span>
+                            )}
+                          </span>
+                          <span className="text-emerald-700 font-semibold">
+                            {mf.maintenanceProject || '故障维修'} · {mf.maintenanceResult || '完好待用'}
+                          </span>
+                        </div>
+                        <div className="text-slate-800 leading-relaxed">
+                          <span className="text-slate-400">处置说明：</span>
+                          {mf.solutionDescription || mf.faultDescription}
+                        </div>
+                      </div>
+                      <div className="pt-1.5 border-t border-slate-100 flex items-center gap-3 flex-wrap">
+                        {isSafeMediaUrl(mf.photoUrl) && (
+                          <a
+                            href={mf.photoUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 hover:text-indigo-700 font-medium hover:underline"
+                          >
+                            <img src={mf.photoUrl} alt="维修完工照" className="w-10 h-10 rounded object-cover border border-slate-200" />
+                            <span>维修完工照</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        {isSafeMediaUrl(mf.acceptanceSignature) && (
+                          <a
+                            href={mf.acceptanceSignature}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 hover:text-indigo-700 font-medium hover:underline"
+                          >
+                            <img src={mf.acceptanceSignature} alt="科室电子签字" className="w-14 h-10 rounded object-contain border border-slate-200 bg-white p-0.5" />
+                            <FileSignature className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>科室电子签字</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 底部操作与一键拆分撤销 */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1">
+                    <span className="font-mono tabular-nums">
+                      合并方式：{mf.mergeMode === 'manual' ? '人工手动关联' : '草料同步自动归并'} · 原维保工单 {mf.originalWorkOrderId} · 合并于 {mf.mergedAt}
+                    </span>
+
+                    {canDispatch && (
+                      confirmSplitRecordNo === mf.recordNo ? (
+                        <div className="flex items-center gap-2 bg-white border border-amber-300 rounded-md px-2.5 py-1">
+                          <span className="text-amber-800 font-medium">
+                            确认拆分为独立工单并加入免自动合并白名单？
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isSplitting}
+                            onClick={() => handleConfirmSplit(mf.recordNo)}
+                            className="px-2.5 py-0.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {isSplitting ? '拆分中...' : '确认拆分'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmSplitRecordNo(null)}
+                            className="px-2 py-0.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 rounded cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSplitRecordNo(mf.recordNo)}
+                          className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-md font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition"
+                        >
+                          <Scissors className="w-3.5 h-3.5 text-slate-500" />
+                          <span>拆分为独立工单</span>
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Next Action Guide Card (减少交互不确定性核心亮点) */}
           <div className={`rounded-xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${

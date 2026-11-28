@@ -79,19 +79,19 @@ export const EquipmentPhotoStream: React.FC<EquipmentPhotoStreamProps> = ({
         );
       case '故障待修':
         return (
-          <span className="px-2 py-0.5 bg-rose-900/90 backdrop-blur-xs text-rose-200 border border-rose-400/60 rounded-md text-[10px] font-bold animate-pulse shadow-xs">
+          <span className="px-2 py-0.5 bg-rose-900/90 backdrop-blur-xs text-rose-200 border border-rose-400/60 rounded-md text-[10px] font-semibold shadow-xs">
             故障待修
           </span>
         );
       case '停用/报废':
         return (
-          <span className="px-2 py-0.5 bg-slate-900/80 backdrop-blur-xs text-slate-300 border border-slate-500/50 rounded-md text-[10px] font-bold shadow-xs">
+          <span className="px-2 py-0.5 bg-slate-900/80 backdrop-blur-xs text-slate-300 border border-slate-500/50 rounded-md text-[10px] font-semibold shadow-xs">
             已停用
           </span>
         );
       default:
         return (
-          <span className="px-2 py-0.5 bg-slate-800/80 backdrop-blur-xs text-slate-200 rounded-md text-[10px] font-bold">
+          <span className="px-2 py-0.5 bg-slate-800/80 backdrop-blur-xs text-slate-200 rounded-md text-[10px] font-semibold">
             {status}
           </span>
         );
@@ -100,23 +100,22 @@ export const EquipmentPhotoStream: React.FC<EquipmentPhotoStreamProps> = ({
 
   if (equipmentList.length === 0) {
     return (
-      <div className="p-12 text-center text-slate-500 my-auto">
-        <AlertCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-        <p className="text-base font-semibold text-slate-700">未找到符合条件的设备记录</p>
-        <p className="text-xs text-slate-400 mt-1">请尝试修改关键字、科室或运行状态筛选条件</p>
+      <div className="p-12 text-center text-[var(--app-text-muted)] my-auto">
+        <AlertCircle className="w-10 h-10 text-[var(--app-text-muted)] opacity-50 mx-auto mb-2" />
+        <p className="text-base font-semibold text-[var(--app-text)]">未找到符合条件的设备记录</p>
+        <p className="text-xs text-[var(--app-text-muted)] mt-1">请尝试修改关键字、科室或运行状态筛选条件</p>
       </div>
     );
   }
 
   return (
-    <div className="p-3 sm:p-4 bg-slate-100/70 overflow-y-auto flex-1">
+    <div className="p-3 sm:p-4 bg-[var(--app-bg)] overflow-y-auto flex-1 min-h-0">
       {/* 顶部引导提示条 */}
-      <div className="mb-3 px-3 py-2 bg-white rounded-lg border border-slate-200 text-xs text-slate-600 flex items-center justify-between shadow-2xs">
+      <div className="mb-3 px-3.5 py-2.5 bg-[var(--app-surface)] rounded-xl border border-[var(--app-border)] text-[0.78rem] text-[var(--app-text-secondary)] flex items-center justify-between shadow-[var(--app-shadow-card)]">
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-blue-600"></span>
-          <span className="font-semibold text-slate-800">设备实物照片流模式</span>
-          <span className="text-slate-400 hidden sm:inline">|</span>
-          <span className="text-slate-500 hidden sm:inline">
+          <span className="font-semibold text-[var(--app-text)]">设备实物照片流</span>
+          <span className="text-[var(--app-border-strong)] hidden sm:inline">·</span>
+          <span className="text-[var(--app-text-muted)] hidden sm:inline">
             聚焦临床现场外观、铭牌标识与实物影像核查。悬停照片可快速放大或更新照片。
           </span>
         </div>

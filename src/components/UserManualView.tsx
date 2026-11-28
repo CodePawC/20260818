@@ -58,7 +58,6 @@ import { HospitalStandardFormsModal } from './manual/HospitalStandardFormsModal'
 import { ManualCalculatorTools } from './manual/ManualCalculatorTools';
 import { ManualVisualDiagrams } from './manual/ManualVisualDiagrams';
 import { ManualCaseStudies } from './manual/ManualCaseStudies';
-import { ManualLazyImage } from './manual/ManualLazyImage';
 
 export interface ManualFavoriteItem {
   id: string;
@@ -117,10 +116,10 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
     }
     // 首次提供生产级高频操作常用收藏默认值
     return [
-      { id: 'ch-02', title: 'CH-02 临床一键报修与移动巡检SOP', chapterId: 'ch-02', chapterCode: 'CH-02', type: 'chapter', pinnedAt: 1700000000000 },
-      { id: 'sec-04-01', title: '强检计量器具台账建档与检定计划编制', chapterId: 'ch-04', chapterCode: 'CH-04', type: 'section', pinnedAt: 1700000001000 },
-      { id: 'ch-07', title: 'CH-07 外协送修全流程与联合谈判', chapterId: 'ch-07', chapterCode: 'CH-07', type: 'chapter', pinnedAt: 1700000002000 },
-      { id: 'sec-05-02', title: '急救储备在位状态与蓝牙信标巡更', chapterId: 'ch-05', chapterCode: 'CH-05', type: 'section', pinnedAt: 1700000003000 }
+      { id: 'ch-03', title: 'CH-03 临床故障报修与闭环五步法SOP', chapterId: 'ch-03', chapterCode: 'CH-03', type: 'chapter', pinnedAt: 1700000000000 },
+      { id: 'sec-04-01', title: '国家免征强检器具目录速查表 (实时检索工具)', chapterId: 'ch-04', chapterCode: 'CH-04', type: 'section', pinnedAt: 1700000001000 },
+      { id: 'sec-04-03', title: '手术室层流健康看板与三级净化机组联动规范', chapterId: 'ch-04', chapterCode: 'CH-04', type: 'section', pinnedAt: 1700000002000 },
+      { id: 'ch-07', title: 'CH-07 外协维修协同、联合议价与发票三单核销', chapterId: 'ch-07', chapterCode: 'CH-07', type: 'chapter', pinnedAt: 1700000003000 }
     ];
   });
 
@@ -453,18 +452,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                   </div>
                 </div>
               </div>
-
-              {/* 规程实景图解（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=1200&q=80"
-                  alt="五莲县人民医院医学装备指挥中心大屏调度实境"
-                  figureNumber="【实景图例 1-1】"
-                  caption="医学装备技术保障中心数字化全景指挥台与多维看板"
-                  sourceNote="五莲县人民医院医学工程保障中心实拍 · 7×24H 动态三级闭环调度"
-                  aspectRatio="16/10"
-                />
-              </div>
             </div>
           )
         },
@@ -548,6 +535,17 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                     <div className="text-slate-500 mt-0.5">在设备详情、报修弹窗、巡检核验窗口中按下 Esc 键即可即时安全退出。</div>
                   </div>
                 </div>
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-start gap-3 sm:col-span-2">
+                  <div className="px-2 py-1 bg-white border border-slate-300 rounded shadow-2xs font-mono font-bold text-emerald-700 whitespace-nowrap">
+                    音效开 / 静音
+                  </div>
+                  <div>
+                    <div className="font-bold text-slate-900">全站按键语义差异化交互音效（顶栏右上角一键切换）</div>
+                    <div className="text-slate-500 mt-0.5 leading-relaxed">
+                      系统内置纯 Web Audio API 实时合成音效引擎（零外部音频延迟），按业务语义智能区分导航切换、开关切换、确认提交、查询刷新、导出打印、弹窗开合、警报提醒与高危删除警告等 10 类反馈音；在查房、手术室或夜间值班场景下，可随时点击顶栏「音效开 / 静音」切换静默模式。
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           )
@@ -571,7 +569,7 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
           content: (
             <div className="space-y-3 text-slate-700 text-xs sm:text-sm leading-relaxed">
               <p>
-                每台新购或转入设备在投用前，医学工程科须在「设备技术台账」中完成**数字化建卡**。必填与核心字段规范如下：
+                每台新购或转入设备在投用前，医学工程科须在「设备技术台账」中完成<strong>数字化建卡</strong>。必填与核心字段规范如下：
               </p>
               <div className="overflow-x-auto border border-slate-200 rounded-lg text-xs">
                 <table className="w-full text-left divide-y divide-slate-200">
@@ -678,17 +676,33 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                   </div>
                 </div>
               </div>
-
-              {/* 大型影像设备技术档案高清图解（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=1200&q=80"
-                  alt="西门子64排螺旋CT机房与设备数字化建卡实样"
-                  figureNumber="【实物图例 2-2】"
-                  caption="大型医用成像器械（CT/MRI）设备空间机房与技术台账数字档案"
-                  sourceNote="五莲县人民医院影像中心 SOMATOM go.Top 实体设备与铭牌比对"
-                  aspectRatio="16/10"
-                />
+            </div>
+          )
+        },
+        {
+          id: 'sec-02-04',
+          title: '非医特殊设备归档与草料活码信息/标识卡关联同步',
+          roleAudience: ['engineer', 'clinical'],
+          directTab: 'caoliao_webhook_logs',
+          tabLabel: '草料活码同步',
+          content: (
+            <div className="space-y-3 text-slate-700 text-xs sm:text-sm leading-relaxed">
+              <p>
+                系统不仅纳管医疗器械，同时支持将<strong>层流净化机组、医用电梯、锅炉安全阀、UPS稳压电源</strong>等非医特殊保障设备纳入统一数字台账与草料活码追溯体系：
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
+                  <div className="font-bold text-slate-900">① 草料活码信息与标识图片读取</div>
+                  <div className="text-2xs text-slate-600 leading-relaxed">
+                    支持同步草料平台全量活码档案、模板标识色卡、生码序号与现场报修图文记录，实现扫码后秒级关联设备名称、规格型号、出厂编号、注册证号及使用科室。
+                  </div>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
+                  <div className="font-bold text-slate-900">② 现场报修回调日志闭环监控</div>
+                  <div className="text-2xs text-slate-600 leading-relaxed">
+                    临床微信扫描草料活码提交报修后，回调报文即时写入系统并触发告警提示音与工单自动建单，维修结案后支持状态回写草料前端页面。
+                  </div>
+                </div>
               </div>
             </div>
           )
@@ -836,18 +850,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                 </div>
               </div>
 
-              {/* 临床抢修实况规程图解（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1581594693702-fbdc51b2763b?auto=format&fit=crop&w=1200&q=80"
-                  alt="临床报修现场多参数监护仪与工程师精密检修流程"
-                  figureNumber="【实物图例 3-1】"
-                  caption="医学装备技术工程师携带便携检测设备进入临床科室现场处置"
-                  sourceNote="五莲县人民医院临床现场抢修闭环规程 · P0级应急 20分钟 SLA 响应"
-                  aspectRatio="16/10"
-                />
-              </div>
-
               {/* 沙盘演练直达卡片 */}
               <div className="mt-3 p-3 bg-blue-50/80 rounded-xl border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -893,6 +895,30 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                 </div>
                 <div className="text-2xs text-amber-800">
                   P0 级紧急抢修仅限急诊室、ICU、手术室危及患者生命的关键机具，非紧急故障恶意占用资源将计入科室考核。
+                </div>
+              </div>
+            </div>
+          )
+        },
+        {
+          id: 'sec-03-03',
+          title: '智能派工调度与外协协同预派工规范',
+          roleAudience: ['engineer', 'vendor'],
+          directTab: 'dispatch',
+          tabLabel: '智能派工调度',
+          content: (
+            <div className="space-y-3 text-slate-700 text-xs sm:text-sm leading-relaxed">
+              <p>
+                在「智能派工调度」中心，调度员除直接指派院内网格工程师外，还支持针对大型精密或保内设备的<strong>外协协同预派工与转派</strong>：
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                  <div className="font-bold text-blue-900 mb-1">预派工暂存（草拟调度）</div>
+                  <div className="text-2xs text-slate-600">可先选定负责工程师或拟转派外协单位进行预派工暂存，核对备件及排班后再确认正式下发工单。</div>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                  <div className="font-bold text-indigo-900 mb-1">外协双轨监护闭环</div>
+                  <div className="text-2xs text-slate-600">选择外协渠道时需指定外协服务商及院内监护工程师，确认派工后自动同步生成「外协维修协同」跟踪单。</div>
                 </div>
               </div>
             </div>
@@ -993,18 +1019,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                   </div>
                 </div>
               </div>
-
-              {/* 法定计量检定现场实景（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1579684385127-1ef15d508118?auto=format&fit=crop&w=1200&q=80"
-                  alt="国家法定计量定标台与医用生命监护仪检定实况"
-                  figureNumber="【实物图例 4-2】"
-                  caption="法定计量检定机构专业人员使用标准源进行临床设备定标"
-                  sourceNote="日照市法定计量检定机构检定现场 · 强制检定周期严格受控"
-                  aspectRatio="16/10"
-                />
-              </div>
             </div>
           )
         },
@@ -1034,6 +1048,34 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                 <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
                   <div className="font-bold text-emerald-800">关口 4: 委员会审查并核发批号</div>
                   <div className="text-2xs text-slate-600 mt-1">医学装备委员会形成审议决议，生成备案号（如 EXT-2026-0819），贴附特许准用绿标。</div>
+                </div>
+              </div>
+            </div>
+          )
+        },
+        {
+          id: 'sec-04-03',
+          title: '手术室层流健康看板与三级净化机组联动规范',
+          roleAudience: ['all', 'clinical', 'engineer'],
+          directTab: 'laminar_health',
+          tabLabel: '层流净化管理',
+          content: (
+            <div className="space-y-3 text-slate-700 text-xs sm:text-sm leading-relaxed">
+              <p>
+                系统针对洁净手术部构建<strong>「新风机组（FAU）→ 循环机组（AHU）→ 手术室」三级净化拓扑模型</strong>，兼顾手术室护理人员的直观查看与设备科工程师的精细机组运维：
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                <div className="p-3 bg-blue-50/70 rounded-lg border border-blue-200">
+                  <div className="font-bold text-blue-900 mb-1">1. 顶部双视角一键切换</div>
+                  <div className="text-2xs text-blue-800">默认「手术室视角」以手术间为单元直接呈现红/黄/绿健康状态；设备科可切至「设备科视角」下钻查看各台新风/循环机组滤网寿命与维保日志。</div>
+                </div>
+                <div className="p-3 bg-emerald-50/70 rounded-lg border border-emerald-200">
+                  <div className="font-bold text-emerald-900 mb-1">2. 共用机组扫码实时联动</div>
+                  <div className="text-2xs text-emerald-800">多间手术室共用一台循环机组（如第7、8手术间共用同一循环机组）时，运维人员扫描机组标签完成初/中/高效滤网更换或登记故障停机后，所有关联手术室同步响应变换状态。</div>
+                </div>
+                <div className="p-3 bg-purple-50/70 rounded-lg border border-purple-200">
+                  <div className="font-bold text-purple-900 mb-1">3. 可视化绑定与换网码导出</div>
+                  <div className="text-2xs text-purple-800">看板内置「拓扑绑定编辑器」维护新风-循环-手术室对应关系，并支持一键生成草料换网专用二维码标识卡。</div>
                 </div>
               </div>
             </div>
@@ -1099,18 +1141,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                     <div className="text-slate-500">有效期内全新医用导电膏，严禁以生理盐水或凡士林代用。</div>
                   </div>
                 </div>
-              </div>
-
-              {/* 急救机库储备专区实景（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?auto=format&fit=crop&w=1200&q=80"
-                  alt="医院应急机库便携转运呼吸机与除颤监护仪储备专区"
-                  figureNumber="【实物图例 5-2】"
-                  caption="急救生命支持装备全院共享储备库与随借附件标准化配置台"
-                  sourceNote="五莲县人民医院急救储备中心实拍 · 7×24H 快速响应临床紧急借调"
-                  aspectRatio="16/10"
-                />
               </div>
             </div>
           )
@@ -1195,18 +1225,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                     </div>
                   </div>
                 </div>
-              </div>
-
-              {/* 移动巡检手持扫码实况（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1551076805-e1869033e561?auto=format&fit=crop&w=1200&q=80"
-                  alt="临床病区移动终端PDA盘点与防串岗在位纠偏实操"
-                  figureNumber="【实物图例 6-2】"
-                  caption="临床专管护士与工程师使用移动 PDA 现场感应蓝牙信标并扫码在位纠偏"
-                  sourceNote="五莲县人民医院病区现场 · 蓝牙网格实时自动侦测设备物理位置漂移"
-                  aspectRatio="16/10"
-                />
               </div>
             </div>
           )
@@ -1318,18 +1336,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                   </div>
                 </div>
               </div>
-
-              {/* 外协维修发运与实物查验（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=1200&q=80"
-                  alt="外协原厂高值医疗器械配件检验与包装发运规范"
-                  figureNumber="【实物图例 7-2】"
-                  caption="外协送修高精密软镜专用防震箱装运、原厂封签与多方交接开箱核验"
-                  sourceNote="五莲县人民医院医学装备外协中心 · 增值税发票与新件质保证明三单闭环"
-                  aspectRatio="16/10"
-                />
-              </div>
             </div>
           )
         }
@@ -1416,18 +1422,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                 </div>
               </div>
 
-              {/* 医用电气安全测试实操图解（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1583912267550-d44d95bf0887?auto=format&fit=crop&w=1200&q=80"
-                  alt="医用电气设备第一部分安全测试仪与高精度微量注输泵校验"
-                  figureNumber="【实物图例 8-1】"
-                  caption="工程师使用电气安全测试仪开展 GB 9706.1-2020 保护接地阻抗与漏电流检验"
-                  sourceNote="医学工程技术中心 PM 预防性维护与电气安全标准质控"
-                  aspectRatio="16/10"
-                />
-              </div>
-
               {/* 测算工具箱直达卡片 */}
               <div className="mt-2 p-3 bg-purple-50/80 rounded-xl border border-purple-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -1491,18 +1485,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                 </div>
               </div>
 
-              {/* 不良事件实机封存隔离现场（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?auto=format&fit=crop&w=1200&q=80"
-                  alt="医疗器械疑似不良事件实机封存与配件留样隔离"
-                  figureNumber="【实物图例 9-1】"
-                  caption="临床发生疑似不良事件后立即对涉事设备实施就地防拆封存与实物取证"
-                  sourceNote="五莲县人民医院不良事件监测SOP · 严禁擅自通电或破坏涉事原状"
-                  aspectRatio="16/10"
-                />
-              </div>
-
               {/* 国家药监直报系统账号与经办直达 */}
               <div className="p-3 bg-blue-50/80 rounded-xl border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div>
@@ -1555,18 +1537,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                   <div>③ <strong>财务资产科核算净值</strong>：财务部门审查设备累计折旧额、残值评估报告，确认账目合规。</div>
                   <div>④ <strong>分管院长终审签批</strong>：经医院党委会/院长办公会审议通过后，交由具备资质的环保拆解机构回收，残值变现上缴财政专户，系统物理下账。</div>
                 </div>
-              </div>
-
-              {/* 固定资产报废现场专家会签（视口懒加载与骨架屏） */}
-              <div className="pt-2">
-                <ManualLazyImage
-                  src="https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=1200&q=80"
-                  alt="大型老旧医疗设备技术鉴定与固定资产报废下账验收"
-                  figureNumber="【实物图例 10-1】"
-                  caption="三位资深医学工程专家现场实施整机损毁度鉴定与核心配件残值评估"
-                  sourceNote="五莲县人民医院国有固定资产处置全流程档案 · 附专家电子签署会签表"
-                  aspectRatio="16/10"
-                />
               </div>
             </div>
           )
@@ -1733,12 +1703,20 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
                 <div className="text-slate-600"><strong>答</strong>：系统为了保证临床操作专注高效，对护士长实施轻量化护航界面，屏蔽了配件出入库、派工后台等纯工程运维菜单；如确实兼任设备科管理员，请联系信息科在「系统基础档案」中调整岗位角色配置。</div>
               </div>
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
-                <div className="font-bold text-slate-900">Q5: 遇到页面检索慢或卡顿时如何排查？</div>
-                <div className="text-slate-600"><strong>答</strong>：在状态栏点击「🛡️ 系统体检」，运行“高压性能测速”，并在“性能优化调优策略”中确保已开启“内存倒排索引”与“长列表虚拟分块渲染”。</div>
+                <div className="font-bold text-slate-900">Q5: 效能决策分析或千台以上设备台账列表如何保证流畅加载？</div>
+                <div className="text-slate-600"><strong>答</strong>：「效能决策分析」与「预算执行预警清单」已启用单次线性聚合计算与分页按需渲染（每页按可控条数加载），并支持在状态栏「🛡️ 系统体检」运行高压性能测速与内存数据校验。</div>
               </div>
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
                 <div className="font-bold text-slate-900">Q6: 外协供应商如何进入系统进行报价？</div>
                 <div className="text-slate-600"><strong>答</strong>：系统为合作供应商提供专属门户通道。在登录页面选择“合作供应商身份登录”，输入供应商认证编号及授权码，即可进入移动端专属报价与一案一档中心。</div>
+              </div>
+              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
+                <div className="font-bold text-slate-900">Q7: 为什么不同按键发出的提示音不一样？如何关闭？</div>
+                <div className="text-slate-600"><strong>答</strong>：系统按操作语义（如导航切换、开关拨动、确认提交、查询导出、高危删除警告及来单警报）区分合成提示音以防误触；如需静默办公，点击页面右上角顶栏的「音效开 / 静音」按钮即可一键切换并持久记忆。</div>
+              </div>
+              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
+                <div className="font-bold text-slate-900">Q8: 第7、8间手术室共用同一台层流循环机组，扫码换网后如何同步？</div>
+                <div className="text-slate-600"><strong>答</strong>：进入「层流健康看板」，在顶部切换至「设备科视角」或在机组卡片点击扫码换网/故障登记，系统将变更直接记录于对应循环/新风机组，并实时联动刷新所有绑定该机组的手术间红黄绿状态。</div>
               </div>
             </div>
           )
@@ -1957,7 +1935,6 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
           </div>
 
           {/* 顶栏快捷操作 */}
-          {/* 顶栏快捷操作 */}
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -1995,7 +1972,7 @@ export const UserManualView: React.FC<UserManualViewProps> = ({
               }`}
             >
               <Compass className="w-3.5 h-3.5 text-blue-500" />
-              <span>全景流程图解 (7大流程)</span>
+              <span>全景流程图解 (5大流程)</span>
             </button>
             <button
               type="button"

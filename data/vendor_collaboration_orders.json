@@ -1,0 +1,86 @@
+[
+  {
+    "status": "ARCHIVED",
+    "finalNegotiatedPrice": 18000,
+    "id": "undefined",
+    "quoteLaborCost": 0,
+    "quoteTravelCost": 0,
+    "quotePartsTotal": 0,
+    "quoteGrandTotal": 0,
+    "savingsAmount": 0,
+    "savingsRate": 0,
+    "quoteParts": [],
+    "multiDeptOpinions": [],
+    "negotiationRounds": [
+      {
+        "round": 1,
+        "hospitalSpeaker": "王主任(设备科)",
+        "demandedPrice": 18000,
+        "note": "参照往年同类耗材中标价，院方底价¥18,000含校准",
+        "timestamp": "2026-11-24T08:13:06.612Z"
+      }
+    ],
+    "messages": [],
+    "faultImages": [],
+    "isDossierArchived": false,
+    "quotedPrice": 19800,
+    "vendorQuoteItems": [
+      {
+        "name": "原厂比例吸气阀总成",
+        "spec": "8416600",
+        "qty": 1,
+        "unitPrice": 17800
+      },
+      {
+        "name": "上门校准工时费",
+        "spec": "次",
+        "qty": 1,
+        "unitPrice": 2000
+      }
+    ],
+    "quoteSubmittedAt": "2026-11-24T08:13:06.609Z",
+    "repairCompletedAt": "2026-11-24T08:13:06.618Z",
+    "repairReportSummary": "已更换原厂吸气阀总成并通过开机全项自检及潮气量校准。"
+  },
+  {
+    "id": "EXT-WOCLL12264",
+    "workOrderId": "WO-CL-L12264",
+    "equipmentId": "10655",
+    "equipmentName": "体表色素测量设备",
+    "equipmentModel": "JH-2",
+    "equipmentSerialNo": "JH-220180516",
+    "equipmentDept": "母婴保健科",
+    "faultDescription": "[外协方式：单次付费报价议价 / 合同号:SINOPHARM-2026-TOTAL] 转外协原因：整机仍在年度全保/质保合同期内，由签约维保商免费到场处置。【草料扫码单号 L12264】黄丹仪报修测试。",
+    "faultImages": [
+      "https://ncstatic.clewm.net/rsrc/2026/1117/09/9b7ba68e41104e849a2716db299ff51d.jpg"
+    ],
+    "urgencyLevel": "NORMAL",
+    "vendorId": "ISO-001",
+    "vendorName": "国药器械医工技术服务 (中国) 有限公司",
+    "vendorContact": "吴建华",
+    "vendorPhone": "020-87779988 / 13802998811",
+    "createdAt": "2026-11-17 05:53",
+    "status": "PENDING_QUOTE",
+    "quoteLaborCost": 0,
+    "quoteTravelCost": 0,
+    "quotePartsTotal": 0,
+    "quoteGrandTotal": 6000,
+    "finalNegotiatedPrice": 6000,
+    "savingsAmount": 0,
+    "savingsRate": 0,
+    "quoteParts": [],
+    "multiDeptOpinions": [],
+    "negotiationRounds": [],
+    "messages": [
+      {
+        "id": "msg-1794894787865",
+        "senderType": "HOSPITAL",
+        "senderName": "系统总管 (管理员) (院内监护: 周宏宇)",
+        "senderDept": "医学工程科",
+        "timestamp": "2026-11-17 05:53",
+        "content": "已通过外协派工单下发至【国药器械医工技术服务 (中国) 有限公司】（单次付费报价议价）。请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。"
+      }
+    ],
+    "isDossierArchived": false
+  }
+]

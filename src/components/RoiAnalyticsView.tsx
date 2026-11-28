@@ -529,9 +529,9 @@ export const RoiAnalyticsView: React.FC<RoiAnalyticsViewProps> = ({
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="max-h-[calc(100vh-280px)] min-h-[280px] overflow-auto relative panoramic-scrollbar">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-10 bg-slate-100 shadow-2xs">
                     <tr className="bg-slate-100/80 text-slate-600 border-b border-slate-200 font-bold">
                       <th className="py-2.5 px-3">设备名称 / 型号 / 编号</th>
                       <th className="py-2.5 px-3">使用科室</th>
@@ -967,9 +967,9 @@ export const RoiAnalyticsView: React.FC<RoiAnalyticsViewProps> = ({
                 <span className="font-bold text-slate-700">近 12 个月月度业务量、收支与净收益时序流水</span>
                 <span className="text-[11px] text-slate-400">单位：元 / 人次</span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="max-h-[420px] overflow-auto relative panoramic-scrollbar">
                 <table className="w-full text-left text-xs border-collapse font-mono">
-                  <thead>
+                  <thead className="sticky top-0 z-10 bg-slate-100 shadow-2xs">
                     <tr className="bg-slate-100/60 text-slate-600 border-b border-slate-200 font-bold">
                       <th className="py-2 px-3">月份</th>
                       <th className="py-2 px-3 text-right">检查人次</th>
@@ -1225,9 +1225,9 @@ export const RoiAnalyticsView: React.FC<RoiAnalyticsViewProps> = ({
                 <span className="font-bold text-slate-700">各临床科室医疗装备资产总值、创收与净收益排行榜</span>
                 <span className="text-[11px] text-slate-400">已按年度总创收降序排列</span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="max-h-[calc(100vh-280px)] min-h-[280px] overflow-auto relative panoramic-scrollbar">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-10 bg-slate-100 shadow-2xs">
                     <tr className="bg-slate-100/60 text-slate-600 border-b border-slate-200 font-bold">
                       <th className="py-2.5 px-3">科室名称</th>
                       <th className="py-2.5 px-3 text-center">在册设备数</th>

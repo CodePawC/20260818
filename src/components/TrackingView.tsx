@@ -93,6 +93,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
   // 分页状态
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
+  const [singleDeviceQuery, setSingleDeviceQuery] = useState<string>('');
 
   useEffect(() => {
     setCurrentPage(1);
@@ -173,21 +174,35 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
     }
   };
 
+  const filteredSingleDevices = useMemo(() => {
+    const q = singleDeviceQuery.trim().toLowerCase();
+    if (!q) return equipmentList.slice(0, 12);
+    return equipmentList
+      .filter(eq =>
+        (eq.name || '').toLowerCase().includes(q) ||
+        (eq.internalNo || '').toLowerCase().includes(q) ||
+        (eq.sn || '').toLowerCase().includes(q) ||
+        (eq.department || '').toLowerCase().includes(q) ||
+        (eq.location || '').toLowerCase().includes(q)
+      )
+      .slice(0, 24);
+  }, [equipmentList, singleDeviceQuery]);
+
   return (
-    <div className="bg-white rounded-xl border border-slate-200 flex-1 min-h-0 flex flex-col overflow-hidden shadow-xs">
+    <div className="w-full min-w-0 bg-white rounded-xl border border-slate-200 flex-1 min-h-0 flex flex-col overflow-hidden shadow-xs">
       
       {/* Top Header & Overview */}
       <div className="p-4 border-b border-slate-200 bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs shrink-0">
             <Activity className="w-5 h-5" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-bold text-slate-900">
                 全生命周期设备时空流转与变动档案轨迹追踪
               </h2>
-              <span className="px-2 py-0.5 rounded text-2xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+              <span className="px-2 py-0.5 rounded text-2xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
                 三甲评审合规凭单体系
               </span>
             </div>
@@ -198,10 +213,10 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
         </div>
 
         {/* Global Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             onClick={() => setRefreshSeed(s => s + 1)}
-            className="p-2 text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition"
+            className="p-2 text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition cursor-pointer"
             title="刷新时空轨迹数据"
           >
             <RefreshCw className="w-4 h-4" />
@@ -209,7 +224,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
           <button
             onClick={() => setIsAuditModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition shadow-2xs"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition shadow-2xs cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5 text-slate-500" />
             <span>三甲合规审计册</span>
@@ -218,7 +233,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
           {equipmentList.length > 0 && (
             <button
               onClick={() => onOpenStatusChange(equipmentList[0])}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition shadow-xs cursor-pointer"
             >
               <Activity className="w-3.5 h-3.5" />
               <span>登记状态更迭</span>
@@ -228,10 +243,10 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       </div>
 
       {/* KPI Overview Strip */}
-      <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-3 shrink-0">
-        <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-2xs">
-          <div className="text-2xs text-slate-400 font-bold uppercase flex items-center gap-1">
-            <Activity className="w-3.5 h-3.5 text-blue-500" />
+      <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 shrink-0">
+        <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-2xs min-w-0">
+          <div className="text-2xs text-slate-400 font-bold uppercase flex items-center gap-1 truncate">
+            <Activity className="w-3.5 h-3.5 text-blue-500 shrink-0" />
             全院流转事件总数
           </div>
           <div className="text-lg font-black text-slate-900 mt-0.5">
@@ -282,10 +297,10 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
       {/* Track Tabs Bar */}
       <div className="px-4 py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+        <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-0.5 rounded-lg max-w-full">
           <button
             onClick={() => setActiveTab('stream')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'stream'
                 ? 'bg-white text-blue-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -300,7 +315,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
           <button
             onClick={() => setActiveTab('single_device')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'single_device'
                 ? 'bg-white text-blue-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -312,7 +327,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
           <button
             onClick={() => setActiveTab('heatmap')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'heatmap'
                 ? 'bg-white text-blue-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -324,7 +339,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
           <button
             onClick={() => setActiveTab('audit_export')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'audit_export'
                 ? 'bg-white text-blue-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -337,14 +352,14 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
         {/* Filter Bar for Stream */}
         {activeTab === 'stream' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
+            <div className="relative flex-1 sm:flex-none min-w-[180px]">
               <input
                 type="text"
                 value={searchKeyword}
                 onChange={(e) => setSearchKeyword(e.target.value)}
                 placeholder="搜索设备、SN、经办人、单号..."
-                className="pl-7 pr-2.5 py-1 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium w-48 text-slate-800 focus:bg-white focus:ring-1 focus:ring-blue-500 outline-none"
+                className="pl-7 pr-2.5 py-1 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium w-full sm:w-52 lg:w-60 text-slate-800 focus:bg-white focus:ring-1 focus:ring-blue-500 outline-none"
               />
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2" />
             </div>
@@ -352,7 +367,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
             <select
               value={selectedEventType}
               onChange={(e) => setSelectedEventType(e.target.value)}
-              className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-700 outline-none"
+              className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-700 outline-none min-w-0"
             >
               <option value="all">全部变动类别</option>
               <option value="spatial_relocation">空间物理迁徙</option>
@@ -366,7 +381,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
             <select
               value={selectedDepartment}
               onChange={(e) => setSelectedDepartment(e.target.value)}
-              className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-700 outline-none max-w-[150px]"
+              className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-700 outline-none min-w-0 max-w-full sm:max-w-[170px]"
             >
               <option value="all">全部流转科室</option>
               {uniqueDepartments.map(dept => (
@@ -378,12 +393,12 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
       </div>
 
       {/* Main Workspace Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50/50 p-4 sm:p-6">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-slate-50/50 p-4 sm:p-5">
         
         {/* ==================== TRACK 1: Real-time Activity Stream ==================== */}
         {activeTab === 'stream' && (
-          <div className="max-w-4xl mx-auto space-y-4">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-400 uppercase tracking-widest">
+          <div className="w-full space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-400 uppercase tracking-widest">
               <span>全院设备生命周期轨迹流水 ({filteredEvents.length} 条记录)</span>
               <span>第 {currentPage} / {Math.ceil(filteredEvents.length / pageSize) || 1} 页</span>
             </div>
@@ -402,7 +417,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                   return (
                     <div 
                       key={ev.id} 
-                      className="relative bg-white p-4 rounded-xl border border-slate-200 shadow-2xs hover:border-blue-300 hover:shadow-xs transition space-y-2.5"
+                      className="relative bg-white p-4 rounded-xl border border-slate-200 shadow-2xs hover:border-blue-300 hover:shadow-xs transition space-y-2.5 min-w-0"
                     >
                       {/* Timeline Dot */}
                       <div className="absolute -left-[31px] top-4 w-4 h-4 rounded-full bg-blue-600 border-2 border-white ring-2 ring-blue-100 flex items-center justify-center">
@@ -411,19 +426,19 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
                       {/* Top Header */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-2xs font-bold border ${badge.bg}`}>
+                        <div className="flex items-center gap-2 flex-wrap min-w-0">
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-2xs font-bold border shrink-0 ${badge.bg}`}>
                             <Icon className="w-3 h-3" />
                             {badge.label}
                           </span>
-                          <span className="font-bold text-slate-900 text-sm">{ev.equipmentName}</span>
-                          <span className="font-mono text-2xs font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                          <span className="font-bold text-slate-900 text-sm break-words">{ev.equipmentName}</span>
+                          <span className="font-mono text-2xs font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
                             {ev.internalNo}
                           </span>
-                          <span className="font-mono text-xs text-slate-400">[{ev.equipmentSn}]</span>
+                          <span className="font-mono text-xs text-slate-400 break-all">[{ev.equipmentSn}]</span>
                         </div>
 
-                        <div className="flex items-center gap-2 text-xs text-slate-500 font-mono">
+                        <div className="flex items-center gap-2 text-xs text-slate-500 font-mono shrink-0">
                           <Clock className="w-3 h-3 text-slate-400" />
                           <span>{ev.timestamp}</span>
                         </div>
@@ -434,13 +449,13 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                         <span className="text-xs font-bold text-slate-800">{ev.eventTitle}</span>
 
                         {(ev.fromLocation || ev.toLocation || ev.fromDepartment || ev.toDepartment) && (
-                          <div className="flex items-center gap-1.5 text-xs">
-                            <span className="text-slate-400">流向:</span>
-                            <span className="font-medium text-slate-700 bg-slate-50 px-2 py-0.5 rounded border border-slate-200">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs max-w-full">
+                            <span className="text-slate-400 shrink-0">流向:</span>
+                            <span className="font-medium text-slate-700 bg-slate-50 px-2 py-0.5 rounded border border-slate-200 break-words">
                               {ev.fromLocation || ev.fromDepartment || '原在册点'}
                             </span>
-                            <span className="text-blue-500 font-bold">➔</span>
-                            <span className="font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                            <span className="text-blue-500 font-bold shrink-0">➔</span>
+                            <span className="font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 break-words">
                               {ev.toLocation || ev.toDepartment || '目标点'}
                             </span>
                           </div>
@@ -448,28 +463,28 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                       </div>
 
                       {/* Details Description */}
-                      <p className="text-xs text-slate-600 leading-relaxed font-normal bg-slate-50/50 p-2.5 rounded-lg border border-slate-100">
+                      <p className="text-xs text-slate-600 leading-relaxed font-normal bg-slate-50/50 p-2.5 rounded-lg border border-slate-100 break-words">
                         {ev.details}
                       </p>
 
                       {/* Bottom Footer Info */}
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-2xs text-slate-500">
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                           <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-medium">
                             经办人: <strong className="text-slate-800">{ev.operator}</strong> ({ev.operatorRole})
                           </span>
 
                           {ev.voucherNo && (
-                            <span className="font-mono text-slate-600 bg-slate-50 px-2 py-0.5 rounded border border-slate-200">
+                            <span className="font-mono text-slate-600 bg-slate-50 px-2 py-0.5 rounded border border-slate-200 break-all">
                               {ev.voucherType || '单据号'}: <strong>{ev.voucherNo}</strong>
                             </span>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {ev.caSignatureHash && (
                             <span className="font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
-                              <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                              <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
                               {ev.caSignatureHash}
                             </span>
                           )}
@@ -477,7 +492,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                           {ev.equipmentOriginal && (
                             <button
                               onClick={() => handleOpenDeviceTrajectory(ev.equipmentOriginal)}
-                              className="text-blue-600 hover:text-blue-800 font-bold underline decoration-blue-300 underline-offset-2 flex items-center gap-0.5"
+                              className="text-blue-600 hover:text-blue-800 font-bold underline decoration-blue-300 underline-offset-2 flex items-center gap-0.5 cursor-pointer"
                             >
                               <span>查看该机一机一档</span>
                               <ChevronRight className="w-3 h-3" />
@@ -495,30 +510,40 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
         {/* ==================== TRACK 2: Single Device Holographic Search & Dossier ==================== */}
         {activeTab === 'single_device' && (
-          <div className="max-w-4xl mx-auto space-y-5">
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-3">
-              <div className="flex items-center justify-between">
+          <div className="w-full space-y-5">
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">一机一档 · 全生命周期时空流转穿透检索</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    从全院台账中点选任意设备，秒级穿透该机从采购验收、历次挪移、跨科调配至报废的完整时空拓扑
+                    从全院台账中点选或检索任意设备，秒级穿透该机从采购验收、历次挪移、跨科调配至报废的完整时空拓扑
                   </p>
+                </div>
+                <div className="relative w-full sm:w-64 shrink-0">
+                  <input
+                    type="text"
+                    value={singleDeviceQuery}
+                    onChange={(e) => setSingleDeviceQuery(e.target.value)}
+                    placeholder="按设备名、编号、SN或科室筛选..."
+                    className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:bg-white focus:ring-1 focus:ring-blue-500 outline-none"
+                  />
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
                 </div>
               </div>
 
               {/* Equipment Grid for Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
-                {equipmentList.slice(0, 9).map(eq => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 pt-1">
+                {filteredSingleDevices.map(eq => (
                   <div
                     key={eq.id}
                     onClick={() => handleOpenDeviceTrajectory(eq)}
-                    className="p-3.5 bg-slate-50 hover:bg-blue-50/50 rounded-xl border border-slate-200 hover:border-blue-300 cursor-pointer transition shadow-2xs space-y-2 group"
+                    className="p-3.5 bg-slate-50 hover:bg-blue-50/50 rounded-xl border border-slate-200 hover:border-blue-300 cursor-pointer transition shadow-2xs space-y-2 group min-w-0"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-2xs font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-2xs font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200 truncate">
                         {eq.internalNo || eq.id}
                       </span>
-                      <span className={`text-2xs font-bold px-1.5 py-0.2 rounded ${
+                      <span className={`text-2xs font-bold px-1.5 py-0.2 rounded shrink-0 ${
                         eq.status === '正常运行' ? 'bg-emerald-100 text-emerald-700' :
                         eq.status === '维护保养中' ? 'bg-amber-100 text-amber-700' : 'bg-rose-100 text-rose-700'
                       }`}>
@@ -526,21 +551,21 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                       </span>
                     </div>
 
-                    <div>
-                      <div className="text-xs font-bold text-slate-900 group-hover:text-blue-700 transition">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 group-hover:text-blue-700 transition truncate" title={eq.name}>
                         {eq.name}
                       </div>
-                      <div className="text-2xs text-slate-500 mt-0.5 font-medium">
+                      <div className="text-2xs text-slate-500 mt-0.5 font-medium truncate">
                         型号: {eq.model || '标准型'} | 科室: {eq.department}
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between text-2xs text-slate-500">
-                      <span className="flex items-center gap-1">
-                        <MapPin className="w-3 h-3 text-slate-400" />
-                        <span className="truncate max-w-[120px]">{eq.location || '在册位置'}</span>
+                    <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between gap-2 text-2xs text-slate-500">
+                      <span className="flex items-center gap-1 min-w-0">
+                        <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span className="truncate">{eq.location || '在册位置'}</span>
                       </span>
-                      <span className="text-blue-600 font-semibold group-hover:underline flex items-center gap-0.5">
+                      <span className="text-blue-600 font-semibold group-hover:underline flex items-center gap-0.5 shrink-0">
                         穿透档案 <ChevronRight className="w-3 h-3" />
                       </span>
                     </div>
@@ -553,10 +578,10 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
         {/* ==================== TRACK 3: Spatial Flows & Cross-dept Heatmap ==================== */}
         {activeTab === 'heatmap' && (
-          <div className="max-w-5xl mx-auto space-y-5">
+          <div className="w-full space-y-5">
             {/* Top Flow Matrix */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
                     全院重点科室间流转频次矩阵与跨科调配流向 (Top Department Flows)
@@ -565,32 +590,32 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                     基于应急借调单、急救抢救绿色通道随行转运与设备调拨记录绘制
                   </p>
                 </div>
-                <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
+                <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200 whitespace-nowrap">
                   共计检测到 {stats.departmentFlowMatrix.length} 条科室流向链条
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 {stats.departmentFlowMatrix.map((flow, idx) => (
-                  <div key={idx} className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/90 space-y-2">
-                    <div className="flex items-center justify-between">
+                  <div key={idx} className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/90 space-y-2 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-2xs font-bold text-slate-400 uppercase">流向链 #{idx + 1}</span>
-                      <span className="text-xs font-black text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded-full">
+                      <span className="text-xs font-black text-blue-700 bg-blue-100/70 px-2 py-0.5 rounded-full whitespace-nowrap">
                         {flow.count} 次流转
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-bold text-slate-800 bg-white px-2 py-1 rounded border border-slate-200 shadow-2xs">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-slate-800 bg-white px-2 py-1 rounded border border-slate-200 shadow-2xs break-words">
                         {flow.from}
                       </span>
                       <ArrowRight className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                      <span className="font-bold text-blue-700 bg-blue-50 px-2 py-1 rounded border border-blue-200 shadow-2xs">
+                      <span className="font-bold text-blue-700 bg-blue-50 px-2 py-1 rounded border border-blue-200 shadow-2xs break-words">
                         {flow.to}
                       </span>
                     </div>
 
-                    <div className="text-2xs text-slate-500 pt-1 border-t border-slate-200">
+                    <div className="text-2xs text-slate-500 pt-1 border-t border-slate-200 break-words">
                       涉案机具举例: <strong className="text-slate-700">{flow.equipmentNames.join('、') || '急救机具'}</strong>
                     </div>
                   </div>
@@ -611,17 +636,17 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                 </div>
               </div>
 
-              <div className="border border-slate-200 rounded-lg overflow-hidden text-xs">
-                <table className="w-full text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-2xs text-slate-500 font-semibold uppercase">
+              <div className="border border-slate-200 rounded-lg max-h-[420px] overflow-auto relative panoramic-scrollbar text-xs">
+                <table className="w-full min-w-[720px] text-left border-collapse">
+                  <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-2xs text-slate-500 font-semibold uppercase shadow-2xs">
                     <tr>
                       <th className="py-2.5 px-3">设备自编号 / 名称</th>
                       <th className="py-2.5 px-3">型号</th>
                       <th className="py-2.5 px-3">产权科室</th>
                       <th className="py-2.5 px-3">当前在册/借用位置</th>
-                      <th className="py-2.5 px-3 text-center">累计流转频次</th>
-                      <th className="py-2.5 px-3">最近变动时间</th>
-                      <th className="py-2.5 px-3 text-right">穿透操作</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap">累计流转频次</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">最近变动时间</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">穿透操作</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
@@ -636,21 +661,23 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                           </td>
                           <td className="py-2.5 px-3 text-slate-600">{item.model}</td>
                           <td className="py-2.5 px-3 font-semibold text-slate-700">{item.department}</td>
-                          <td className="py-2.5 px-3 text-slate-700 flex items-center gap-1">
-                            <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
-                            <span>{item.currentLocation}</span>
+                          <td className="py-2.5 px-3 text-slate-700">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
+                              <span className="truncate max-w-[220px]" title={item.currentLocation}>{item.currentLocation}</span>
+                            </div>
                           </td>
-                          <td className="py-2.5 px-3 text-center">
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
                             <span className="px-2 py-0.5 rounded-full font-black text-xs bg-indigo-50 text-indigo-700 border border-indigo-200">
                               {item.totalMoves} 次
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-500 text-2xs">{item.lastMoveDate}</td>
-                          <td className="py-2.5 px-3 text-right">
+                          <td className="py-2.5 px-3 font-mono text-slate-500 text-2xs whitespace-nowrap">{item.lastMoveDate}</td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             {fullEq && (
                               <button
                                 onClick={() => handleOpenDeviceTrajectory(fullEq)}
-                                className="px-2.5 py-1 text-2xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded transition"
+                                className="px-2.5 py-1 text-2xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded transition cursor-pointer"
                               >
                                 查看全息档案
                               </button>
@@ -668,13 +695,13 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
         {/* ==================== TRACK 4: Accreditation Audit Ledger & Export ==================== */}
         {activeTab === 'audit_export' && (
-          <div className="max-w-4xl mx-auto space-y-5">
-            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-2xs space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center">
+          <div className="w-full space-y-5">
+            <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-2xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
                   <FileSignature className="w-6 h-6" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="text-base font-bold text-slate-900">
                     等级医院（三甲复审）/ 医疗器械使用质量管理规范 · 设备时空流转与变动合规审计册
                   </h3>
@@ -686,7 +713,7 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
 
               <div className="bg-blue-50/60 rounded-xl p-4 border border-blue-200 text-xs text-blue-900 space-y-2">
                 <div className="font-bold flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-blue-600" />
+                  <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
                   国家卫健委及药监局三甲复审标准核验条款:
                 </div>
                 <ul className="list-disc pl-5 space-y-1 text-blue-800 font-medium">
@@ -696,14 +723,14 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
                 </ul>
               </div>
 
-              <div className="pt-2 flex items-center justify-between">
+              <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-xs text-slate-500">
                   当前在册设备: <strong>{equipmentList.length} 台</strong> | 累计变动轨迹存证: <strong>{stats.totalEvents} 条</strong>
                 </div>
 
                 <button
                   onClick={() => setIsAuditModalOpen(true)}
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition flex items-center gap-2"
+                  className="px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition flex items-center justify-center gap-2 cursor-pointer shrink-0"
                 >
                   <Printer className="w-4 h-4" />
                   <span>生成并打印标准合规审计册 (A4/PDF)</span>

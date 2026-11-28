@@ -42,6 +42,7 @@ import {
   HelpCircle
 } from 'lucide-react';
 import { CaoliaoSyncConfig, CaoliaoCategoryMappingRule } from '../types';
+import { createLaminarFilterSampleSvgPhoto } from '../utils/laminarFilterUtils';
 
 interface CaoliaoSyncSettingsViewProps {
   onNavigateTab?: (tab: string) => void;
@@ -182,6 +183,34 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
         '出厂编号_2647283': 'OLY-CV290-78821',
         '图片_2645350': 'https://images.unsplash.com/photo-1551076805-e1869033e561?auto=format&fit=crop&w=800&q=80',
         '科室名称_2647288': '麻醉手术科'
+      }
+    },
+    {
+      id: 'or_laminar_filter',
+      title: '【麻醉手术科】洁净手术1间层流净化机组 初效(G4)过滤器更换扫码拍照存证',
+      deviceTarget: '洁净手术1间（百级）层流净化机组 (NMS-LAM-01) · 非医特殊设备',
+      badge: '层流滤网 · 自动刷新周期',
+      badgeColor: 'bg-cyan-100 text-cyan-800 border-cyan-200',
+      payload: {
+        event: 'form_submitted',
+        code_id: 'CL-LAM-101',
+        code_name: '麻醉手术科-洁净手术1间（百级心脏/骨科）层流净化机组',
+        '表单名称': '手术室层流过滤器扫码更换登记表',
+        '记录编号': `LF-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-001`,
+        '出厂编号': 'LAM-OR01-20220401',
+        '科室名称': '麻醉手术科',
+        '更换滤网级别': '初效过滤器(G4)',
+        '更换日期': new Date().toISOString().split('T')[0],
+        '压差Pa': '48',
+        '滤网批次': 'G4-595×595-2026Q4',
+        '情况说明': '已拆除积尘初效滤网，清洁回风口并安装全新G4板式滤网，压差回落至48Pa正常范围',
+        '填表人': '王明辉',
+        '联系电话': '13863372208',
+        '更换后照片': createLaminarFilterSampleSvgPhoto(
+          '洁净手术1间 · 初效G4滤网更换存证',
+          `SN: LAM-OR01-20220401 | 实测压差 48 Pa`,
+          '#0e7490'
+        )
       }
     }
   ];

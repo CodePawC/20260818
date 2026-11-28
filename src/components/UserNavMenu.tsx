@@ -128,38 +128,31 @@ export const UserNavMenu: React.FC<UserNavMenuProps> = ({
 
   return (
     <div className="relative inline-block text-left" ref={menuRef}>
-      {/* 顶部触发胶囊按钮 */}
+      {/* 顶部极简用户触发按钮 */}
       <button
         type="button"
         id="user-profile-menu-trigger"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 hover:border-slate-300 transition-all cursor-pointer shadow-xs group select-none"
+        className="h-8.5 flex items-center gap-2 px-2.5 rounded-[9px] bg-[var(--app-surface)] hover:bg-[var(--app-surface-hover)] border border-[var(--app-border)] hover:border-[var(--app-border-strong)] transition-all duration-150 cursor-pointer group select-none"
         title="点击查看当前登录身份与切换角色"
       >
         {/* 头像 */}
-        <div className="w-7.5 h-7.5 rounded-full bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shadow-xs shrink-0 ring-2 ring-white">
+        <div className="w-6 h-6 rounded-full bg-[var(--app-accent)] text-white font-semibold text-[0.75rem] flex items-center justify-center shrink-0">
           {currentUser.isAdmin ? '管' : (currentUser.name ? currentUser.name[0] : '用')}
         </div>
 
         {/* 姓名与角色信息 */}
-        <div className="text-left hidden sm:block max-w-[140px]">
-          <div className="flex items-center gap-1.5 leading-none">
-            <span className="text-sm font-bold text-slate-800 group-hover:text-indigo-600 transition truncate">
-              {currentUser.name}
-            </span>
-          </div>
-          <div className="text-xs text-slate-500 mt-1 leading-none truncate">
-            {currentUser.role}
-          </div>
+        <div className="text-left hidden sm:flex items-center gap-1.5 max-w-[180px]">
+          <span className="text-[0.8125rem] font-semibold text-[var(--app-text)] group-hover:text-[var(--app-accent)] transition truncate">
+            {currentUser.name}
+          </span>
+          <span className="text-[var(--app-text-muted)] text-[0.75rem] hidden md:inline">·</span>
+          <span className="text-[0.75rem] text-[var(--app-text-muted)] hidden md:inline truncate max-w-[92px]">
+            {currentUser.departmentName || currentUser.role}
+          </span>
         </div>
 
-        {/* 科室/机构徽标 */}
-        <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-white text-slate-600 border border-slate-200 shadow-2xs">
-          <Building2 className="w-3.5 h-3.5 text-slate-400" />
-          <span className="truncate max-w-[100px]">{currentUser.departmentName || currentUser.organization}</span>
-        </span>
-
-        <ChevronDown className={`w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-transform duration-200 shrink-0 ${isOpen ? 'rotate-180 text-indigo-600' : ''}`} />
+        <ChevronDown className={`w-3.5 h-3.5 text-[var(--app-text-muted)] group-hover:text-[var(--app-text)] transition-transform duration-200 shrink-0 ${isOpen ? 'rotate-180 text-[var(--app-accent)]' : ''}`} />
       </button>
 
       {/* 统一重构后的专业卡片式下拉面板 */}

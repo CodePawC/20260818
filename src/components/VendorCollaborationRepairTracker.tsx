@@ -572,7 +572,7 @@ export const VendorCollaborationRepairTracker: React.FC<VendorCollaborationRepai
                 <div className="text-2xs text-slate-500 mt-1 font-mono">
                   审定总额: <strong className="text-slate-900 notranslate font-bold" translate="no">￥{(currentOrder.finalNegotiatedPrice || currentOrder.quoteGrandTotal || 0).toLocaleString()}</strong>
                   {currentOrder.savingsAmount ? (
-                    <span className="text-emerald-700 ml-1 font-semibold">(节资 ￥{currentOrder.savingsAmount.toLocaleString()})</span>
+                    <span className="text-emerald-700 ml-1 font-semibold">(节资 ￥{(currentOrder.savingsAmount ?? 0).toLocaleString()})</span>
                   ) : null}
                 </div>
               </div>
@@ -728,7 +728,7 @@ export const VendorCollaborationRepairTracker: React.FC<VendorCollaborationRepai
                       </td>
                       <td className="py-2 px-3 text-center font-mono">{part.quantity}</td>
                       <td className="py-2 px-3 text-right font-mono font-bold text-slate-800 notranslate" translate="no">
-                        ￥{part.unitPrice.toLocaleString()}
+                        ￥{(part.unitPrice ?? 0).toLocaleString()}
                       </td>
                       <td className="py-2 px-3 text-center font-mono text-emerald-700">
                         {part.warrantyPeriodMonths} 个月

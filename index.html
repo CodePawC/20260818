@@ -10,8 +10,161 @@
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%2338bdf8'/%3E%3Cstop offset='100%25' stop-color='%231d4ed8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cellipse cx='50' cy='50' rx='44' ry='26' transform='rotate(-28 50 50)' stroke='%2338bdf8' stroke-width='4' fill='none'/%3E%3Cellipse cx='50' cy='50' rx='44' ry='26' transform='rotate(32 50 50)' stroke='%2310b981' stroke-width='4' fill='none'/%3E%3Cpath d='M50 14L22 26V48C22 66 34 82 50 88C66 82 78 66 78 48V26L50 14Z' fill='%230f172a' stroke='url(%23g)' stroke-width='3'/%3E%3Crect x='44' y='32' width='12' height='36' rx='3' fill='url(%23g)'/%3E%3Crect x='32' y='44' width='36' height='12' rx='3' fill='%2310b981'/%3E%3Ccircle cx='50' cy='50' r='4' fill='%23ffffff'/%3E%3C/svg%3E" />
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="root">
+      <div id="boot-splash" style="min-height:100vh;width:100%;display:flex;align-items:center;justify-content:center;background:#FBFBFD;color:#515154;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','PingFang SC','Hiragino Sans GB','Noto Sans SC','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased;">
+        <div style="text-align:center;padding:24px;">
+          <div style="width:32px;height:32px;margin:0 auto 12px;border:2.5px solid rgba(0,0,0,0.08);border-top-color:#0066CC;border-radius:50%;animation:medtechSpin 0.8s linear infinite;"></div>
+          <div id="boot-status" style="font-size:15px;font-weight:600;letter-spacing:-0.015em;color:#1D1D1F;">正在加载医学装备管理系统…</div>
+          <div id="boot-detail" style="font-size:13px;color:#86868B;margin-top:6px;">首次加载资源请稍候</div>
+          <div id="boot-error-box" style="display:none;margin-top:16px;max-width:440px;padding:12px 14px;border-radius:10px;background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;font-size:12px;text-align:left;word-break:break-all;"></div>
+          <button id="boot-reload-btn" type="button" onclick="window.__MEDTECH_HARD_RELOAD__ && window.__MEDTECH_HARD_RELOAD__()" style="display:none;margin-top:12px;padding:8px 16px;border-radius:8px;border:none;background:#0066CC;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">清理缓存并重新加载</button>
+        </div>
+      </div>
+      <style>@keyframes medtechSpin{to{transform:rotate(360deg)}}</style>
+    </div>
+    <script>
+      (function () {
+        var RETRY_AT_KEY = 'medtech_boot_retry_at';
+        var RETRY_COUNT_KEY = 'medtech_boot_retry_count';
+        var recoveryRunning = false;
+
+        function buildCacheBustedUrl() {
+          try {
+            var u = new URL(window.location.href);
+            u.searchParams.set('_boot_r', String(Date.now()));
+            return u.toString();
+          } catch (e) {
+            return window.location.href;
+          }
+        }
+
+        window.__MEDTECH_HARD_RELOAD__ = function () {
+          try {
+            sessionStorage.removeItem(RETRY_AT_KEY);
+            sessionStorage.removeItem(RETRY_COUNT_KEY);
+          } catch (e) {}
+          window.location.replace(buildCacheBustedUrl());
+        };
+
+        // 若冷启动或网络稍慢超过 6 秒，给出温和进度提示而非直接报错
+        setTimeout(function () {
+          if (window.__MEDTECH_APP_MOUNTED__ || recoveryRunning) return;
+          var detail = document.getElementById('boot-detail');
+          if (detail) detail.textContent = '云端服务正在热身并加载核心资源，请稍候…';
+        }, 6000);
+
+        function isIgnorableBootError(msg, src) {
+          var text = (String(msg || '') + ' ' + String(src || '')).toLowerCase();
+          if (!text.trim()) return true;
+          return (
+            text.indexOf('websocket') !== -1 ||
+            text.indexOf('@vite/client') !== -1 ||
+            text.indexOf('vite-ping') !== -1 ||
+            text.indexOf('hmr') !== -1 ||
+            text.indexOf('_aistudio-iframe') !== -1 ||
+            text.indexOf('resizeobserver') !== -1 ||
+            text.indexOf('script error.') !== -1
+          );
+        }
+
+        function showBootError(msg) {
+          if (window.__MEDTECH_APP_MOUNTED__) return;
+          var status = document.getElementById('boot-status');
+          var detail = document.getElementById('boot-detail');
+          var box = document.getElementById('boot-error-box');
+          var btn = document.getElementById('boot-reload-btn');
+          if (status) status.textContent = '页面加载超时或遇到临时异常';
+          if (detail) detail.textContent = '自动恢复未能完成，请点击下方按钮清理缓存后重试';
+          if (box) {
+            box.style.display = 'block';
+            box.textContent = String(msg || '核心模块加载失败');
+          }
+          if (btn) btn.style.display = 'inline-block';
+        }
+
+        // 先探测 /api/health 确认后端已完全就绪后再刷新，避免在服务重启窗口盲目重试耗尽次数
+        function waitForServerHealthThenReload(onExhausted) {
+          var attempts = 0;
+          var maxAttempts = 12;
+          function probe() {
+            if (window.__MEDTECH_APP_MOUNTED__) return;
+            attempts++;
+            var detail = document.getElementById('boot-detail');
+            if (detail) {
+              detail.textContent = '正在等待云端服务就绪并自动恢复（第 ' + attempts + '/' + maxAttempts + ' 次探测）…';
+            }
+            fetch('/api/health?_t=' + Date.now(), { cache: 'no-store' })
+              .then(function (res) {
+                if (res && res.ok) {
+                  if (!window.__MEDTECH_APP_MOUNTED__) {
+                    window.location.replace(buildCacheBustedUrl());
+                  }
+                  return;
+                }
+                throw new Error('HTTP ' + (res ? res.status : 0));
+              })
+              .catch(function () {
+                if (attempts < maxAttempts) {
+                  setTimeout(probe, Math.min(2500, 900 + attempts * 250));
+                } else {
+                  onExhausted();
+                }
+              });
+          }
+          setTimeout(probe, 600);
+        }
+
+        function handleFatalBootError(msg, src) {
+          if (window.__MEDTECH_APP_MOUNTED__ || recoveryRunning) return;
+          if (isIgnorableBootError(msg, src)) return;
+          recoveryRunning = true;
+          try {
+            var lastRetry = Number(sessionStorage.getItem(RETRY_AT_KEY) || '0');
+            var retryCount = Number(sessionStorage.getItem(RETRY_COUNT_KEY) || '0');
+            if (Date.now() - lastRetry > 60000) {
+              retryCount = 0;
+            }
+            if (retryCount < 4) {
+              sessionStorage.setItem(RETRY_AT_KEY, String(Date.now()));
+              sessionStorage.setItem(RETRY_COUNT_KEY, String(retryCount + 1));
+              waitForServerHealthThenReload(function () {
+                showBootError(msg);
+              });
+              return;
+            }
+          } catch (e) {}
+          showBootError(msg);
+        }
+
+        window.addEventListener('error', function (e) {
+          if (window.__MEDTECH_APP_MOUNTED__) return;
+          var target = e && e.target;
+          var src = target && (target.src || target.href) ? String(target.src || target.href) : (e && e.filename ? String(e.filename) : '');
+          if (target && target !== window) {
+            if (target.id === 'medtech-entry-script' || src.indexOf('/src/') !== -1 || src.indexOf('/assets/') !== -1) {
+              handleFatalBootError('核心模块加载失败: ' + src, src);
+            }
+            return;
+          }
+          var msg = e && e.message ? e.message : '';
+          if (src && src.indexOf('/src/') === -1 && src.indexOf('/assets/') === -1 && src.indexOf(window.location.origin) === -1) {
+            return;
+          }
+          handleFatalBootError(msg, src);
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (e) {
+          if (window.__MEDTECH_APP_MOUNTED__) return;
+          var r = e && e.reason;
+          var msg = r && r.message ? r.message : String(r || '');
+          var stack = r && r.stack ? String(r.stack) : '';
+          if (isIgnorableBootError(msg, stack)) return;
+          if (stack && stack.indexOf('/src/') === -1 && stack.indexOf('/assets/') === -1) return;
+          handleFatalBootError(msg, stack);
+        });
+      })();
+    </script>
+    <script id="medtech-entry-script" type="module" src="/src/main.tsx"></script>
   </body>
 </html>
 

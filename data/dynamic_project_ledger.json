@@ -1,0 +1,201 @@
+[
+  {
+    "id": "54",
+    "department": "产房",
+    "repairInfo": "",
+    "repairDate": "",
+    "approvalStatus": "无需申请",
+    "approvalDate": "2021/8/4",
+    "approvalContent": "",
+    "approvedDate": "2021/8/4",
+    "projectName": "新生儿血氧探头",
+    "preApprovalPrintDate": "2021/8/4",
+    "inquiryDate": "2022/5/12",
+    "bargainBatch": "",
+    "bargainDate": "",
+    "deptConfirmStatus": "",
+    "deptConfirmContent": "",
+    "deptConfirmDate": "",
+    "preApprovalStatus": "已打印并通过",
+    "preApprovalPassTime": "",
+    "dateValidation": "验证通过",
+    "relatedDocsCount": 9,
+    "category": "易损配件更换项目",
+    "remarks": "",
+    "vendor": {
+      "companyName": "飞利浦医疗科技（中国）有限公司",
+      "creditCode": "91310000607283918U",
+      "contactPerson": "王工程师",
+      "contactPhone": "400-810-0038",
+      "address": "上海市浦东新区张江高科园区",
+      "qualification": "原厂医疗器械生产制造及售后综合保障资质",
+      "bankName": "汇丰银行上海分行",
+      "bankAccount": "0019283746192837",
+      "rating": 5,
+      "serviceScope": "产房及全院指定医疗设备保修维保、校验定标及零配件置换服务"
+    },
+    "invoice": {
+      "invoiceType": "增值税专用发票",
+      "invoiceCode": "037002400993",
+      "invoiceNumber": "88882026112400000003 / 88882026112400000001",
+      "amountWithoutTax": 9433.96,
+      "taxRate": 0.06,
+      "taxAmount": 566.04,
+      "totalAmount": 10000,
+      "totalAmountChinese": "壹万圆整",
+      "invoiceDate": "2026-11-24",
+      "checkCode": "126225",
+      "taxCheckStatus": "verified",
+      "taxCheckTime": "2026-11-24 07:18",
+      "taxOffice": "国家税务总局济南市历下区税务局",
+      "paymentStatus": "财务核销中",
+      "paymentDocNo": "PZ-20261124-TEST"
+    }
+  },
+  {
+    "id": "550",
+    "department": "医疗设备科",
+    "repairInfo": "2026年度全院放射诊疗与医疗设备年度状态检测及稳定性检测计划立项",
+    "repairDate": "2026/2/10",
+    "approvalStatus": "申请通过",
+    "approvalDate": "2026/2/12",
+    "approvalContent": "2026年度全院CT/DR/DSA/牙片机等设备状态检测与稳定性检测委外检测立项申请（预算 ¥42,900.00）",
+    "approvedDate": "2026/2/18",
+    "projectName": "2026年度全院放射与医疗设备状态检测及稳定性检测项目",
+    "preApprovalPrintDate": "2026/2/26",
+    "inquiryDate": "2026/2/20",
+    "bargainBatch": "2026年第1批多科室联合议价",
+    "bargainDate": "2026/2/24",
+    "deptConfirmStatus": "科室已验收确认",
+    "deptConfirmContent": "年度状态检测及稳定性检测全部合格并取得CMA检测报告",
+    "deptConfirmDate": "2026/11/24",
+    "preApprovalStatus": "已打印并通过",
+    "preApprovalPassTime": "2026-02-26 15:20",
+    "dateValidation": "验证通过",
+    "relatedDocsCount": 6,
+    "category": "放射与计量检测项目",
+    "remarks": "1份年度检测服务合同分2张电子发票核销（状态检测费 ¥21,900 + 稳定性检测费 ¥21,000 = ¥42,900）",
+    "vendor": {
+      "companyName": "山东华标检测评价有限公司",
+      "creditCode": "91370211086475559L",
+      "contactPerson": "林聪聪",
+      "contactPhone": "0532-86976788",
+      "address": "山东省青岛市黄岛区井冈山路750号",
+      "qualification": "放射卫生技术服务机构甲级资质 / CMA检验检测机构资质认定",
+      "bankName": "中国银行股份有限公司青岛长江中路支行",
+      "bankAccount": "210421405021",
+      "rating": 5,
+      "serviceScope": "医疗放射设备状态检测、稳定性检测、场所辐射防护评价及质量控制检测"
+    },
+    "invoice": {
+      "invoiceType": "增值税电子普通发票",
+      "invoiceCode": "全电发票无代码",
+      "invoiceNumber": "26922000001366893031 / 26922000001367745871",
+      "amountWithoutTax": 40471.7,
+      "taxRate": 0.06,
+      "taxAmount": 2428.3,
+      "totalAmount": 42900,
+      "totalAmountChinese": "肆万贰仟玖佰圆整",
+      "invoiceDate": "2026-11-24",
+      "taxCheckStatus": "verified",
+      "taxCheckTime": "2026-11-24 09:12:00",
+      "taxOffice": "国家税务总局青岛市税务局",
+      "paymentStatus": "财务核销中",
+      "paymentDocNo": "PZ-550-202611"
+    },
+    "complianceDossier": {
+      "hasCost": true,
+      "estimatedAmount": 45000,
+      "approvedBudgetAmount": 42900,
+      "requiredMode": "negotiation",
+      "createdFromStage": "manual",
+      "approvalProof": {
+        "mode": "both",
+        "electronicApprovalId": "APP-2026-JC-0550",
+        "electronicApprovalTitle": "2026年度全院医疗设备状态检测与稳定性检测委外立项审批",
+        "electronicStatus": "approved",
+        "paperDocNo": "五医装批[2026]018号",
+        "paperApprover": "分管副院长 / 医学装备管理委员会",
+        "paperApprovedDate": "2026-02-18",
+        "verified": true
+      },
+      "comparisonQuotes": [
+        {
+          "id": "Q-550-1",
+          "vendorName": "山东华标检测评价有限公司",
+          "contactPerson": "林聪聪",
+          "contactPhone": "0532-86976788",
+          "quoteAmount": 42900,
+          "deliveryDays": 15,
+          "warrantyMonths": 12,
+          "isSelected": true,
+          "quotedAt": "2026-02-20",
+          "remarks": "含状态检测 ¥21,900 与稳定性检测 ¥21,000，CMA资质齐全"
+        },
+        {
+          "id": "Q-550-2",
+          "vendorName": "山东海岳环境与放射检测有限公司",
+          "quoteAmount": 46800,
+          "deliveryDays": 20,
+          "warrantyMonths": 12,
+          "isSelected": false,
+          "quotedAt": "2026-02-20"
+        },
+        {
+          "id": "Q-550-3",
+          "vendorName": "青岛蓝海医学计量技术有限公司",
+          "quoteAmount": 48200,
+          "deliveryDays": 18,
+          "warrantyMonths": 12,
+          "isSelected": false,
+          "quotedAt": "2026-02-21"
+        }
+      ],
+      "negotiationCompleted": true,
+      "negotiationFinalPrice": 42900,
+      "negotiationDate": "2026-02-24",
+      "negotiationBatch": "2026年第1批多科室联合议价",
+      "meetingMinutes": [
+        {
+          "id": "MM-550-1",
+          "meetingType": "joint_negotiation",
+          "title": "2026年度放射与医疗设备检测服务联合议价会议纪要",
+          "meetingDate": "2026-02-24",
+          "docNo": "五医议纪[2026]009号",
+          "hostName": "医工科科长",
+          "attendees": "医学工程科、放射科、财务科、审计科",
+          "resolutionSummary": "一致同意由山东华标检测评价有限公司承接2026年状态检测（¥21,900）与稳定性检测（¥21,000），合同总额 ¥42,900.00，按两项检测报告分别开票核销。",
+          "uploadedBy": "崔伟",
+          "uploadedAt": "2026-02-25 10:15"
+        }
+      ],
+      "auditLockedCleared": true,
+      "auditTrail": [
+        {
+          "id": "AUD-CON-1795503183389",
+          "timestamp": "2026-11-24 06:53",
+          "operatorName": "系统管理员",
+          "operatorRole": "系统管理员",
+          "action": "关联合同建档",
+          "detail": "已登记正式合同 HT-BLOCKED-1（缺前置手续合同测试，总额 ¥5000.00）"
+        },
+        {
+          "id": "AT-550-1",
+          "timestamp": "2026-02-18 14:30",
+          "operatorName": "崔伟",
+          "operatorRole": "系统管理员",
+          "action": "立项审批通过",
+          "detail": "五医装批[2026]018号审批通过，核定年度检测预算 ¥42,900.00"
+        },
+        {
+          "id": "AT-550-2",
+          "timestamp": "2026-02-26 15:20",
+          "operatorName": "崔伟",
+          "operatorRole": "系统管理员",
+          "action": "预批单签批通过",
+          "detail": "已完成多科室联合议价定标并打印费用预批单通过，准予签订年度检测合同"
+        }
+      ]
+    }
+  }
+]

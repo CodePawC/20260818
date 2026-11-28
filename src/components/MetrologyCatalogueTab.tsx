@@ -512,9 +512,9 @@ export const MetrologyCatalogueTab: React.FC<MetrologyCatalogueTabProps> = ({
       </div>
 
       {/* 4. 目录条目表格清单 */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col shrink-0">
         {/* 表格顶部数据概览栏 */}
-        <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
           <div className="flex items-center gap-2">
             <span className="font-bold text-slate-800 flex items-center gap-1.5">
               <Scale className="w-4 h-4 text-indigo-600" />
@@ -526,9 +526,9 @@ export const MetrologyCatalogueTab: React.FC<MetrologyCatalogueTabProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="max-h-[calc(100vh-300px)] min-h-[280px] overflow-auto relative panoramic-scrollbar">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-700 font-bold uppercase tracking-wider">
                 <th className="py-2.5 px-3 w-14 text-center">序号</th>
                 <th className="py-2.5 px-3 w-24">目录代码</th>

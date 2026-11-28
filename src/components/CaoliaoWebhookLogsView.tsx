@@ -51,6 +51,10 @@ export interface CaoliaoWebhookLogItem {
   urgency: 'P1' | 'P2' | 'P3';
   responseTimeMs: number;
   createdWorkOrderId: string;
+  mergedIntoWorkOrderId?: string;
+  mergedIntoRecordNo?: string;
+  mergeMode?: 'auto' | 'manual';
+  mergedAt?: string;
   errorMessage: string | null;
   rawPayload: any;
 }
@@ -90,6 +94,7 @@ export const CaoliaoWebhookLogsView: React.FC<CaoliaoWebhookLogsViewProps> = ({
 
   // 主动从草料拉取 (Pull) 及单号精准抓取状态
   const [isPullingRepairs, setIsPullingRepairs] = useState<boolean>(false);
+  const [isReconcilingFollowups, setIsReconcilingFollowups] = useState<boolean>(false);
   const [pullRecordNoInput, setPullRecordNoInput] = useState<string>('');
   const [isPullingRecord, setIsPullingRecord] = useState<boolean>(false);
   const [actionBannerMsg, setActionBannerMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -266,6 +271,30 @@ export const CaoliaoWebhookLogsView: React.FC<CaoliaoWebhookLogsViewProps> = ({
     }
   };
 
+  const handleReconcileFollowups = async () => {
+    setIsReconcilingFollowups(true);
+    setActionBannerMsg(null);
+    try {
+      const res = await fetch('/api/caoliao/reconcile-followups', { method: 'POST' });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        setActionBannerMsg({
+          type: 'success',
+          text: json.message || '草料报修与维保后续智能对账完成'
+        });
+        fetchLogs(true);
+        window.dispatchEvent(new CustomEvent('work_orders_updated'));
+        window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
+      } else {
+        setActionBannerMsg({ type: 'error', text: json.error || '智能对账失败，请确认当前账户具备医工调度权限' });
+      }
+    } catch {
+      setActionBannerMsg({ type: 'error', text: '网络异常，无法执行智能对账' });
+    } finally {
+      setIsReconcilingFollowups(false);
+    }
+  };
+
   // 2. 草料单号精准抓取 / 补录建单
   const handlePullByRecordNo = async (targetNoInput?: string) => {
     const targetNo = (targetNoInput || pullRecordNoInput).trim();
@@ -378,6 +407,8 @@ export const CaoliaoWebhookLogsView: React.FC<CaoliaoWebhookLogsViewProps> = ({
           (l.faultDescription && l.faultDescription.toLowerCase().includes(kw)) ||
           (l.sn && l.sn.toLowerCase().includes(kw)) ||
           (l.createdWorkOrderId && l.createdWorkOrderId.toLowerCase().includes(kw)) ||
+          (l.mergedIntoWorkOrderId && l.mergedIntoWorkOrderId.toLowerCase().includes(kw)) ||
+          (l.mergedIntoRecordNo && l.mergedIntoRecordNo.toLowerCase().includes(kw)) ||
           (l.errorMessage && l.errorMessage.toLowerCase().includes(kw));
         if (!matches) return false;
       }
@@ -582,9 +613,20 @@ export const CaoliaoWebhookLogsView: React.FC<CaoliaoWebhookLogsViewProps> = ({
 
             <button
               type="button"
+              onClick={handleReconcileFollowups}
+              disabled={isReconcilingFollowups}
+              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/40 font-semibold rounded-lg text-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              title="将存量同设备故障维修维保单自动合并结案至对应未结报修单，并重算停机时长"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isReconcilingFollowups ? 'animate-spin' : ''}`} />
+              <span>{isReconcilingFollowups ? '对账合并中...' : '智能合并对账'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handlePullRepairs}
               disabled={isPullingRepairs}
-              className="px-3 py-1.5 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-bold rounded-lg text-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
+              className="px-3 py-1.5 bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-bold rounded-lg text-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs whitespace-nowrap shrink-0"
               title="立即向草料开放平台发起数据同步拉取请求"
             >
               <Zap className={`w-3.5 h-3.5 ${isPullingRepairs ? 'animate-spin' : ''}`} />
@@ -765,9 +807,9 @@ export const CaoliaoWebhookLogsView: React.FC<CaoliaoWebhookLogsViewProps> = ({
             <p className="text-[11px] text-slate-400">可点击上方“模拟接收报修回调”按钮发送一条测试用例。</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="max-h-[calc(100vh-300px)] min-h-[280px] overflow-auto relative panoramic-scrollbar">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                   <th className="py-2.5 px-3 whitespace-nowrap">时间 / 单号</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">草料活码信息</th>
@@ -862,39 +904,62 @@ export const CaoliaoWebhookLogsView: React.FC<CaoliaoWebhookLogsViewProps> = ({
                           {log.faultDescription}
                         </p>
                         <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px]">
-                          <span className="text-slate-500">转化工单:</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedRepairDetail({
-                                id: log.createdWorkOrderId || `WO-CL-${log.id}`,
-                                workOrderId: log.createdWorkOrderId || `WO-CL-${log.id}`,
-                                recordNo: log.recordNo || `REC-${log.id}`,
-                                recordId: log.recordNo || log.id,
-                                timestamp: log.timestamp,
-                                equipmentId: log.matchedEquipmentId,
-                                codeId: log.codeId,
-                                equipmentName: log.matchedEquipmentName || log.codeName,
-                                equipmentSn: log.sn,
-                                department: log.matchedDepartment || log.department,
-                                reporterName: log.reporterName,
-                                reporterPhone: log.reporterPhone,
-                                faultDescription: log.faultDescription,
-                                photoUrl: log.photoUrl,
-                                urgency: log.urgency,
-                                source: 'caoliao',
-                                matchStrategy: log.matchStrategy,
-                                errorMessage: log.errorMessage,
-                                rawPayload: log.rawPayload
-                              });
-                            }}
-                            className="font-mono text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.2 rounded border border-indigo-200 cursor-pointer font-bold hover:underline flex items-center gap-1"
-                            title="点击直接查看报修单据详情"
-                          >
-                            <span>{log.createdWorkOrderId}</span>
-                            <Eye className="w-2.5 h-2.5 text-indigo-500" />
-                          </button>
-                          <span className="text-slate-400">· 耗时: {log.responseTimeMs}ms</span>
+                          {log.mergedIntoWorkOrderId ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (onDirectDispatch) {
+                                  onDirectDispatch({ id: log.mergedIntoWorkOrderId, caoliaoRecordNo: log.mergedIntoRecordNo });
+                                } else if (onNavigateTab) {
+                                  onNavigateTab('dispatch');
+                                }
+                              }}
+                              className="font-mono tabular-nums text-emerald-700 hover:text-emerald-900 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
+                              title="点击穿透查看合并后的闭环工单详情（支持人工一键拆分）"
+                            >
+                              <span>
+                                已{log.mergeMode === 'manual' ? '人工' : '自动'}合并结案至 {log.mergedIntoWorkOrderId}
+                                {log.mergedIntoRecordNo ? ` (报修 ${log.mergedIntoRecordNo})` : ''}
+                              </span>
+                              <ArrowRight className="w-3 h-3 shrink-0" />
+                            </button>
+                          ) : (
+                            <>
+                              <span className="text-slate-500">转化工单:</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedRepairDetail({
+                                    id: log.createdWorkOrderId || `WO-CL-${log.id}`,
+                                    workOrderId: log.createdWorkOrderId || `WO-CL-${log.id}`,
+                                    recordNo: log.recordNo || `REC-${log.id}`,
+                                    recordId: log.recordNo || log.id,
+                                    timestamp: log.timestamp,
+                                    equipmentId: log.matchedEquipmentId,
+                                    codeId: log.codeId,
+                                    equipmentName: log.matchedEquipmentName || log.codeName,
+                                    equipmentSn: log.sn,
+                                    department: log.matchedDepartment || log.department,
+                                    reporterName: log.reporterName,
+                                    reporterPhone: log.reporterPhone,
+                                    faultDescription: log.faultDescription,
+                                    photoUrl: log.photoUrl,
+                                    urgency: log.urgency,
+                                    source: 'caoliao',
+                                    matchStrategy: log.matchStrategy,
+                                    errorMessage: log.errorMessage,
+                                    rawPayload: log.rawPayload
+                                  });
+                                }}
+                                className="font-mono text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.2 rounded border border-indigo-200 cursor-pointer font-bold hover:underline flex items-center gap-1"
+                                title="点击直接查看报修单据详情"
+                              >
+                                <span>{log.createdWorkOrderId}</span>
+                                <Eye className="w-2.5 h-2.5 text-indigo-500" />
+                              </button>
+                            </>
+                          )}
+                          <span className="text-slate-400 font-mono tabular-nums">· 耗时: {log.responseTimeMs}ms</span>
                         </div>
                       </td>
 

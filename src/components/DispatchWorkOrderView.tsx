@@ -17,10 +17,17 @@ import {
   INITIAL_WORK_ORDERS,
   parseWorkOrderComparableTime,
   sortWorkOrdersNewestFirst,
+  normalizeWorkOrderList,
   buildVendorOrderFromWorkOrder,
   upsertVendorCollaborationOrder,
   OUTSOURCE_SERVICE_MODE_LABELS
 } from '../utils/dispatchData';
+import {
+  getEngineerDutySnapshot,
+  getTodayDutySummary,
+  linkWorkOrderToShift,
+  DUTY_ROSTER_UPDATED_EVENT
+} from '../utils/dutyRosterStore';
 import { DispatchAssignModal } from './DispatchAssignModal';
 import {
   canDispatchWorkOrder,
@@ -82,6 +89,7 @@ interface DispatchWorkOrderViewProps {
   onEquipmentUpdated?: (updatedEquipment: MedicalEquipment) => void;
   initialFocusedOrderId?: string;
   onNavigateToVendorCollab?: (vendorOrderId?: string) => void;
+  onNavigateToDutyRoster?: () => void;
 }
 
 export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
@@ -89,7 +97,8 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
   currentUser,
   onEquipmentUpdated,
   initialFocusedOrderId,
-  onNavigateToVendorCollab
+  onNavigateToVendorCollab,
+  onNavigateToDutyRoster
 }) => {
   // Master state
   const [workOrders, setWorkOrders] = useState<EngineeringWorkOrder[]>(() => {
@@ -109,7 +118,7 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
       const res = await fetch('/api/work-orders');
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
-        const sortedServer = sortWorkOrdersNewestFirst(json.data);
+        const sortedServer = sortWorkOrdersNewestFirst(normalizeWorkOrderList(json.data));
         setWorkOrders(prev => {
           const prevIds = new Set(prev.map(o => o.id));
           const hasNew = sortedServer.some(o => !prevIds.has(o.id));
@@ -168,7 +177,20 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
     }
   };
 
-  // Recalculate engineers workload dynamically based on current workOrders
+  const [rosterVersion, setRosterVersion] = useState(0);
+
+  useEffect(() => {
+    const onRosterUpdated = () => setRosterVersion(v => v + 1);
+    window.addEventListener(DUTY_ROSTER_UPDATED_EVENT, onRosterUpdated);
+    return () => window.removeEventListener(DUTY_ROSTER_UPDATED_EVENT, onRosterUpdated);
+  }, []);
+
+  const todayDutySummary = useMemo(
+    () => getTodayDutySummary(engineers),
+    [engineers, rosterVersion]
+  );
+
+  // Recalculate engineers workload & live duty status dynamically
   const liveEngineers = useMemo(() => {
     return engineers.map(eng => {
       const activeOrders = workOrders.filter(
@@ -179,16 +201,18 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
       );
       const mttrTotal = closedOrders.reduce((sum, o) => sum + (o.totalDowntimeHours || 0), 0);
       const avgMttr = closedOrders.length > 0 ? Number((mttrTotal / closedOrders.length).toFixed(2)) : eng.avgMttrHours;
+      const dutySnap = getEngineerDutySnapshot(eng.id);
+      const isOffDutyToday = dutySnap ? !dutySnap.isOnDuty : false;
 
       return {
         ...eng,
         currentWOCount: activeOrders.length,
-        status: (activeOrders.length > 0 ? 'busy' : 'idle') as 'busy' | 'idle',
+        status: (isOffDutyToday ? 'off_duty' : activeOrders.length > 0 ? 'busy' : 'idle') as 'busy' | 'idle' | 'off_duty',
         monthClosedCount: eng.monthClosedCount + closedOrders.length,
         avgMttrHours: avgMttr
       };
     });
-  }, [engineers, workOrders]);
+  }, [engineers, workOrders, rosterVersion]);
 
   // Sub-navigation tab: 'pool' | 'analytics' | 'team' | 'warehouse'
   const [viewSubTab, setViewSubTab] = useState<'pool' | 'analytics' | 'team' | 'warehouse'>('pool');
@@ -227,10 +251,18 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
   useEffect(() => {
     if (initialFocusedOrderId && autoOpenedIdRef.current !== initialFocusedOrderId) {
       setSearchQuery(initialFocusedOrderId);
-      const target = workOrders.find(o => o.id === initialFocusedOrderId || o.caoliaoRecordNo === initialFocusedOrderId);
+      const target = workOrders.find(
+        o =>
+          o.id === initialFocusedOrderId ||
+          o.caoliaoRecordNo === initialFocusedOrderId ||
+          (Array.isArray(o.followupCaoliaoRecordNos) && o.followupCaoliaoRecordNos.includes(initialFocusedOrderId))
+      );
       if (target && (target.status === 'pending_dispatch' || target.status === 'pre_dispatched')) {
         autoOpenedIdRef.current = initialFocusedOrderId;
         setAssigningOrder(target);
+      } else if (target) {
+        autoOpenedIdRef.current = initialFocusedOrderId;
+        setTrackingOrder(target);
       }
     }
   }, [initialFocusedOrderId, workOrders]);
@@ -293,7 +325,7 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
       unassigned: workOrders.filter(o => o.status === 'pending_dispatch' || o.status === 'pre_dispatched' || (!o.assignedEngineerId && !o.proposedEngineerId)).length,
       waiting_parts: workOrders.filter(o => o.status === 'waiting_parts').length,
       outsourced: workOrders.filter(o => o.dispatchChannel === 'outsourced' || Boolean(o.externalPartner)).length,
-      caoliao: workOrders.filter(o => o.source === 'caoliao' || o.id.startsWith('WO-CL-')).length,
+      caoliao: workOrders.filter(o => o.source === 'caoliao' || String(o.id || '').startsWith('WO-CL-')).length,
     };
   }, [workOrders]);
 
@@ -344,25 +376,27 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
       if (quickPreset === 'unassigned' && (order.status !== 'pending_dispatch' && order.status !== 'pre_dispatched' && order.assignedEngineerId)) return false;
       if (quickPreset === 'waiting_parts' && order.status !== 'waiting_parts') return false;
       if (quickPreset === 'outsourced' && !(order.dispatchChannel === 'outsourced' || Boolean(order.externalPartner))) return false;
-      if (quickPreset === 'caoliao' && !(order.source === 'caoliao' || order.id.startsWith('WO-CL-'))) return false;
+      if (quickPreset === 'caoliao' && !(order.source === 'caoliao' || String(order.id || '').startsWith('WO-CL-'))) return false;
 
       // Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const match =
-          order.id.toLowerCase().includes(q) ||
+          (order.id || '').toLowerCase().includes(q) ||
           (order.caoliaoRecordNo && order.caoliaoRecordNo.toLowerCase().includes(q)) ||
+          (Array.isArray(order.followupCaoliaoRecordNos) &&
+            order.followupCaoliaoRecordNos.some(no => String(no || '').toLowerCase().includes(q))) ||
           (order.caoliaoCodeId && order.caoliaoCodeId.toLowerCase().includes(q)) ||
           (order.equipmentModel && order.equipmentModel.toLowerCase().includes(q)) ||
           (order.reporterName && order.reporterName.toLowerCase().includes(q)) ||
-          order.equipmentName.toLowerCase().includes(q) ||
-          order.equipmentSn.toLowerCase().includes(q) ||
+          (order.equipmentName || '').toLowerCase().includes(q) ||
+          (order.equipmentSn || '').toLowerCase().includes(q) ||
           (order.internalNo && order.internalNo.toLowerCase().includes(q)) ||
-          order.department.toLowerCase().includes(q) ||
+          (order.department || '').toLowerCase().includes(q) ||
           (order.assignedEngineerName && order.assignedEngineerName.toLowerCase().includes(q)) ||
           (order.externalPartner && order.externalPartner.toLowerCase().includes(q)) ||
           (order.linkedVendorOrderId && order.linkedVendorOrderId.toLowerCase().includes(q)) ||
-          order.faultDescription.toLowerCase().includes(q);
+          (order.faultDescription || '').toLowerCase().includes(q);
         if (!match) return false;
       }
 
@@ -617,6 +651,9 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
     const expectedVendorOrderId = isOutsourced
       ? targetOrder?.linkedVendorOrderId || `EXT-${orderId.replace(/[^A-Za-z0-9]/g, '').slice(-10)}`
       : undefined;
+
+    // 反向同步写入工程师当日排班关联工单
+    linkWorkOrderToShift(engineer.id, orderId, undefined, engineers);
 
     let serverUpdatedOrder: EngineeringWorkOrder | undefined;
     try {
@@ -954,8 +991,25 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
           </div>
         </div>
 
-        {/* Center: High-Impact KPI Badges (Horizontal Row) */}
+        {/* Center: High-Impact KPI Badges + Live Duty Roster Shortcut */}
         <div className="hidden xl:flex items-center gap-2 text-2xs">
+          {onNavigateToDutyRoster && (
+            <button
+              type="button"
+              onClick={onNavigateToDutyRoster}
+              className="px-2.5 py-1 rounded-lg bg-amber-50/80 border border-amber-200/80 flex items-center gap-1.5 hover:bg-amber-100/80 transition cursor-pointer whitespace-nowrap"
+              title="查看今日值班排班矩阵、二线备班与定期维保周期班次"
+            >
+              <Users className="w-3 h-3 text-amber-700" />
+              <span className="text-slate-600 font-medium">今日值班:</span>
+              <span className="font-bold text-amber-800">
+                {todayDutySummary.primaryOncall?.engineerName || '在岗' + todayDutySummary.onDutyCount + '人'}
+              </span>
+              <span className="font-mono text-slate-500 tabular-nums">
+                ({todayDutySummary.onDutyCount}/{todayDutySummary.totalEngineers}在岗)
+              </span>
+            </button>
+          )}
           <button
             onClick={() => setViewSubTab('analytics')}
             className="px-2.5 py-1 rounded-lg bg-indigo-50/80 border border-indigo-200/80 flex items-center gap-1.5 hover:bg-indigo-100 transition cursor-pointer"
@@ -1434,7 +1488,7 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
                           <span className="font-mono text-2xs font-bold text-slate-700">
                             {order.id}
                           </span>
-                          {(order.source === 'caoliao' || order.id.startsWith('WO-CL-')) && (
+                          {(order.source === 'caoliao' || String(order.id || '').startsWith('WO-CL-')) && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-2xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200" title="该工单由临床科室微信扫草料活码单向报修触发生成">
                               <QrCode className="w-2.5 h-2.5" />
                               <span>草料扫码</span>
@@ -1496,6 +1550,11 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
                         {/* Fault description */}
                         <div className="p-2 bg-slate-50 rounded-lg border border-slate-100 text-slate-700 text-2xs leading-relaxed space-y-1">
                           <p className="line-clamp-2">{order.faultDescription}</p>
+                          {Array.isArray(order.followupCaoliaoRecordNos) && order.followupCaoliaoRecordNos.length > 0 && (
+                            <div className="text-[11px] font-mono tabular-nums text-emerald-700 font-semibold pt-1 border-t border-slate-200/60">
+                              草料 {order.caoliaoRecordNo || order.id} → 维保 {order.followupCaoliaoRecordNos.join(' / ')} · 历时 {order.totalDowntimeHours}h
+                            </div>
+                          )}
                           {(order.photoUrl || order.videoUrl) && (
                             <div className="flex items-center gap-3 pt-1 border-t border-slate-200/60 text-2xs">
                               {order.photoUrl && (
@@ -1536,7 +1595,7 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
                               {order.assignedEngineerName ? (
                                 <span className="flex items-center gap-1">
                                   <span>{order.assignedEngineerName}</span>
-                                  <span className="text-slate-400 font-normal">({order.biomedicalGroup.slice(0, 4)})</span>
+                                  <span className="text-slate-400 font-normal">({(order.biomedicalGroup || '综合组').slice(0, 4)})</span>
                                 </span>
                               ) : isPreDispatched && order.proposedEngineerName ? (
                                 <span className="flex items-center gap-1 text-violet-800">
@@ -1833,14 +1892,21 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
                     ) : (
                       paginatedOrders.map((order) => (
                       <tr key={order.id} className="hover:bg-slate-50/80 transition">
-                        <td className="p-3 font-mono font-bold text-slate-800">{order.id}</td>
+                        <td className="p-3 font-mono font-bold text-slate-800">
+                          <div>{order.id}</div>
+                          {Array.isArray(order.followupCaoliaoRecordNos) && order.followupCaoliaoRecordNos.length > 0 && (
+                            <div className="text-[11px] font-mono tabular-nums text-emerald-700 font-semibold mt-0.5">
+                              {order.caoliaoRecordNo || order.id} → {order.followupCaoliaoRecordNos.join('/')}
+                            </div>
+                          )}
+                        </td>
                         <td className="p-3">
                           <span className={`px-2 py-0.5 rounded text-2xs font-bold ${
                             order.priority === 'P1_CRITICAL' ? 'bg-rose-100 text-rose-800' :
                             order.priority === 'P2_URGENT' ? 'bg-amber-100 text-amber-800' :
                             'bg-blue-100 text-blue-800'
                           }`}>
-                            {order.priority.slice(0, 2)}
+                            {(order.priority || 'P3_STANDARD').slice(0, 2)}
                           </span>
                         </td>
                         <td className="p-3">
@@ -2074,9 +2140,9 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
               <span className="text-2xs text-slate-400 font-mono">统计周期：本自然月</span>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="max-h-[440px] overflow-auto relative panoramic-scrollbar">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
+                <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold shadow-2xs">
                   <tr>
                     <th className="p-2.5 text-center w-12">排名</th>
                     <th className="p-2.5">工程师</th>
@@ -2310,11 +2376,19 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
       <WorkOrderTrackingModal
         isOpen={Boolean(trackingOrder)}
         workOrder={trackingOrder}
+        allWorkOrders={workOrders}
         onClose={() => setTrackingOrder(null)}
         canDispatch={allowDispatch}
         canDiscuss={allowDiscuss}
         canFieldOp={allowFieldRepair}
         canAccept={allowClinicalAccept}
+        onCaoliaoMergedOrSplit={async (updatedOrder, msg) => {
+          await fetchServerWorkOrders(true);
+          if (updatedOrder) {
+            setTrackingOrder(updatedOrder);
+          }
+          if (msg) showToast(msg);
+        }}
         onAssignEngineer={(order) => {
           setTrackingOrder(null);
           setAssigningOrder(order);

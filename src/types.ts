@@ -19,7 +19,7 @@ export interface MetrologyCatalogueItem {
   notes?: string;
 }
 
-export type ActiveTab = 'welcome' | 'ledger' | 'project_ledger' | 'dashboard' | 'maintenance' | 'repairs' | 'dispatch' | 'parts_inventory' | 'adverse_events' | 'emergency_reserve' | 'tracking' | 'analytics' | 'roi' | 'drg_cost_audit' | 'ai' | 'partners' | 'master_data' | 'approvals' | 'mobile_inspection' | 'vendor_collaboration' | 'factory_repair_workflow' | 'repair_closed_loop' | 'regulations' | 'project_concluding' | 'ai_config' | 'database_backup' | 'system_update' | 'system_ops' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'mobile_collaboration' | 'accreditation_quality' | 'scrap_workflow' | 'smart_management' | 'digital_twin_sandbox' | 'user_manual' | 'regulatory_platforms';
+export type ActiveTab = 'welcome' | 'department_timeline' | 'ledger' | 'non_medical_ledger' | 'special_equipment' | 'radiation_safety' | 'project_ledger' | 'contract_invoice' | 'dashboard' | 'maintenance' | 'laminar_health' | 'repairs' | 'dispatch' | 'duty_roster' | 'parts_inventory' | 'adverse_events' | 'emergency_reserve' | 'tracking' | 'analytics' | 'roi' | 'drg_cost_audit' | 'ai' | 'partners' | 'master_data' | 'approvals' | 'mobile_inspection' | 'vendor_collaboration' | 'factory_repair_workflow' | 'repair_closed_loop' | 'regulations' | 'project_concluding' | 'ai_config' | 'database_backup' | 'system_update' | 'system_ops' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'mobile_collaboration' | 'accreditation_quality' | 'scrap_workflow' | 'smart_management' | 'digital_twin_sandbox' | 'user_manual' | 'regulatory_platforms' | 'personal_settings';
 
 // ==================== 草料二维码接口对接与分类映射规则配置 ====================
 export interface CaoliaoCategoryMappingRule {
@@ -314,7 +314,12 @@ export interface RepairRecord {
   reporterPhone?: string;
   codeId?: string;
   recordNo?: string;
+  followupRecordNos?: string[];
+  workOrderId?: string;
+  downtimeHours?: number;
   photoUrl?: string;
+  photoUrls?: string[];
+  acceptanceSignature?: string;
   videoUrl?: string;
   source?: 'caoliao' | 'platform' | 'manual';
 }
@@ -445,13 +450,111 @@ export interface OverdueFilingRecord {
   reports?: ThirdPartyInspectionReport[];
 }
 
+export type AssetCategoryType = 'medical' | 'non_medical_special';
+
+export type NonMedicalSubCategory =
+  | 'medical_gas_water'      // 医用气体与水处理系统（中心供氧/负压/纯水）
+  | 'cold_chain_aux'         // 医用冷链与非医辅助（医用冰箱/生物安全柜/UPS等）
+  | 'disinfection_weixiao'   // 卫消证字消毒感控设备
+  | 'laminar_cleanroom'      // 层流净化设施
+  | 'special_non_medical'    // 纯非医特种设备（电梯/液氧储罐/压力管道）
+  | 'other_non_medical';     // 其他非医配套资产
+
+export type NonMedicalCertType =
+  | 'weixiao'                // 卫消证字 / 消毒产品卫生安全评价报告
+  | 'special_equip_reg'      // 特种设备使用登记证
+  | 'metrology_calibration'  // 计量校准/温湿度验证报告
+  | 'industrial_license'     // 工业生产许可 / 3C / 出厂合格证
+  | 'none_facility';         // 无单独注册证工程/配套设施
+
+export type RegulatoryDomainTag = 'special_equipment' | 'radiation_device';
+
+export type LaminarFilterStageKey = 'coarse' | 'medium' | 'hepa';
+
+export type LaminarUnitRole = 'fresh_air' | 'circulating' | 'room_terminal';
+
+export interface LaminarTopologyRoom {
+  id: string;
+  roomName: string;
+  shortLabel?: string;
+  floor?: string;
+  cleanlinessGrade: LaminarFilterConfig['cleanlinessGrade'];
+  circulatingUnitId?: string;
+  terminalEquipmentId?: string;
+  notes?: string;
+}
+
+export interface LaminarFilterStageConfig {
+  stage: LaminarFilterStageKey;
+  stageLabel: string; // 初效过滤器 | 中效过滤器 | 高效过滤器
+  gradeCode: string; // G4 | F8 | H13/H14
+  specModel: string; // 滤网尺寸规格型号
+  quantity: number; // 安装片数/台数
+  cycleMonths: number; // 更换周期 (月)
+  lastReplacedDate: string; // 上次更换日期 YYYY-MM-DD
+  nextDueDate: string; // 下次计划更换到期日 YYYY-MM-DD
+  initialPressurePa?: number; // 初阻力 (Pa)
+  finalPressureAlarmPa?: number; // 终阻力更换阈值 (Pa)
+  enabled?: boolean; // 是否在该物理机组实配启用该级过滤器（默认 true）
+}
+
+export interface LaminarFilterConfig {
+  roomName: string; // 对应手术间或机组覆盖洁净区描述
+  cleanlinessGrade: '百级(I级)' | '千级(II级)' | '万级(III级)' | '十万级(IV级)';
+  unitRole?: LaminarUnitRole; // 'fresh_air'(新风机组) | 'circulating'(循环机组) | 'room_terminal'(手术间末端/独立一体)
+  upstreamUnitId?: string; // 循环机组指向新风机组ID；末端指向循环机组ID
+  servedRoomIds?: string[]; // 所服务的手术间ID列表 (supports 1-to-many)
+  servedRoomNames?: string[]; // 所服务的手术间名称列表
+  unitModel?: string; // 净化空调机组型号
+  airVolumeM3h?: number; // 设计风量 m³/h
+  coarse: LaminarFilterStageConfig;
+  medium: LaminarFilterStageConfig;
+  hepa: LaminarFilterStageConfig;
+}
+
+export interface LaminarFilterReplacementRecord {
+  id: string;
+  equipmentId: string;
+  equipmentName: string;
+  roomName: string;
+  replacedStages: LaminarFilterStageKey[]; // 支持单次更换一种或多种滤网
+  replacedDate: string; // YYYY-MM-DD
+  submittedAt: string; // YYYY-MM-DD HH:mm:ss
+  operatorName: string;
+  operatorPhone?: string;
+  filterBatchModel?: string; // 滤网批号/规格核验
+  differentialPressurePa?: number; // 更换前终阻力或更换后初阻力压差 (Pa)
+  photoUrl: string; // 更换后现场照片存证 (URL / Base64)
+  beforePhotoUrl?: string; // 更换前旧滤网对照照片
+  source: 'caoliao_qr' | 'direct_scan' | 'manual';
+  caoliaoRecordNo?: string;
+  notes?: string;
+  nextDueSummary?: string; // 本次更新后的下次到期摘要
+}
+
 export interface MedicalEquipment {
   id: string; // ID (系统编号/资产ID)
+  assetCategoryType?: AssetCategoryType; // 设备属性分类: 'medical'(医疗器械,默认) | 'non_medical_special'(非医特殊设备)
+  nonMedicalSubCategory?: NonMedicalSubCategory; // 非医设备细分子类
+  nonMedicalCertType?: NonMedicalCertType; // 非医设备资质/凭证类型（如卫消证字/无注册证配套等）
+  nonMedicalCertNo?: string; // 非医凭证编号（如鲁卫消证字号、特设登记证号等）
+  regulatoryDomains?: RegulatoryDomainTag[]; // 跨部门双重监管属性标签（特种设备/射线装置）
+  specialTag?: string; // 特殊属性标签，如 "非医特殊设备 · 手术室层流净化"
   assetNo?: string; // 资产编号 (如: ZC-2023-10159)
   assetOwnership?: string; // 资产归属 (如: 医院自有 / 科室自购 / 厂商租赁 / 厂商投放 / 受赠资产 / 科研托管 等)
   codeId?: string; // code_id (统一物资追溯条码 / 草料活码 code_id 如: 133382883)
   caoliaoUrl?: string; // 草料二维码活码线上直达链接 (如: http://qr71.cn/oTiEcM/qNfQEMG)
   caoliaoCodeName?: string; // 草料端活码全称 (如: 麻醉手术科-高频电刀)
+  caoliaoProductName?: string; // 草料模板商品名称 (如: cobas b 123 POC system)
+  caoliaoCategory?: string; // 草料模板类别 (如: 临床检验器械)
+  caoliaoDirectory?: string; // 草料目录分类 (如: 医疗设备 / 直梯)
+  caoliaoTemplateName?: string; // 草料模板名称 (如: 医疗设备 / 特种设备管理-灭菌器)
+  caoliaoStatus?: string; // 草料活码状态 (如: 正常)
+  registrationNo?: string; // 医疗器械注册证编号 (如: 国械注进20182222686)
+  caoliaoPhotos?: string[]; // 草料云端图片/外观展示 URL 列表
+  caoliaoManualUrls?: string[]; // 草料云端使用手册/说明书 URL 列表
+  caoliaoVideoUrls?: string[]; // 草料云端视频示教 URL 列表
+  caoliaoLabelImageUrl?: string; // 上传或存档的草料活码标识牌图片 (DataURL 或 URL)
   internalNo?: string; // 科室内部编号 / 临床自编号 (如: 8号机, 1号监护仪, US-01, ICU-03, 临床科室用于区分同类设备及日常沟通报修使用)
   usageLocation?: string; // 使用场所 / 安装场所 (如: 综合楼3F 超声诊断1室)
   categoryNo?: string; // 类别序号
@@ -490,6 +593,10 @@ export interface MedicalEquipment {
 
   // 新机入库与开箱验收纸质档案 (New Equipment Inbound Unboxing & Acceptance Dossier)
   acceptanceDossier?: EquipmentAcceptanceDossier;
+
+  // 手术室层流净化机组初/中/高三级过滤器周期追踪与扫码更换存证
+  laminarFilterConfig?: LaminarFilterConfig;
+  laminarFilterRecords?: LaminarFilterReplacementRecord[];
 
   // Operational fields
   manager?: string; // 管理责任人
@@ -553,6 +660,7 @@ export interface EquipmentFilterState {
   keyword: string;
   department: string;
   deptScopeMode?: 'owner' | 'in_use'; // 'owner': 产权所有科室 | 'in_use': 实际在用科室 (含借入)
+  assetCategoryType?: 'all' | AssetCategoryType; // 'all' | 'medical' | 'non_medical_special'
   status: string;
   loanStatus?: string; // 'all' | 'self_use' | 'lent_out' | 'borrowed_in' | 'overdue'
   category: string;
@@ -928,4 +1036,236 @@ export interface HospitalNotice {
   readReceipts: NoticeReadReceipt[];
 }
 
+// ==================== 专项与非医监管扩展数据模型 ====================
 
+export interface LaminarAnnualInspectionRecord {
+  id: string;
+  roomId: string;
+  roomName: string;
+  department: string;
+  cleanlinessGrade: '百级(I级)' | '千级(II级)' | '万级(III级)' | '十万级(IV级)';
+  testDate: string;
+  nextDueDate: string;
+  agencyName: string;
+  reportNo: string;
+  pressureDiffPa: number;         // 静压差 (Pa)
+  temperatureRange: string;       // 温度实测 (℃)
+  humidityRange: string;          // 相对湿度 (%)
+  airChangeRate: string;          // 换气次数 / 截面风速
+  particleResult: '合格' | '不合格';
+  settlingBacteriaResult: '合格' | '不合格';
+  conclusion: '合格' | '限期整改' | '不合格';
+  notes?: string;
+}
+
+export type SpecialEquipmentCategory =
+  | 'sterilizer_vessel'   // 医用承压灭菌器（压力容器·医械双轨）
+  | 'hyperbaric_chamber'  // 医用高压氧舱（压力容器·医械双轨）
+  | 'pressure_vessel'     // 液氧储罐/医用储气罐（纯非医压力容器）
+  | 'pressure_pipeline'   // 医用气体压力管道（GC2/GC3）
+  | 'elevator';           // 医用病床梯/客货电梯
+
+export interface SpecialEquipmentProfile {
+  id: string;
+  linkedEquipmentId?: string;     // 若为双属性医疗器械，关联主台账设备ID
+  isDualTrackMedical: boolean;    // 是否属于“医疗器械+特种设备”双轨联动
+  assetName: string;
+  model: string;
+  sn: string;
+  manufacturer: string;
+  department: string;
+  location: string;
+  category: SpecialEquipmentCategory;
+  registrationCode: string;       // 设备代码（20位特种设备代码）
+  regCertNo: string;              // 特种设备使用登记证编号
+  inspectionAgency: string;       // 检验机构（如日照市特检院）
+  lastInspectDate: string;
+  nextInspectDate: string;
+  inspectConclusion: '合格' | '监督运行' | '限期整改' | '停用';
+  safetyManager: string;
+  status: '在用' | '停用待检' | '维修整改中';
+  notes?: string;
+}
+
+export interface SafetyAccessoryItem {
+  id: string;
+  parentProfileId: string;
+  parentDeviceName: string;
+  department: string;
+  accessoryType: 'safety_valve' | 'pressure_gauge';
+  codeNo: string;
+  specModel: string;
+  setPressureOrRange: string;     // 整定压力 (MPa) 或量程
+  calibrationAgency: string;
+  lastCalDate: string;
+  nextCalDate: string;
+  certNo: string;
+  status: '有效' | '临期预警' | '超期停用';
+  notes?: string;
+}
+
+export interface SpecialEquipmentOperator {
+  id: string;
+  name: string;
+  employeeNo: string;
+  department: string;
+  certType: string;               // 如：快开门式压力容器操作(R1)、特种设备安全管理(A)
+  certNo: string;
+  issuingAuthority: string;
+  issueDate: string;
+  nextReviewDate: string;
+  phone: string;
+  status: '持证上岗' | '待复审' | '已过期';
+}
+
+export interface SpecialInspectionRectificationLog {
+  id: string;
+  profileId: string;
+  deviceName: string;
+  department: string;
+  inspectDate: string;
+  agencyName: string;
+  reportNo: string;
+  findingType: '定期全面检验' | '年度检查' | '监察指令整改';
+  conclusion: '合格' | '已整改复检合格' | '整改进行中';
+  summary: string;
+  operatorName: string;
+}
+
+export type RadiationDeviceClass = 'II类射线装置' | 'III类射线装置';
+
+export interface RadiationDeviceProfile {
+  id: string;
+  linkedEquipmentId?: string;     // 关联医疗器械主台账 ID
+  isDualTrackMedical: boolean;
+  deviceName: string;
+  model: string;
+  sn: string;
+  manufacturer: string;
+  department: string;
+  roomId?: string;
+  roomName: string;
+  deviceClass: RadiationDeviceClass;
+  maxVoltageKv: number;           // 最大管电压 (kV)
+  maxCurrentMa: number;           // 最大管电流 (mA)
+  ecoFilingStatus: '已纳入辐射安全许可' | '变更备案中' | '待申报';
+  stabilityTestStandard: string;  // 如 WS 519-2019 / WS 76-2020
+  stabilityAgency: string;
+  lastStabilityTestDate: string;
+  nextStabilityTestDate: string;
+  stabilityConclusion: '合格' | '需复测' | '超期停用';
+  status: '在用' | '停机校准' | '封存待报废';
+  notes?: string;
+}
+
+export interface RadiationRoomRecord {
+  id: string;
+  roomCode: string;
+  roomName: string;
+  buildingFloor: string;
+  department: string;
+  roomType: string;               // 如 CT机房 / DR机房 / DSA介入导管室 / 口腔CBCT室
+  leadEquivalentWall: string;     // 墙体铅当量 e.g. "3.0 mmPb"
+  leadEquivalentDoor: string;     // 防护门铅当量
+  leadEquivalentWindow: string;   // 观察窗铅当量
+  eiaApprovalNo: string;          // 环评/三同时验收文号
+  lastShieldingTestDate: string;
+  nextShieldingTestDate: string;
+  shieldingAgency: string;
+  shieldingConclusion: '合格' | '限期整改' | '超期';
+  interlockCheckedDate: string;   // 门机联锁与工作指示灯巡检日期
+  interlockStatus: '正常' | '异常待修';
+  notes?: string;
+}
+
+export interface RadiationLicenseRecord {
+  id: string;
+  licenseType: 'radiation_safety' | 'radiology_diagnosis';
+  licenseName: string;            // 《辐射安全许可证》 / 《放射诊疗许可证》
+  licenseNo: string;
+  issuingAuthority: string;
+  scopeSummary: string;
+  issueDate: string;
+  expiryDate: string;
+  lastAnnualCheckDate: string;
+  nextAnnualCheckDate: string;
+  status: '有效' | '临期延续' | '已过期';
+  notes?: string;
+}
+
+export interface RadiationStaffDoseRecord {
+  id: string;
+  staffName: string;
+  employeeNo: string;
+  department: string;
+  roleTitle: string;
+  radiologyCertNo: string;        // 放射工作人员证号
+  lastHealthExamDate: string;
+  nextHealthExamDate: string;     // 职业健康体检到期（每2年）
+  latestQuarter: string;          // 如 "2026年Q3"
+  quarterDoseMsV: number;         // 本季度剂量 (mSv)
+  annualCumulativeDoseMsV: number;// 年度累计剂量 (mSv)
+  annualLimitMsV: number;         // 国家年剂量限值 (通常 20 mSv，院内调查水平 5 mSv)
+  status: '正常' | '关注(超调查水平)' | '体检临期';
+}
+
+// ==================== 医学工程科值班排班与定期维保周期班次模型 ====================
+export type DutyShiftTypeCode =
+  | 'day_patrol'        // 白班片区巡检 (08:00-17:30)
+  | 'night_oncall'      // 24H夜班主值 (17:30-次日08:00)
+  | 'weekend_duty'      // 周末/节假日主值 (08:00-次日08:00)
+  | 'specialist_backup' // 专科二线备班 (听班支援)
+  | 'pm_maintenance'    // 定期维保专班 (PM/强检/滤网)
+  | 'rest';             // 轮休 (非在岗)
+
+export interface DutyShiftEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  engineerId: string;
+  engineerName: string;
+  group: string; // BiomedicalGroup
+  shiftType: DutyShiftTypeCode;
+  dutyArea: string; // 责任片区或保障单元
+  pmRuleId?: string; // 关联定期维保周期模板ID
+  pmTaskTitle?: string; // 周期维保任务标题
+  linkedWorkOrderIds?: string[]; // 关联的派工单号列表
+  notes?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export type CyclicPmFrequency = 'weekly' | 'biweekly' | 'monthly';
+
+export interface CyclicPmRule {
+  id: string;
+  name: string; // 如 "ICU/急诊生命支持设备每周一巡检维保"
+  group: string; // BiomedicalGroup
+  engineerId: string;
+  engineerName: string;
+  targetDepartment: string;
+  equipmentScope: string;
+  frequency: CyclicPmFrequency;
+  dayOfWeek?: number; // 1=周一 ... 5=周五, 6=周六, 0=周日
+  dayOfMonth?: number; // 1-28 (仅 monthly 使用)
+  shiftType: DutyShiftTypeCode; // 默认 'pm_maintenance'
+  autoCreateWorkOrder: boolean; // 生成排班时是否自动同步生成 PM 派工单
+  active: boolean;
+  lastGeneratedMonth?: string; // YYYY-MM
+  notes?: string;
+}
+
+export interface DutyHandoverLog {
+  id: string;
+  shiftDate: string; // YYYY-MM-DD
+  shiftLabel: string; // 如 "夜班主值交接" / "周末值守交接"
+  outgoingEngineerId: string;
+  outgoingEngineerName: string;
+  incomingEngineerId: string;
+  incomingEngineerName: string;
+  pendingWorkOrderCount: number;
+  linkedOrderSummary: string;
+  emergencyEquipmentNote: string;
+  keyRisks: string;
+  handoverTime: string;
+  status: 'pending_confirm' | 'confirmed';
+}

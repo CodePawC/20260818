@@ -16,6 +16,7 @@ import {
   getVendorCollaborationOrders,
   saveVendorCollaborationOrders
 } from './vendorCollaborationData';
+import { getEngineerDutySnapshot } from './dutyRosterStore';
 
 export const SLA_RESPONSE_LIMITS: Record<PriorityLevel, number> = {
   P1_CRITICAL: 15,   // 15 分钟
@@ -815,13 +816,51 @@ export function sortWorkOrdersNewestFirst(orders: EngineeringWorkOrder[]): Engin
   });
 }
 
+export function normalizeWorkOrder(raw: any): EngineeringWorkOrder | null {
+  if (!raw || typeof raw !== 'object' || !raw.id) return null;
+  if (!raw.equipmentName && !raw.faultDescription && !raw.department && !raw.reportTime) {
+    return null;
+  }
+  const priority: PriorityLevel = raw.priority || 'P3_STANDARD';
+  return {
+    ...raw,
+    id: String(raw.id),
+    equipmentId: String(raw.equipmentId || ''),
+    equipmentName: String(raw.equipmentName || '未命名设备'),
+    equipmentSn: String(raw.equipmentSn || '—'),
+    category: String(raw.category || '医学装备'),
+    department: String(raw.department || '临床科室'),
+    location: String(raw.location || raw.department || '院内诊疗区'),
+    reporterName: String(raw.reporterName || '临床报修人员'),
+    reporterPhone: String(raw.reporterPhone || ''),
+    reportTime: String(raw.reportTime || raw.acceptanceTime || ''),
+    priority,
+    workOrderType: raw.workOrderType || 'emergency_breakdown',
+    faultDescription: String(raw.faultDescription || '设备故障报修处置'),
+    status: raw.status || 'pending_dispatch',
+    biomedicalGroup: raw.biomedicalGroup || '超声与综合诊疗组',
+    partsReplaced: Array.isArray(raw.partsReplaced) ? raw.partsReplaced : [],
+    totalRepairCost: Number(raw.totalRepairCost ?? 0),
+    totalDowntimeHours: Number(raw.totalDowntimeHours ?? 0),
+    slaResponseLimitMinutes: Number(raw.slaResponseLimitMinutes ?? SLA_RESPONSE_LIMITS[priority] ?? 120),
+    slaRepairLimitHours: Number(raw.slaRepairLimitHours ?? SLA_REPAIR_LIMITS[priority] ?? 24),
+    isSlaResponseMet: Boolean(raw.isSlaResponseMet),
+    isSlaRepairMet: Boolean(raw.isSlaRepairMet)
+  };
+}
+
+export function normalizeWorkOrderList(list: any[]): EngineeringWorkOrder[] {
+  if (!Array.isArray(list)) return [];
+  return list.map(normalizeWorkOrder).filter((o): o is EngineeringWorkOrder => o !== null);
+}
+
 export function loadStoredWorkOrders(): EngineeringWorkOrder[] {
   try {
     const raw = localStorage.getItem(WORK_ORDER_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return sortWorkOrdersNewestFirst(parsed);
+        return sortWorkOrdersNewestFirst(normalizeWorkOrderList(parsed));
       }
     }
   } catch (err) {
@@ -914,17 +953,35 @@ export function recommendEngineerForOrder(
   order: EngineeringWorkOrder,
   engineers: BiomedicalEngineerProfile[]
 ): BiomedicalEngineerProfile | undefined {
-  // 1. 按专业技术组筛选
-  const matchedGroupEngineers = engineers.filter(e => e.group === order.biomedicalGroup && e.status !== 'off_duty');
-  const candidates = matchedGroupEngineers.length > 0 ? matchedGroupEngineers : engineers.filter(e => e.status !== 'off_duty');
+  // 结合今日排班在岗状态：优先本专业组且今日在岗人员，规避轮休人员
+  const enriched = engineers.map(eng => {
+    const duty = getEngineerDutySnapshot(eng.id);
+    const isOnDuty = duty ? duty.isOnDuty : eng.status !== 'off_duty';
+    const dutyWeight = duty ? duty.priorityWeight : eng.status !== 'off_duty' ? 2 : 0;
+    return { eng, isOnDuty, dutyWeight };
+  });
 
-  // 2. 排序规则：空闲优先 (currentWOCount 最少)，满意度最高
+  const matchedGroupOnDuty = enriched.filter(
+    item => item.eng.group === order.biomedicalGroup && item.isOnDuty
+  );
+  const anyOnDuty = enriched.filter(item => item.isOnDuty);
+  const candidates =
+    matchedGroupOnDuty.length > 0
+      ? matchedGroupOnDuty
+      : anyOnDuty.length > 0
+      ? anyOnDuty
+      : enriched;
+
+  // 排序规则：当前工单负荷最少优先 -> 班次权重高（主值/白班）优先 -> 临床满意度最高
   return candidates.sort((a, b) => {
-    if (a.currentWOCount !== b.currentWOCount) {
-      return a.currentWOCount - b.currentWOCount;
+    if (a.eng.currentWOCount !== b.eng.currentWOCount) {
+      return a.eng.currentWOCount - b.eng.currentWOCount;
     }
-    return b.avgSatisfactionScore - a.avgSatisfactionScore;
-  })[0];
+    if (a.dutyWeight !== b.dutyWeight) {
+      return b.dutyWeight - a.dutyWeight;
+    }
+    return b.eng.avgSatisfactionScore - a.eng.avgSatisfactionScore;
+  })[0]?.eng;
 }
 
 export const OUTSOURCE_SERVICE_MODE_LABELS: Record<

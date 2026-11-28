@@ -1,57 +1,202 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", "Noto Sans SC", "Source Han Sans SC", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  
-  /* Unified Generous Typography Scale: Ensure comfortable, strain-free Chinese browsing */
-  --text-2xs: 0.8125rem; /* 13px at 16px base / 14.6px in large mode */
-  --text-2xs--line-height: 1.25rem;
+  /* Apple HIG Font Stacks: SF Pro + PingFang SC primary, clean CJK fallbacks, SF Mono for tabular data */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 
-  --text-xs: 0.875rem; /* 14px at 16px base / 15.75px in large mode - Badges, metadata, tags */
-  --text-xs--line-height: 1.3rem; /* 21px */
-  
-  --text-sm: 0.9375rem; /* 15px at 16px base / 16.9px in large mode - Standard body, tables, inputs */
-  --text-sm--line-height: 1.5rem; /* 24px */
-  
-  --text-base: 1.0625rem; /* 17px at 16px base / 19.1px in large mode - Card titles, subheadings */
-  --text-base--line-height: 1.65rem; /* 26px */
-  
-  --text-lg: 1.25rem; /* 20px - Section titles, modal headers */
-  --text-lg--line-height: 1.8rem; /* 29px */
-  
-  --text-xl: 1.5rem; /* 24px - Page titles */
-  --text-xl--line-height: 2.1rem; /* 34px */
-  
-  --text-2xl: 1.875rem; /* 30px - KPI figures, key metrics */
-  --text-2xl--line-height: 2.35rem; /* 38px */
-  
-  --text-3xl: 2.25rem; /* 36px - Hero metric callouts */
-  --text-3xl--line-height: 2.85rem; /* 46px */
+  /* Apple HIG Harmonized Type Scale (calibrated at 16px default root = 1rem)
+     Caption 2 (11) -> Caption 1 (12) -> Subhead/UI (14) -> Body (15) -> Headline (17) -> Title 3 (20) -> Title 2 (24) -> Title 1 (30) -> Large Title (36) */
+  --text-2xs: 0.6875rem; /* 11px - Micro caption, counters, superscripts */
+  --text-2xs--line-height: 1.35;
+
+  --text-xs: 0.75rem; /* 12px - Table headers, captions, timestamps, tags */
+  --text-xs--line-height: 1.4;
+
+  --text-sm: 0.875rem; /* 14px - Primary UI controls, nav items, form fields, standard body */
+  --text-sm--line-height: 1.5;
+
+  --text-base: 0.9375rem; /* 15px - Reading prose, card titles, prominent list headings */
+  --text-base--line-height: 1.55;
+
+  --text-lg: 1.0625rem; /* 17px - Apple Headline: section titles, modal headers */
+  --text-lg--line-height: 1.4;
+
+  --text-xl: 1.25rem; /* 20px - Apple Title 3: page titles, module headers */
+  --text-xl--line-height: 1.32;
+
+  --text-2xl: 1.5rem; /* 24px - Apple Title 2: primary KPI metrics */
+  --text-2xl--line-height: 1.24;
+
+  --text-3xl: 1.875rem; /* 30px - Apple Title 1: hero metric callouts */
+  --text-3xl--line-height: 1.18;
+
+  --text-4xl: 2.25rem; /* 36px - Apple Large Title: display hero numbers */
+  --text-4xl--line-height: 1.12;
+
+  /* Apple HIG Weight Discipline: cap heavy 800/900 faux-bold strokes at crisp Bold (700) */
+  --font-weight-extrabold: 700;
+  --font-weight-black: 700;
 }
 
 @layer base {
   :root {
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", "Noto Sans SC", "Source Han Sans SC", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    font-feature-settings: "tnum" 1, "cv02" 1, "cv03" 1, "cv04" 1;
-    font-size: 18px;
+    font-family: var(--font-sans);
+    font-feature-settings: "tnum" 1;
+    font-size: 16px;
   }
 
+  /* 3 档苹果规范字号基准：紧凑标准 15px / 苹果标准(推荐) 16px / 大号护眼 17.5px */
   html[data-font-scale="standard"] {
-    font-size: 16.5px;
+    font-size: 15px;
   }
 
   html[data-font-scale="large"],
   :root:not([data-font-scale]) {
-    font-size: 18px;
+    font-size: 16px;
   }
 
   html[data-font-scale="extra_large"] {
-    font-size: 20px;
+    font-size: 17.5px;
+  }
+
+  /* 自适应不同分辨率屏幕宽度：中小屏等比微调基准字号，保持多列宽表与排版比例协调 */
+  @media (max-width: 1440px) {
+    html[data-font-scale="standard"] {
+      font-size: 14.5px;
+    }
+    html[data-font-scale="large"],
+    :root:not([data-font-scale]) {
+      font-size: 15.5px;
+    }
+    html[data-font-scale="extra_large"] {
+      font-size: 17px;
+    }
+  }
+
+  @media (max-width: 1280px) {
+    html[data-font-scale="standard"] {
+      font-size: 14px;
+    }
+    html[data-font-scale="large"],
+    :root:not([data-font-scale]) {
+      font-size: 15px;
+    }
+    html[data-font-scale="extra_large"] {
+      font-size: 16px;
+    }
+  }
+
+  @media (max-width: 1024px) {
+    html[data-font-scale="standard"] {
+      font-size: 13.5px;
+    }
+    html[data-font-scale="large"],
+    :root:not([data-font-scale]) {
+      font-size: 14.5px;
+    }
+    html[data-font-scale="extra_large"] {
+      font-size: 15.5px;
+    }
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-kerning: normal;
+    color: var(--app-text);
+    background-color: var(--app-bg);
+    line-height: 1.5;
+    letter-spacing: -0.008em;
+  }
+
+  /* 深色模式光学字距补偿，提升暗底浅字清晰度 */
+  html[data-theme="apple_graphite"] body,
+  html[data-theme="apple_graphite"] #root {
+    letter-spacing: 0.002em;
+  }
+
+  /* Apple Display 标题字族与负字距收敛（排除官方 A4 打印公文） */
+  :is(h1, h2, h3, h4):not(.doc-sheet *):not(.doc-cover-sheet *):not(.doc-appraisal-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet *):not(#expense-pre-approval-print-sheet *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  h1:not(.doc-sheet *):not(.acceptance-a4-doc *):not(.a4-print-page *):not(.a4-report-sheet *) {
+    letter-spacing: -0.024em;
+  }
+
+  h2:not(.doc-sheet *):not(.acceptance-a4-doc *):not(.a4-print-page *):not(.a4-report-sheet *) {
+    letter-spacing: -0.02em;
+  }
+
+  h3:not(.doc-sheet *):not(.acceptance-a4-doc *):not(.a4-print-page *):not(.a4-report-sheet *) {
+    letter-spacing: -0.015em;
+  }
+
+  h4:not(.doc-sheet *):not(.acceptance-a4-doc *):not(.a4-print-page *):not(.a4-report-sheet *) {
+    letter-spacing: -0.01em;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  /* Apple 规范数据表格默认字号（置于 @layer base，确保组件显式 Tailwind 类优先级始终正确） */
+  th {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: -0.004em;
+    color: var(--app-text-secondary);
+  }
+
+  td {
+    font-size: 0.8125rem;
+    line-height: 1.48;
+    color: var(--app-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
   }
 }
 
-/* Elevate micro typography across the entire system to comfortable, clear Chinese legibility (no eye strain) */
+/* 等宽编号与对齐数字统一使用 SF Mono + 等宽数字特性 */
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Apple HIG 精细字号归一化：
+   1. 将过小不可读的 <11px 硬编码字号温和托底至 Apple Caption 2 (11px / 0.6875rem)
+   2. 将 11px~13.5px 硬编码像素字号按比例映射为 rem，保持层级分明且完整联动全局字号档位
+   3. 严格保护 SVG 图表刻度与各类官方 A4 打印公文/凭证表单 */
 :where(
   [class*="text-[6px]"],
   [class*="text-[7px]"],
@@ -63,51 +208,33 @@
   [class*="text-[10px]"],
   [class*="text-[10.5px]"],
   .text-2xs
-):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet *):not(#expense-pre-approval-print-sheet *) {
-  font-size: 0.8125rem !important; /* 13px at 16px / 14.6px at 18px base */
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value):not(.doc-sheet *):not(.doc-cover-sheet *):not(.doc-appraisal-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet *):not(#expense-pre-approval-print-sheet *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  font-size: 0.6875rem !important; /* 11px at 16px Apple base */
   line-height: 1.35;
 }
 
 :where(
   [class*="text-[11px]"],
-  [class*="text-[11.5px]"],
+  [class*="text-[11.5px]"]
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value):not(.doc-sheet *):not(.doc-cover-sheet *):not(.doc-appraisal-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet *):not(#expense-pre-approval-print-sheet *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  font-size: 0.71875rem !important; /* 11.5px at 16px Apple base */
+  line-height: 1.38;
+}
+
+:where(
   [class*="text-[12px]"],
   [class*="text-[12.5px]"]
-):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet *):not(#expense-pre-approval-print-sheet *) {
-  font-size: 0.875rem !important; /* 14px at 16px / 15.75px at 18px base */
-  line-height: 1.4;
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value):not(.doc-sheet *):not(.doc-cover-sheet *):not(.doc-appraisal-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet *):not(#expense-pre-approval-print-sheet *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  font-size: 0.75rem !important; /* 12px at 16px Apple base */
+  line-height: 1.42;
 }
 
 :where(
   [class*="text-[13px]"],
   [class*="text-[13.5px]"]
-):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet *):not(#expense-pre-approval-print-sheet *) {
-  font-size: 0.9375rem !important; /* 15px at 16px / 16.9px at 18px base */
-  line-height: 1.45;
-}
-
-html,
-body,
-#root {
-  height: 100%;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "WenQuanYi Micro Hei", "Noto Sans SC", "Source Han Sans SC", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  color: #0f172a;
-  background-color: #f8fafc;
-  line-height: 1.55;
-  letter-spacing: 0.005em;
-}
-
-/* Enforce Monospace for numbers and codes */
-code, kbd, samp, pre, .font-mono {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
-  font-feature-settings: "tnum" 1;
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value):not(.doc-sheet *):not(.doc-cover-sheet *):not(.doc-appraisal-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet *):not(#expense-pre-approval-print-sheet *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  font-size: 0.8125rem !important; /* 13px at 16px Apple base */
+  line-height: 1.46;
 }
 
 /* Recharts Tooltip Anti-Collision & Display Standardization (Fixes chart hover scrambling) */
@@ -124,18 +251,6 @@ code, kbd, samp, pre, .font-mono {
   display: block !important;
   pointer-events: none !important;
   white-space: normal !important;
-}
-
-/* Unified Table Typography */
-th {
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: #334155;
-}
-
-td {
-  font-size: 0.9375rem;
-  color: #0f172a;
 }
 
 /* Scoped rules for administrative document tables (e.g. Overdue Equipment Approval Dossier) */
@@ -212,6 +327,46 @@ a, button {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
+}
+
+/* Hover-only whisper-thin Apple scrollbar for sidebar navigation */
+.sidebar-subtle-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.sidebar-subtle-scrollbar:hover {
+  scrollbar-color: rgba(134, 134, 139, 0.28) transparent;
+}
+
+.sidebar-subtle-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.sidebar-subtle-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-subtle-scrollbar::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.sidebar-subtle-scrollbar:hover::-webkit-scrollbar-thumb {
+  background: rgba(134, 134, 139, 0.30);
+}
+
+/* Enforce crisp 90-degree square corners on sidebar navigation region */
+html,
+body,
+#root,
+#root > div,
+aside[aria-label="系统主导航菜单"],
+aside[aria-label="系统主导航菜单"] > nav,
+aside[aria-label="系统主导航菜单"] > div {
+  border-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
 }
 
 ::-webkit-scrollbar {
@@ -1137,5 +1292,487 @@ a, button {
     border: none !important;
   }
 }
+
+/* ==================== 系统全局视觉主题体系 (4 套精调审美主题) ==================== */
+:root,
+html[data-theme="apple_light"] {
+  --app-bg: #FBFBFD;
+  --app-surface: #FFFFFF;
+  --app-surface-subtle: #F5F5F7;
+  --app-surface-hover: rgba(0, 0, 0, 0.04);
+  --app-header-bg: rgba(255, 255, 255, 0.88);
+  --app-border: rgba(0, 0, 0, 0.08);
+  --app-border-subtle: rgba(0, 0, 0, 0.055);
+  --app-border-strong: rgba(0, 0, 0, 0.16);
+  --app-text: #1D1D1F;
+  --app-text-secondary: #515154;
+  --app-text-muted: #86868B;
+  --app-accent: #0066CC;
+  --app-accent-solid: #0066CC;
+  --app-accent-hover: #0052A3;
+  --app-accent-soft: rgba(0, 102, 204, 0.08);
+  --app-accent-border: rgba(0, 102, 204, 0.24);
+  --app-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.02);
+  --app-shadow-float: 0 12px 32px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.05);
+
+  --sidebar-bg: #F5F5F7;
+  --sidebar-border: rgba(0, 0, 0, 0.08);
+  --sidebar-divider: rgba(0, 0, 0, 0.06);
+  --sidebar-brand-text: #1D1D1F;
+  --sidebar-brand-sub: #86868B;
+  --sidebar-text: rgba(29, 29, 31, 0.85);
+  --sidebar-text-strong: #1D1D1F;
+  --sidebar-text-muted: #86868B;
+  --sidebar-icon: #6E6E73;
+  --sidebar-hover: rgba(0, 0, 0, 0.045);
+  --sidebar-active-bg: #FFFFFF;
+  --sidebar-active-text: #0066CC;
+  --sidebar-active-icon: #0066CC;
+  --sidebar-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --sidebar-active-ring: rgba(0, 0, 0, 0.05);
+}
+
+html[data-theme="apple_graphite"] {
+  --app-bg: #161617;
+  --app-surface: #222224;
+  --app-surface-subtle: #2C2C2E;
+  --app-surface-hover: rgba(255, 255, 255, 0.07);
+  --app-header-bg: rgba(29, 29, 31, 0.90);
+  --app-border: rgba(255, 255, 255, 0.10);
+  --app-border-subtle: rgba(255, 255, 255, 0.07);
+  --app-border-strong: rgba(255, 255, 255, 0.20);
+  --app-text: #F5F5F7;
+  --app-text-secondary: #C7C7CC;
+  --app-text-muted: #8E8E93;
+  --app-accent: #2997FF;
+  --app-accent-solid: #0071E3;
+  --app-accent-hover: #0077ED;
+  --app-accent-soft: rgba(41, 151, 255, 0.15);
+  --app-accent-border: rgba(41, 151, 255, 0.35);
+  --app-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --app-shadow-float: 0 16px 40px rgba(0, 0, 0, 0.55);
+
+  --sidebar-bg: #1D1D1F;
+  --sidebar-border: rgba(255, 255, 255, 0.09);
+  --sidebar-divider: rgba(255, 255, 255, 0.07);
+  --sidebar-brand-text: #F5F5F7;
+  --sidebar-brand-sub: #8E8E93;
+  --sidebar-text: rgba(245, 245, 247, 0.84);
+  --sidebar-text-strong: #FFFFFF;
+  --sidebar-text-muted: #8E8E93;
+  --sidebar-icon: #98989D;
+  --sidebar-hover: rgba(255, 255, 255, 0.07);
+  --sidebar-active-bg: #2C2C2E;
+  --sidebar-active-text: #2997FF;
+  --sidebar-active-icon: #2997FF;
+  --sidebar-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
+  --sidebar-active-ring: rgba(255, 255, 255, 0.09);
+}
+
+html[data-theme="nordic_slate"] {
+  --app-bg: #F6F8FB;
+  --app-surface: #FFFFFF;
+  --app-surface-subtle: #F1F5F9;
+  --app-surface-hover: rgba(15, 23, 42, 0.045);
+  --app-header-bg: rgba(255, 255, 255, 0.92);
+  --app-border: rgba(15, 23, 42, 0.09);
+  --app-border-subtle: rgba(15, 23, 42, 0.06);
+  --app-border-strong: rgba(15, 23, 42, 0.18);
+  --app-text: #0F172A;
+  --app-text-secondary: #475569;
+  --app-text-muted: #64748B;
+  --app-accent: #1D4ED8;
+  --app-accent-solid: #1D4ED8;
+  --app-accent-hover: #1E40AF;
+  --app-accent-soft: rgba(29, 78, 216, 0.08);
+  --app-accent-border: rgba(29, 78, 216, 0.25);
+  --app-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --app-shadow-float: 0 12px 32px rgba(15, 23, 42, 0.12);
+
+  --sidebar-bg: #141923;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-divider: rgba(255, 255, 255, 0.07);
+  --sidebar-brand-text: #F8FAFC;
+  --sidebar-brand-sub: #94A3B8;
+  --sidebar-text: rgba(226, 232, 240, 0.85);
+  --sidebar-text-strong: #FFFFFF;
+  --sidebar-text-muted: #8B9BB4;
+  --sidebar-icon: #94A3B8;
+  --sidebar-hover: rgba(255, 255, 255, 0.07);
+  --sidebar-active-bg: rgba(255, 255, 255, 0.12);
+  --sidebar-active-text: #FFFFFF;
+  --sidebar-active-icon: #60A5FA;
+  --sidebar-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --sidebar-active-ring: rgba(255, 255, 255, 0.10);
+}
+
+html[data-theme="warm_titanium"] {
+  --app-bg: #F7F5F0;
+  --app-surface: #FFFFFF;
+  --app-surface-subtle: #EFECE6;
+  --app-surface-hover: rgba(28, 25, 23, 0.045);
+  --app-header-bg: rgba(250, 248, 245, 0.90);
+  --app-border: rgba(68, 64, 60, 0.10);
+  --app-border-subtle: rgba(68, 64, 60, 0.065);
+  --app-border-strong: rgba(68, 64, 60, 0.20);
+  --app-text: #1C1917;
+  --app-text-secondary: #57534E;
+  --app-text-muted: #78716C;
+  --app-accent: #0F766E;
+  --app-accent-solid: #0F766E;
+  --app-accent-hover: #115E59;
+  --app-accent-soft: rgba(15, 118, 110, 0.09);
+  --app-accent-border: rgba(15, 118, 110, 0.26);
+  --app-shadow-card: 0 1px 2px rgba(28, 25, 23, 0.04);
+  --app-shadow-float: 0 12px 30px rgba(28, 25, 23, 0.10);
+
+  --sidebar-bg: #EFECE6;
+  --sidebar-border: rgba(68, 64, 60, 0.11);
+  --sidebar-divider: rgba(68, 64, 60, 0.08);
+  --sidebar-brand-text: #1C1917;
+  --sidebar-brand-sub: #78716C;
+  --sidebar-text: rgba(28, 25, 23, 0.85);
+  --sidebar-text-strong: #1C1917;
+  --sidebar-text-muted: #78716C;
+  --sidebar-icon: #78716C;
+  --sidebar-hover: rgba(28, 25, 23, 0.05);
+  --sidebar-active-bg: #FFFFFF;
+  --sidebar-active-text: #0F766E;
+  --sidebar-active-icon: #0F766E;
+  --sidebar-active-shadow: 0 1px 2px rgba(28, 25, 23, 0.06);
+  --sidebar-active-ring: rgba(68, 64, 60, 0.08);
+}
+
+/* 全局画布与 Apple 精工细节统一 */
+body,
+#root {
+  background-color: var(--app-bg);
+  color: var(--app-text);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* ==================== 全站菜单页与弹窗统一苹果极简视觉体系（4 套主题自动联动） ==================== */
+/* 严格保护：A4公文/打印单据纸张、彩底主按钮、白色前景字与深色渐变横幅不受干扰 */
+
+/* 1. 卡片与主表面统一（所有菜单页面 + 非打印弹窗） */
+main.app-main-viewport .bg-white:not(.doc-sheet):not(.doc-cover-sheet):not(.doc-appraisal-sheet):not(.doc-a3-spread-sheet):not(#printable-loan-voucher):not(#printable-loan-voucher *):not(.acceptance-a4-doc):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet):not(#training-acceptance-a4-sheet *):not(#finance-voucher-print-sheet):not(#finance-voucher-print-sheet *):not(.a4-print-page):not(.a4-print-page *):not(.a4-report-sheet):not(.a4-report-sheet *):not(.a4-monochrome-sheet):not(.a4-monochrome-sheet *):not(.regulation-print-sheet):not(.regulation-print-sheet *),
+.fixed.inset-0 .bg-white:not(.doc-sheet):not(.doc-cover-sheet):not(.doc-appraisal-sheet):not(.doc-a3-spread-sheet):not(#printable-loan-voucher):not(#printable-loan-voucher *):not(.acceptance-a4-doc):not(.acceptance-a4-doc *):not(#equipment-acceptance-a4-sheet):not(#equipment-acceptance-a4-sheet *):not(#training-acceptance-a4-sheet):not(#training-acceptance-a4-sheet *):not(#finance-voucher-print-sheet):not(#finance-voucher-print-sheet *):not(.a4-print-page):not(.a4-print-page *):not(.a4-report-sheet):not(.a4-report-sheet *):not(.a4-monochrome-sheet):not(.a4-monochrome-sheet *):not(.regulation-print-sheet):not(.regulation-print-sheet *) {
+  background-color: var(--app-surface);
+}
+
+/* 2. 次级浅底面板、工具栏、分段轨统一跟随当前主题底色（苹果银灰 / 钛金暖砂 / 深空曜石 / 政企浅灰） */
+main.app-main-viewport :is(.bg-slate-50, .bg-slate-50\/80, .bg-slate-50\/70, .bg-slate-50\/60, .bg-slate-50\/50, .bg-slate-100, .bg-slate-100\/90, .bg-slate-100\/80, .bg-slate-100\/70, .bg-gray-50, .bg-gray-100):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *),
+.fixed.inset-0 :is(.bg-slate-50, .bg-slate-50\/80, .bg-slate-50\/70, .bg-slate-50\/50, .bg-slate-100, .bg-slate-100\/70, .bg-gray-50):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  background-color: var(--app-surface-subtle);
+}
+
+/* 3. 苹果级 1px 细线边框与分割线 */
+main.app-main-viewport :is(.border-slate-200, .border-slate-200\/90, .border-slate-200\/80, .border-slate-200\/70, .border-slate-300, .border-slate-300\/80, .border-gray-200, .border-gray-300):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *),
+.fixed.inset-0 :is(.border-slate-200, .border-slate-200\/90, .border-slate-200\/80, .border-slate-300, .border-gray-200):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  border-color: var(--app-border);
+}
+
+main.app-main-viewport :is(.border-slate-100, .border-gray-100):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *),
+.fixed.inset-0 :is(.border-slate-100, .border-gray-100):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *) {
+  border-color: var(--app-border-subtle);
+}
+
+main.app-main-viewport :is(.divide-slate-100, .divide-slate-200, .divide-slate-200\/80, .divide-gray-100, .divide-gray-200) > :not(:last-child),
+.fixed.inset-0 :is(.divide-slate-100, .divide-slate-200) > :not(:last-child) {
+  border-color: var(--app-border-subtle);
+}
+
+/* 4. 统一圆角与克制苹果微影（将全部菜单页的尖锐卡片与厚重阴影统一柔化为苹果瓷面质感） */
+main.app-main-viewport .bg-white.border:is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl):not(button):not(a):not(input):not(select):not(span):not(textarea):not(.doc-sheet):not(.doc-cover-sheet):not(.doc-appraisal-sheet):not(.a4-print-page):not(.a4-report-sheet) {
+  border-radius: 1rem;
+  box-shadow: var(--app-shadow-card);
+}
+
+/* 4.5 全站主色按钮与高亮强调色随 4 套主题自动切换（苹果蓝 #0066CC / 深空蓝 / 政企蓝 / 钛金青） */
+main.app-main-viewport :is(button, a).bg-blue-600:not(.doc-sheet *),
+.fixed.inset-0 :is(button, a).bg-blue-600:not(.doc-sheet *) {
+  background-color: var(--app-accent-solid);
+  border-color: var(--app-accent-solid);
+}
+
+main.app-main-viewport :is(button, a).bg-blue-600:hover:not(.doc-sheet *),
+.fixed.inset-0 :is(button, a).bg-blue-600:hover:not(.doc-sheet *) {
+  background-color: var(--app-accent-hover);
+  border-color: var(--app-accent-hover);
+}
+
+main.app-main-viewport .text-blue-600:not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *),
+.fixed.inset-0 .text-blue-600:not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *) {
+  color: var(--app-accent);
+}
+
+/* 5. 统一中性文字墨色（适配苹果黑曜石 #1D1D1F / 钛金暖墨 #1C1917 / 曜石白 #F5F5F7，绝不触碰 text-white） */
+main.app-main-viewport :is(.text-slate-900, .text-slate-800, .text-gray-900, .text-gray-800):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *),
+.fixed.inset-0 :is(.text-slate-900, .text-slate-800, .text-gray-900, .text-gray-800):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  color: var(--app-text);
+}
+
+main.app-main-viewport :is(.text-slate-700, .text-slate-600, .text-gray-700, .text-gray-600):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *),
+.fixed.inset-0 :is(.text-slate-700, .text-slate-600, .text-gray-700, .text-gray-600):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  color: var(--app-text-secondary);
+}
+
+main.app-main-viewport :is(.text-slate-500, .text-slate-400, .text-gray-500):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *),
+.fixed.inset-0 :is(.text-slate-500, .text-slate-400, .text-gray-500):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *):not(#finance-voucher-print-sheet *):not(.a4-print-page *):not(.a4-report-sheet *):not(.regulation-print-sheet *) {
+  color: var(--app-text-muted);
+}
+
+/* 6. 全站数据表格苹果级统一质感（覆盖全部 25+ 菜单页表格，剔除陈旧金属渐变表头与粗重竖线） */
+main.app-main-viewport table:not(.dossier-approval-table):not(.doc-three-line-table):not(#printable-loan-voucher table):not(.acceptance-a4-doc table):not(#finance-voucher-print-sheet table):not(.a4-print-page table):not(.a4-report-sheet table):not(.regulation-print-sheet table) thead {
+  background-image: none;
+  background-color: var(--app-surface-subtle);
+  box-shadow: none;
+}
+
+main.app-main-viewport table:not(.dossier-approval-table):not(.doc-three-line-table):not(#printable-loan-voucher table):not(.acceptance-a4-doc table):not(#finance-voucher-print-sheet table):not(.a4-print-page table):not(.a4-report-sheet table):not(.regulation-print-sheet table) thead.sticky,
+.fixed.inset-0 table:not(.dossier-approval-table):not(.doc-three-line-table):not(#printable-loan-voucher table):not(.acceptance-a4-doc table):not(#finance-voucher-print-sheet table):not(.a4-print-page table):not(.a4-report-sheet table):not(.regulation-print-sheet table) thead.sticky {
+  z-index: 10;
+}
+
+main.app-main-viewport table:not(.dossier-approval-table):not(.doc-three-line-table):not(#printable-loan-voucher table):not(.acceptance-a4-doc table):not(#finance-voucher-print-sheet table):not(.a4-print-page table):not(.a4-report-sheet table):not(.regulation-print-sheet table) thead tr {
+  border-bottom: 1px solid var(--app-border);
+}
+
+main.app-main-viewport table:not(.dossier-approval-table):not(.doc-three-line-table):not(#printable-loan-voucher table):not(.acceptance-a4-doc table):not(#finance-voucher-print-sheet table):not(.a4-print-page table):not(.a4-report-sheet table):not(.regulation-print-sheet table) thead th {
+  color: var(--app-text-secondary);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  border-right-color: var(--app-border-subtle);
+  background-color: var(--app-surface-subtle);
+  box-shadow: inset 0 -1px 0 var(--app-border);
+}
+
+main.app-main-viewport table:not(.dossier-approval-table):not(.doc-three-line-table):not(#printable-loan-voucher table):not(.acceptance-a4-doc table):not(#finance-voucher-print-sheet table):not(.a4-print-page table):not(.a4-report-sheet table):not(.regulation-print-sheet table) tbody td {
+  color: var(--app-text);
+  border-right-color: var(--app-border-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+main.app-main-viewport table:not(.dossier-approval-table):not(.doc-three-line-table):not(#printable-loan-voucher table):not(.acceptance-a4-doc table):not(#finance-voucher-print-sheet table):not(.a4-print-page table):not(.a4-report-sheet table):not(.regulation-print-sheet table) tbody tr:hover {
+  background-color: var(--app-surface-hover);
+}
+
+/* 7. 全站表单控件统一苹果聚焦光环与平滑过渡 */
+main.app-main-viewport :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):not(.doc-sheet *):not(#printable-loan-voucher *):focus,
+.fixed.inset-0 :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):not(.doc-sheet *):not(#printable-loan-voucher *):focus {
+  border-color: var(--app-accent);
+  box-shadow: 0 0 0 3px var(--app-accent-soft);
+  outline: none;
+}
+
+/* 8. 柔和克制的苹果风格滚动条（替换厚重深灰滑块） */
+* {
+  scrollbar-color: rgba(134, 134, 139, 0.38) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+  border: none;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(134, 134, 139, 0.34);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(110, 110, 115, 0.58);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.panoramic-scrollbar::-webkit-scrollbar,
+.custom-scrollbar::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+.panoramic-scrollbar::-webkit-scrollbar-track,
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+  border: none;
+}
+.panoramic-scrollbar::-webkit-scrollbar-thumb,
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(134, 134, 139, 0.38);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.panoramic-scrollbar::-webkit-scrollbar-thumb:hover,
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(110, 110, 115, 0.62);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* 9. 深空曜石黑主题下：全面深色适配所有业务菜单页、台账、浅色提示条与弹窗（保护主色按钮与打印单据） */
+html[data-theme="apple_graphite"] {
+  color-scheme: dark;
+}
+
+html[data-theme="apple_graphite"] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+html[data-theme="apple_graphite"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *) {
+  background-color: #2C2C2E;
+  color: #F5F5F7;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.hover\:bg-slate-50, .hover\:bg-slate-50\/70, .hover\:bg-slate-50\/90, .hover\:bg-slate-100, .hover\:bg-slate-200\/60, .hover\:bg-gray-50):hover {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+/* 深色主题下将全站浅粉彩底色块（*-50 / *-100）转化为高质感半透明玻璃色，彻底消除白底刺眼断层 */
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.bg-blue-50, .bg-blue-50\/90, .bg-blue-50\/80, .bg-blue-50\/70, .bg-blue-50\/60, .bg-blue-50\/50, .bg-blue-50\/40, .bg-blue-100, .bg-sky-50, .bg-sky-50\/70, .bg-sky-100):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *) {
+  background-color: rgba(41, 151, 255, 0.14);
+  border-color: rgba(41, 151, 255, 0.28);
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.bg-indigo-50, .bg-indigo-50\/80, .bg-indigo-50\/70, .bg-indigo-50\/50, .bg-indigo-100, .bg-violet-50, .bg-purple-50, .bg-purple-100):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *) {
+  background-color: rgba(129, 140, 248, 0.15);
+  border-color: rgba(129, 140, 248, 0.28);
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.bg-emerald-50, .bg-emerald-50\/80, .bg-emerald-50\/70, .bg-emerald-50\/50, .bg-emerald-50\/40, .bg-emerald-100, .bg-teal-50, .bg-green-50, .bg-green-100):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *) {
+  background-color: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.bg-amber-50, .bg-amber-50\/80, .bg-amber-50\/60, .bg-amber-50\/50, .bg-amber-50\/40, .bg-amber-100, .bg-yellow-50, .bg-orange-50):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *) {
+  background-color: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.bg-rose-50, .bg-rose-50\/80, .bg-rose-50\/60, .bg-rose-50\/40, .bg-rose-50\/20, .bg-rose-100, .bg-red-50, .bg-red-100):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *) {
+  background-color: rgba(251, 113, 133, 0.14);
+  border-color: rgba(251, 113, 133, 0.28);
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.bg-cyan-50, .bg-cyan-50\/70, .bg-cyan-100):not(.doc-sheet *):not(#printable-loan-voucher *):not(.acceptance-a4-doc *) {
+  background-color: rgba(34, 211, 238, 0.14);
+  border-color: rgba(34, 211, 238, 0.28);
+}
+
+/* 深色主题下将深色语义文字（*-700 / *-800 / *-900）提升为高可读亮阶，确保对比度 >= 4.5:1 */
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.text-blue-700, .text-blue-800, .text-blue-900, .text-sky-700, .text-sky-800, .text-sky-900):not(.doc-sheet *):not(#printable-loan-voucher *) {
+  color: #60A5FA;
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.text-indigo-700, .text-indigo-800, .text-indigo-900, .text-violet-700, .text-purple-700, .text-purple-800):not(.doc-sheet *):not(#printable-loan-voucher *) {
+  color: #A5B4FC;
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.text-emerald-700, .text-emerald-800, .text-emerald-900, .text-teal-700, .text-teal-800, .text-green-700, .text-green-800):not(.doc-sheet *):not(#printable-loan-voucher *) {
+  color: #34D399;
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-orange-700, .text-orange-800):not(.doc-sheet *):not(#printable-loan-voucher *) {
+  color: #FBBF24;
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.text-rose-700, .text-rose-800, .text-rose-900, .text-red-700, .text-red-800):not(.doc-sheet *):not(#printable-loan-voucher *) {
+  color: #FB7185;
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.text-cyan-700, .text-cyan-800, .text-cyan-900):not(.doc-sheet *):not(#printable-loan-voucher *) {
+  color: #22D3EE;
+}
+
+html[data-theme="apple_graphite"] :is(main.app-main-viewport, .fixed.inset-0) :is(.bg-slate-200, .bg-slate-200\/70, .bg-slate-200\/80):not(.doc-sheet *):not(#printable-loan-voucher *) {
+  background-color: #3A3A3C;
+}
+
+/* 深空曜石黑主题下：全局 Recharts 图表网格、刻度、图例与悬停提示框同步深色化 */
+html[data-theme="apple_graphite"] main.app-main-viewport .recharts-cartesian-grid line,
+html[data-theme="apple_graphite"] main.app-main-viewport .recharts-polar-grid-concentric-polygon,
+html[data-theme="apple_graphite"] main.app-main-viewport .recharts-polar-grid-angle line {
+  stroke: rgba(255, 255, 255, 0.09);
+}
+
+html[data-theme="apple_graphite"] main.app-main-viewport .recharts-cartesian-axis-tick-value,
+html[data-theme="apple_graphite"] main.app-main-viewport .recharts-polar-angle-axis-tick-value,
+html[data-theme="apple_graphite"] main.app-main-viewport .recharts-legend-item-text {
+  fill: #A1A1A6;
+  color: #A1A1A6;
+}
+
+html[data-theme="apple_graphite"] main.app-main-viewport .recharts-default-tooltip {
+  background-color: #2C2C2E !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #F5F5F7 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* ==================== 系统个性化偏好全局样式 ==================== */
+html:not([data-theme="apple_graphite"])[data-eye-care="warm"] body,
+html:not([data-theme="apple_graphite"])[data-eye-care="warm"] main.app-main-viewport {
+  background-color: #faf6ee !important;
+}
+
+html:not([data-theme="apple_graphite"])[data-eye-care="cool"] body,
+html:not([data-theme="apple_graphite"])[data-eye-care="cool"] main.app-main-viewport {
+  background-color: #eef2f6 !important;
+}
+
+html[data-ui-density="compact"] table th,
+html[data-ui-density="compact"] table td {
+  padding-top: 0.375rem !important;
+  padding-bottom: 0.375rem !important;
+}
+
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* ==================== 全局全页面屏幕宽度自适应约束 ==================== */
+main.app-main-viewport {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
+main.app-main-viewport > :not(.fixed) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+main.app-main-viewport .overflow-x-auto {
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+}
+
+main.app-main-viewport img:not(.no-responsive-img) {
+  max-width: 100%;
+}
+
+
+
 
 

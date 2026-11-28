@@ -1,9 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { MedicalEquipment } from '../types';
 import {
   calculateEquipmentBudgetProfile,
   calculateHospitalBudgetOverview,
   EquipmentBudgetExecutionProfile,
+  BudgetExecutionOverviewStats,
   BudgetWarningLevel
 } from '../utils/budgetExecutionUtils';
 import {
@@ -28,15 +29,18 @@ import {
   SlidersHorizontal
 } from 'lucide-react';
 import { DepreciationTrajectoryChart } from './DepreciationTrajectoryChart';
+import { Pagination } from './Pagination';
 
 interface BudgetExecutionWarningSectionProps {
   equipmentList: MedicalEquipment[];
+  precomputedOverview?: BudgetExecutionOverviewStats;
   onViewDeviceDetail?: (device: MedicalEquipment) => void;
   onNavigateToApprovals?: () => void;
 }
 
 export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSectionProps> = ({
   equipmentList,
+  precomputedOverview,
   onViewDeviceDetail,
   onNavigateToApprovals
 }) => {
@@ -46,15 +50,18 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [sortBy, setSortBy] = useState<'budgetRate' | 'gap' | 'depreciation' | 'price'>('budgetRate');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
 
   // 折旧趋势折线图显示与选定设备状态
   const [showTrajectoryChart, setShowTrajectoryChart] = useState<boolean>(true);
   const [selectedTrajectoryId, setSelectedTrajectoryId] = useState<string | undefined>(undefined);
+  const chartSectionRef = useRef<HTMLDivElement | null>(null);
 
   // 全局概览统计
   const overviewStats = useMemo(() => {
-    return calculateHospitalBudgetOverview(equipmentList);
-  }, [equipmentList]);
+    return precomputedOverview || calculateHospitalBudgetOverview(equipmentList);
+  }, [equipmentList, precomputedOverview]);
 
   // 所有设备的预算执行画像
   const allProfiles = useMemo(() => {
@@ -115,6 +122,15 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
       return 0;
     });
   }, [allProfiles, selectedStatusFilter, selectedDepartment, searchKeyword, sortBy]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedStatusFilter, selectedDepartment, searchKeyword, sortBy]);
+
+  const paginatedProfiles = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredProfiles.slice(start, start + pageSize);
+  }, [filteredProfiles, currentPage, pageSize]);
 
   // 预警等级渲染样式辅助
   const getBadgeStyle = (level: BudgetWarningLevel) => {
@@ -332,10 +348,11 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
 
       {/* 预警设备资产价值衰减轨迹折线图 (基于剩余使用年限与历史折旧对齐) */}
       {showTrajectoryChart && (
-        <div className="pt-0.5">
+        <div ref={chartSectionRef} className="pt-0.5">
           <DepreciationTrajectoryChart
             equipmentList={equipmentList}
             initialSelectedId={selectedTrajectoryId}
+            precomputedProfiles={allProfiles}
             onViewDeviceDetail={onViewDeviceDetail}
           />
         </div>
@@ -429,7 +446,7 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
             未检索到符合筛选条件的设备预算记录
           </div>
         ) : (
-          filteredProfiles.map(({ profile, rawEquipment }) => {
+          paginatedProfiles.map(({ profile, rawEquipment }) => {
             const style = getBadgeStyle(profile.warningLevel);
             const BadgeIcon = style.icon;
             const isExpanded = expandedId === profile.equipmentId;
@@ -491,8 +508,9 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
                       onClick={() => {
                         setSelectedTrajectoryId(profile.equipmentId);
                         setShowTrajectoryChart(true);
-                        // 滚动至折线图区域
-                        window.scrollTo({ top: 300, behavior: 'smooth' });
+                        setTimeout(() => {
+                          chartSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }, 50);
                       }}
                       className="px-2.5 py-1 text-xs bg-blue-50 hover:bg-blue-100 text-blue-800 font-semibold rounded border border-blue-200 transition flex items-center gap-1 cursor-pointer"
                       title="在折线图中查看该设备的剩余使用年限与资产净值衰减轨迹"
@@ -643,6 +661,21 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
           })
         )}
       </div>
+
+      {filteredProfiles.length > 0 && (
+        <div className="rounded-lg border border-slate-200 overflow-hidden">
+          <Pagination
+            currentPage={currentPage}
+            pageSize={pageSize}
+            totalCount={filteredProfiles.length}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(sz) => {
+              setPageSize(sz);
+              setCurrentPage(1);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 };

@@ -293,10 +293,13 @@ export function generateEquipmentDepreciationTrajectory(profile: EquipmentBudget
 
   const currentYear = 2026;
   const currentServiceAge = Math.max(0, currentYear - enableYear);
-  // 衰减轨迹终点：涵盖设计寿命以及剩余使用年限加持期
-  const totalLifetime = Math.max(
-    profile.expectedLifespanYears,
-    currentServiceAge + Math.max(1, Math.ceil(profile.remainingYears))
+  // 衰减轨迹终点：涵盖设计寿命以及剩余使用年限加持期 (上限50年防异常数据卡死)
+  const totalLifetime = Math.min(
+    50,
+    Math.max(
+      profile.expectedLifespanYears,
+      currentServiceAge + Math.max(1, Math.ceil(profile.remainingYears))
+    )
   );
   const endYear = enableYear + totalLifetime;
 
@@ -389,6 +392,9 @@ export function generateCohortDepreciationTrajectory(warningProfiles: EquipmentB
   const currentYear = 2026;
   const endYear = 2030;
 
+  // 预先一次性计算所有预警设备的衰减轨迹，避免在年份循环内重复计算
+  const precomputedTrajectories = warningProfiles.map(p => generateEquipmentDepreciationTrajectory(p));
+
   // 聚合各年份的数据
   const points: DepreciationTrajectoryPoint[] = [];
 
@@ -399,8 +405,9 @@ export function generateCohortDepreciationTrajectory(warningProfiles: EquipmentB
     let totalBudgetCeiling = 0;
     let totalSalvage = 0;
 
-    warningProfiles.forEach(p => {
-      const traj = generateEquipmentDepreciationTrajectory(p);
+    for (let i = 0; i < precomputedTrajectories.length; i++) {
+      const traj = precomputedTrajectories[i];
+      if (!traj || traj.length === 0) continue;
       const matched = traj.find(pt => pt.year === y);
       if (matched) {
         totalNetValue += matched.netAssetValue;
@@ -412,13 +419,13 @@ export function generateCohortDepreciationTrajectory(warningProfiles: EquipmentB
         // 若超出其时间范围，以最后值推导
         const lastPt = traj[traj.length - 1];
         const firstPt = traj[0];
-        if (y > traj[traj.length - 1].year) {
+        if (y > lastPt.year) {
           totalNetValue += lastPt.salvageValue;
           totalDepreciation += lastPt.cumulativeDepreciation;
           totalMaintenance += lastPt.maintenanceCost;
           totalBudgetCeiling += lastPt.budgetCeiling;
           totalSalvage += lastPt.salvageValue;
-        } else if (y < traj[0].year) {
+        } else if (y < firstPt.year) {
           totalNetValue += firstPt.netAssetValue;
           totalDepreciation += 0;
           totalMaintenance += 0;
@@ -426,7 +433,7 @@ export function generateCohortDepreciationTrajectory(warningProfiles: EquipmentB
           totalSalvage += firstPt.salvageValue;
         }
       }
-    });
+    }
 
     const isCurrentNode = (y === currentYear);
     const stage = y < currentYear ? 'past' : (y === currentYear ? 'current' : 'future');

@@ -59,13 +59,13 @@ export const EquipmentViewModeSwitcher: React.FC<EquipmentViewModeSwitcherProps>
 
   return (
     <div
-      className={`inline-flex items-center gap-1 bg-slate-100/90 p-0.5 rounded-lg border border-slate-200/90 shadow-2xs ${className}`}
+      className={`inline-flex items-center gap-0.5 bg-[var(--app-surface-subtle)] p-0.5 rounded-xl border border-[var(--app-border)] ${className}`}
       role="group"
       aria-label="台账视图模式切换"
     >
       {showTitlePrefix && (
-        <span className="text-[11px] text-slate-500 font-semibold px-1.5 hidden xl:inline-flex items-center select-none">
-          视图模式:
+        <span className="text-[0.74rem] text-[var(--app-text-muted)] font-medium px-2 hidden xl:inline-flex items-center select-none">
+          视图
         </span>
       )}
       {options.map((opt) => {
@@ -76,20 +76,15 @@ export const EquipmentViewModeSwitcher: React.FC<EquipmentViewModeSwitcherProps>
             key={opt.id}
             type="button"
             onClick={() => onChangeViewMode(opt.id)}
-            className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all duration-150 flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap ${
+            className={`px-2.5 py-1 rounded-lg text-[0.76rem] font-medium transition-all duration-150 flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap ${
               isActive
-                ? 'bg-white text-blue-700 shadow-xs ring-1 ring-blue-300/70 font-bold'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-2xs font-semibold'
+                : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
             }`}
             title={opt.tooltip}
           >
-            <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-blue-600' : 'text-slate-500'}`} />
+            <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[var(--app-accent)]' : 'text-[var(--app-text-muted)]'}`} />
             <span>{opt.label}</span>
-            {opt.badge && !isActive && (
-              <span className="hidden sm:inline-block px-1 py-0.2 rounded text-[9px] font-mono bg-blue-50 text-blue-600 border border-blue-200">
-                {opt.badge}
-              </span>
-            )}
           </button>
         );
       })}

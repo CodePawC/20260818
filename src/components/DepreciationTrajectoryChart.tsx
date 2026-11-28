@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ResponsiveContainer,
   LineChart,
@@ -40,34 +40,60 @@ import {
 interface DepreciationTrajectoryChartProps {
   equipmentList: MedicalEquipment[];
   initialSelectedId?: string;
+  precomputedProfiles?: { profile: EquipmentBudgetExecutionProfile; rawEquipment: MedicalEquipment }[];
   onViewDeviceDetail?: (device: MedicalEquipment) => void;
 }
 
 export const DepreciationTrajectoryChart: React.FC<DepreciationTrajectoryChartProps> = ({
   equipmentList,
   initialSelectedId,
+  precomputedProfiles,
   onViewDeviceDetail
 }) => {
   // 计算所有设备画像，并提取预警设备（已触及上限 + 即将触及上限）
   const { allProfiles, warningProfiles } = useMemo(() => {
-    const all = equipmentList.map(eq => ({
-      profile: calculateEquipmentBudgetProfile(eq),
-      rawEquipment: eq
-    }));
-    const warnings = all.filter(
-      item => item.profile.warningLevel === 'exceeded' || item.profile.warningLevel === 'approaching'
-    );
+    const all =
+      precomputedProfiles && precomputedProfiles.length > 0
+        ? precomputedProfiles
+        : equipmentList.map(eq => ({
+            profile: calculateEquipmentBudgetProfile(eq),
+            rawEquipment: eq
+          }));
+    const warnings = all
+      .filter(
+        item => item.profile.warningLevel === 'exceeded' || item.profile.warningLevel === 'approaching'
+      )
+      .sort((a, b) => b.profile.budgetExecutionRate - a.profile.budgetExecutionRate);
     return { allProfiles: all, warningProfiles: warnings };
-  }, [equipmentList]);
+  }, [equipmentList, precomputedProfiles]);
 
   // 选中的设备 ID，'cohort' 表示全院预警设备综合大盘
   const [selectedTarget, setSelectedTarget] = useState<string>(() => {
     if (initialSelectedId) {
-      const match = warningProfiles.find(w => w.profile.equipmentId === initialSelectedId);
+      const match = allProfiles.find(w => w.profile.equipmentId === initialSelectedId);
       if (match) return match.profile.equipmentId;
     }
     return warningProfiles.length > 0 ? warningProfiles[0].profile.equipmentId : 'cohort';
   });
+
+  useEffect(() => {
+    if (initialSelectedId && allProfiles.some(item => item.profile.equipmentId === initialSelectedId)) {
+      setSelectedTarget(initialSelectedId);
+    }
+  }, [initialSelectedId, allProfiles]);
+
+  // 下拉框展示的重点预警设备（最多40项，若当前选中设备不在前40则追加保留，防止数百个option渲染卡顿）
+  const displayedWarningOptions = useMemo(() => {
+    const top = warningProfiles.slice(0, 40);
+    if (
+      selectedTarget !== 'cohort' &&
+      !top.some(item => item.profile.equipmentId === selectedTarget)
+    ) {
+      const extra = warningProfiles.find(item => item.profile.equipmentId === selectedTarget);
+      if (extra) return [extra, ...top];
+    }
+    return top;
+  }, [warningProfiles, selectedTarget]);
 
   // 坐标系单位：'wan' (万元) 或 'yuan' (元)
   const [unitMode, setUnitMode] = useState<'wan' | 'percent'>('wan');
@@ -206,8 +232,8 @@ export const DepreciationTrajectoryChart: React.FC<DepreciationTrajectoryChartPr
             className="text-xs font-semibold py-1.5 px-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md focus:outline-hidden focus:border-indigo-500 transition cursor-pointer max-w-[280px] truncate"
           >
             <option value="cohort">📊 全院预警设备综合衰减轨迹 (加总大盘)</option>
-            <optgroup label="⚠️ 触及/濒临预算上限重点预警设备">
-              {warningProfiles.map(({ profile }) => (
+            <optgroup label={`⚠️ 触及/濒临预算上限重点预警设备 (TOP ${displayedWarningOptions.length}/${warningProfiles.length})`}>
+              {displayedWarningOptions.map(({ profile }) => (
                 <option key={profile.equipmentId} value={profile.equipmentId}>
                   {profile.warningLevel === 'exceeded' ? '🔴' : '🟡'} {profile.equipmentName} ({profile.department}) - 剩{profile.remainingYears}年
                 </option>
@@ -215,7 +241,11 @@ export const DepreciationTrajectoryChart: React.FC<DepreciationTrajectoryChartPr
             </optgroup>
             <optgroup label="📋 其他在册台账设备">
               {allProfiles
-                .filter(item => item.profile.warningLevel === 'normal')
+                .filter(
+                  item =>
+                    item.profile.warningLevel === 'normal' ||
+                    item.profile.equipmentId === selectedTarget
+                )
                 .slice(0, 15)
                 .map(({ profile }) => (
                   <option key={profile.equipmentId} value={profile.equipmentId}>

@@ -1,17 +1,29 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import zlib from 'zlib';
 import crypto from 'crypto';
 import mysql from 'mysql2/promise';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_EQUIPMENT } from './src/mockData';
-import { MedicalEquipment, RepairRecord, StatusLog, EquipmentStatus, MetrologyCatalogueItem, NmpaCategoryMasterItem, StaffPersonMaster, CaoliaoCategoryMappingRule, CaoliaoSyncConfig } from './src/types';
+import { MedicalEquipment, RepairRecord, StatusLog, EquipmentStatus, MetrologyCatalogueItem, NmpaCategoryMasterItem, StaffPersonMaster, CaoliaoCategoryMappingRule, CaoliaoSyncConfig, LaminarFilterStageKey, LaminarTopologyRoom, LaminarUnitRole } from './src/types';
 import { enrichEquipmentWithMasterData, DEFAULT_STAFF } from './src/utils/masterData';
 import { batchAssignPureNumericInternalNos } from './src/utils/internalNoGenerator';
 import { DEFAULT_METROLOGY_CATALOGUE, reclassifyEquipmentListByPolicy, matchEquipmentToMetrologyCatalogue } from './src/utils/metrologyCatalogueData';
 import { DEFAULT_NMPA_CATEGORY_MASTER } from './src/utils/nmpaCategoryData';
 import { resolveMainCategory, resolveLevel1Category, resolveLevel2Category } from './src/utils/categoryFormatter';
+import {
+  buildPresetOperatingRoomLaminarUnits,
+  buildPresetLaminarTopologyRooms,
+  upgradeLegacyLaminarEquipmentIfNeeded,
+  buildUnitCoverageMap,
+  createDefaultLaminarConfig,
+  deriveLaminarTopologyRooms,
+  getLaminarUnitRole,
+  applyLaminarFilterReplacement,
+  isNonMedicalSpecialEquipment
+} from './src/utils/laminarFilterUtils';
 import { generateLocalRuleBasedDiagnosis, generateLocalPmPlan, AiStructuredDiagnosticResult } from './src/utils/aiBiomedicalEngine';
 import { generateLocalDimensionAnalysis, generateLocalBatchFleetAnalysis } from './src/utils/aiDimensionEngine';
 import { INITIAL_ADVERSE_EVENTS } from './src/utils/adverseEventData';
@@ -32,6 +44,7 @@ import { HospitalProjectRecord } from './src/types/hospitalProjectLedgerTypes';
 import { ApprovalApplication } from './src/types/approvalTypes';
 import { BiddingProject } from './src/types/vendorCollaborationTypes';
 import { INITIAL_APPROVAL_APPLICATIONS } from './src/utils/approvalMockData';
+import { extractChineseEInvoiceFromPdfBuffer } from './src/utils/chineseEInvoicePdfParser';
 import { INITIAL_BIDDING_PROJECTS } from './src/utils/vendorBiddingAndDocsData';
 import {
   buildProjectRecordFromWorkOrder,
@@ -41,6 +54,31 @@ import {
   resolveProcurementMode,
   PROCUREMENT_MODE_META
 } from './src/utils/complianceAuditEngine';
+import {
+  ProcurementContractRecord,
+  ProcurementInvoiceRecord
+} from './src/types/contractInvoiceTypes';
+import {
+  RegulatoryPlatform,
+  RegulatoryDocument,
+  PlatformAccessLog
+} from './src/types/regulatoryPlatformTypes';
+import {
+  INITIAL_REGULATORY_PLATFORMS,
+  INITIAL_REGULATORY_DOCS,
+  INITIAL_ACCESS_LOGS
+} from './src/utils/regulatoryPlatformData';
+import {
+  SEED_CONTRACT_LINKED_PROJECTS,
+  INITIAL_PROCUREMENT_CONTRACTS,
+  INITIAL_PROCUREMENT_INVOICES,
+  evaluateProjectForContractInvoice,
+  computeContractWithStats,
+  validateInvoiceIntegrity,
+  buildProjectClosureSummaries,
+  amountToChineseCurrency,
+  normalizeInvoiceNumber
+} from './src/utils/contractInvoiceEngine';
 import {
   UserIdentityLike,
   ROLE_ARCHETYPE_LABELS,
@@ -80,7 +118,54 @@ const UDI_BINDINGS_FILE = path.join(DATA_DIR, 'udi_bindings_store.json');
 const SMART_METRICS_FILE = path.join(DATA_DIR, 'smart_management_metrics.json');
 const HIS_PACS_RECORDS_FILE = path.join(DATA_DIR, 'his_pacs_records.json');
 const NOTICES_FILE = path.join(DATA_DIR, 'notices_store.json');
+const LAMINAR_TOPOLOGY_FILE = path.join(DATA_DIR, 'laminar_topology.json');
+const CONTRACTS_FILE = path.join(DATA_DIR, 'procurement_contracts_store.json');
+const INVOICES_FILE = path.join(DATA_DIR, 'procurement_invoices_store.json');
+const REGULATORY_PLATFORMS_FILE = path.join(DATA_DIR, 'regulatory_platforms_store.json');
+const REGULATORY_UPLOADS_DIR = path.join(DATA_DIR, 'regulatory_uploads');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
+
+interface PersistentRegulatoryState {
+  platforms: RegulatoryPlatform[];
+  documents: RegulatoryDocument[];
+  logs: PlatformAccessLog[];
+  updatedAt: string;
+}
+
+function loadPersistentRegulatoryState(): PersistentRegulatoryState {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(REGULATORY_PLATFORMS_FILE)) {
+      const raw = fs.readFileSync(REGULATORY_PLATFORMS_FILE, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.platforms) && Array.isArray(parsed.documents) && Array.isArray(parsed.logs)) {
+        return {
+          platforms: parsed.platforms.length > 0 ? parsed.platforms : INITIAL_REGULATORY_PLATFORMS,
+          documents: parsed.documents,
+          logs: parsed.logs,
+          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
+        };
+      }
+    }
+  } catch (err) {
+    console.error('[Storage] Error loading persistent regulatory state:', err);
+  }
+  return {
+    platforms: INITIAL_REGULATORY_PLATFORMS,
+    documents: INITIAL_REGULATORY_DOCS,
+    logs: INITIAL_ACCESS_LOGS,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function savePersistentRegulatoryState(state: PersistentRegulatoryState) {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(REGULATORY_PLATFORMS_FILE, JSON.stringify(state, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[Storage] Error saving persistent regulatory state:', err);
+  }
+}
 
 function loadPersistentNotices(): HospitalNotice[] {
   try {
@@ -107,13 +192,43 @@ function savePersistentNotices(data: HospitalNotice[]) {
 
 let noticesStore: HospitalNotice[] = loadPersistentNotices();
 
+function normalizeWorkOrderRecord(raw: any): any | null {
+  if (!raw || typeof raw !== 'object' || !raw.id) return null;
+  // 过滤掉无设备与故障信息的孤立测试残片（例如仅含验收签名的测试桩）
+  if (!raw.equipmentName && !raw.faultDescription && !raw.department && !raw.reportTime) {
+    return null;
+  }
+  const priority = raw.priority || 'P3_STANDARD';
+  return {
+    ...raw,
+    id: String(raw.id),
+    equipmentId: raw.equipmentId || '',
+    equipmentName: raw.equipmentName || '未命名设备',
+    equipmentSn: raw.equipmentSn || '—',
+    department: raw.department || '临床科室',
+    location: raw.location || raw.department || '院内诊疗区',
+    faultDescription: raw.faultDescription || raw.solutionDescription || '设备故障报修处置',
+    priority,
+    status: raw.status || 'pending_dispatch',
+    biomedicalGroup: raw.biomedicalGroup || '超声与综合诊疗组',
+    reportTime: raw.reportTime || raw.acceptanceTime || '',
+    partsReplaced: Array.isArray(raw.partsReplaced) ? raw.partsReplaced : [],
+    totalRepairCost: Number(raw.totalRepairCost ?? 0),
+    totalDowntimeHours: Number(raw.totalDowntimeHours ?? 0),
+    slaResponseLimitMinutes: Number(raw.slaResponseLimitMinutes ?? (priority === 'P1_CRITICAL' ? 15 : priority === 'P2_URGENT' ? 30 : 120)),
+    slaRepairLimitHours: Number(raw.slaRepairLimitHours ?? (priority === 'P1_CRITICAL' ? 2 : priority === 'P2_URGENT' ? 4 : 24))
+  };
+}
+
 function loadPersistentWorkOrders(): any[] {
   try {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     if (fs.existsSync(WORK_ORDERS_FILE)) {
       const raw = fs.readFileSync(WORK_ORDERS_FILE, 'utf8');
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map(normalizeWorkOrderRecord).filter(Boolean);
+      }
     }
   } catch (err) {
     console.error('[Storage] Error loading persistent work orders:', err);
@@ -132,13 +247,53 @@ function savePersistentWorkOrders(data: any[]) {
 
 let workOrdersStore: any[] = loadPersistentWorkOrders();
 
+function normalizeServerVendorCollabOrder(raw: any): any {
+  if (!raw || typeof raw !== 'object') return raw;
+  const quoteLaborCost = Number(raw.quoteLaborCost ?? 0);
+  const quoteTravelCost = Number(raw.quoteTravelCost ?? 0);
+  const quoteParts = Array.isArray(raw.quoteParts) ? raw.quoteParts : [];
+  const quotePartsTotal =
+    raw.quotePartsTotal !== undefined
+      ? Number(raw.quotePartsTotal)
+      : quoteParts.reduce((s: number, p: any) => s + Number(p?.totalPrice ?? 0), 0);
+  const quoteGrandTotal = Number(raw.quoteGrandTotal ?? (quotePartsTotal + quoteLaborCost + quoteTravelCost));
+  const finalNegotiatedPrice =
+    raw.finalNegotiatedPrice !== undefined ? Number(raw.finalNegotiatedPrice) : quoteGrandTotal;
+  const savingsAmount =
+    raw.savingsAmount !== undefined
+      ? Number(raw.savingsAmount)
+      : Math.max(0, quoteGrandTotal - finalNegotiatedPrice);
+  const savingsRate =
+    raw.savingsRate !== undefined
+      ? Number(raw.savingsRate)
+      : quoteGrandTotal > 0
+      ? Number(((savingsAmount / quoteGrandTotal) * 100).toFixed(2))
+      : 0;
+  return {
+    ...raw,
+    quoteLaborCost,
+    quoteTravelCost,
+    quotePartsTotal,
+    quoteGrandTotal,
+    finalNegotiatedPrice,
+    savingsAmount,
+    savingsRate,
+    quoteParts,
+    multiDeptOpinions: Array.isArray(raw.multiDeptOpinions) ? raw.multiDeptOpinions : [],
+    negotiationRounds: Array.isArray(raw.negotiationRounds) ? raw.negotiationRounds : [],
+    messages: Array.isArray(raw.messages) ? raw.messages : [],
+    faultImages: Array.isArray(raw.faultImages) ? raw.faultImages : [],
+    isDossierArchived: Boolean(raw.isDossierArchived)
+  };
+}
+
 function loadPersistentVendorCollabOrders(): any[] {
   try {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     if (fs.existsSync(VENDOR_COLLAB_FILE)) {
       const raw = fs.readFileSync(VENDOR_COLLAB_FILE, 'utf8');
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) return parsed.map(normalizeServerVendorCollabOrder);
     }
   } catch (err) {
     console.error('[Storage] Error loading vendor collaboration orders:', err);
@@ -230,10 +385,63 @@ let dynamicProjectLedgerStore: HospitalProjectRecord[] = loadPersistentDynamicPr
 let approvalsStore: ApprovalApplication[] = loadPersistentApprovals();
 let biddingProjectsStore: BiddingProject[] = loadPersistentBiddingProjects();
 
+function loadPersistentContracts(): ProcurementContractRecord[] {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(CONTRACTS_FILE)) {
+      const raw = fs.readFileSync(CONTRACTS_FILE, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (err) {
+    console.error('[Storage] Error loading contracts:', err);
+  }
+  return [...INITIAL_PROCUREMENT_CONTRACTS];
+}
+
+function savePersistentContracts(data: ProcurementContractRecord[]) {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(CONTRACTS_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[Storage] Error saving contracts:', err);
+  }
+}
+
+function loadPersistentInvoices(): ProcurementInvoiceRecord[] {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(INVOICES_FILE)) {
+      const raw = fs.readFileSync(INVOICES_FILE, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (err) {
+    console.error('[Storage] Error loading invoices:', err);
+  }
+  return [...INITIAL_PROCUREMENT_INVOICES];
+}
+
+function savePersistentInvoices(data: ProcurementInvoiceRecord[]) {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(INVOICES_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[Storage] Error saving invoices:', err);
+  }
+}
+
+let contractsStore: ProcurementContractRecord[] = loadPersistentContracts();
+let invoicesStore: ProcurementInvoiceRecord[] = loadPersistentInvoices();
+
 function getMergedProjectLedger(): HospitalProjectRecord[] {
+  const staticBaseline: HospitalProjectRecord[] = [
+    ...SEED_CONTRACT_LINKED_PROJECTS,
+    ...HOSPITAL_PROJECTS_FULL_LEDGER
+  ];
   const overrideMap = new Map<string, HospitalProjectRecord>();
   const newDynamicItems: HospitalProjectRecord[] = [];
-  const staticIds = new Set(HOSPITAL_PROJECTS_FULL_LEDGER.map(p => p.id));
+  const staticIds = new Set(staticBaseline.map(p => p.id));
   dynamicProjectLedgerStore.forEach(item => {
     if (staticIds.has(item.id)) {
       overrideMap.set(item.id, item);
@@ -241,13 +449,14 @@ function getMergedProjectLedger(): HospitalProjectRecord[] {
       newDynamicItems.push(item);
     }
   });
-  const baseMerged = HOSPITAL_PROJECTS_FULL_LEDGER.map(p => overrideMap.get(p.id) || p);
+  const baseMerged = staticBaseline.map(p => overrideMap.get(p.id) || p);
   return [...newDynamicItems, ...baseMerged];
 }
 
 function findMergedProjectById(id: string): HospitalProjectRecord | undefined {
   return (
     dynamicProjectLedgerStore.find(p => p.id === id) ||
+    SEED_CONTRACT_LINKED_PROJECTS.find(p => p.id === id) ||
     HOSPITAL_PROJECTS_FULL_LEDGER.find(p => p.id === id)
   );
 }
@@ -325,10 +534,13 @@ function upsertVendorCollabFromWorkOrder(workOrder: any, operatorName = '医工�
     vendorPhone: workOrder.externalVendorPhone || workOrder.reporterPhone || '400-880-9911',
     createdAt: workOrder.vendorDispatchTime || workOrder.dispatchTime || nowStr,
     status: requiresQuote ? 'PENDING_QUOTE' : 'APPROVED_REPAIRING',
-    quoteLaborCost: requiresQuote ? undefined : 0,
-    quoteTravelCost: requiresQuote ? undefined : 0,
-    quotePartsTotal: requiresQuote ? undefined : 0,
-    quoteGrandTotal: requiresQuote ? (estCost > 0 ? estCost : undefined) : 0,
+    quoteLaborCost: 0,
+    quoteTravelCost: 0,
+    quotePartsTotal: 0,
+    quoteGrandTotal: requiresQuote ? (estCost > 0 ? estCost : 0) : 0,
+    finalNegotiatedPrice: requiresQuote ? (estCost > 0 ? estCost : 0) : 0,
+    savingsAmount: 0,
+    savingsRate: 0,
     quoteParts: [],
     multiDeptOpinions: [],
     negotiationRounds: [],
@@ -627,6 +839,32 @@ function savePersistentCatalogue(data: MetrologyCatalogueItem[]) {
 let catalogueStore: MetrologyCatalogueItem[] = loadPersistentCatalogue();
 
 function sanitizeEquipmentItem(item: MedicalEquipment): MedicalEquipment {
+  // 非医特殊设备（如手术室层流净化机组）保留 99 专属分类、名称及免计量规则，禁止被 NMPA 医疗器械分类或关键词清洗覆盖
+  if (
+    item.assetCategoryType === 'non_medical_special' ||
+    item.categoryNo === '99' ||
+    String(item.category || '').includes('非医特殊') ||
+    Boolean(item.laminarFilterConfig)
+  ) {
+    return {
+      ...item,
+      assetCategoryType: 'non_medical_special',
+      specialTag: item.specialTag || '非医特殊设备 · 手术室层流净化',
+      categoryNo: item.categoryNo || '99',
+      category: item.category || '99 非医特殊设备',
+      level1No: item.level1No || '99-01',
+      level1Category: item.level1Category || '99-01 洁净与净化保障设备',
+      level2No: item.level2No || '99-01-01',
+      level2Category: item.level2Category || '99-01-01 手术室层流净化机组',
+      calibration: 'No',
+      calibrationType: '免计量',
+      feePolicy: 'none',
+      calibrationUnit: '免检',
+      name: item.name || '手术室层流净化机组',
+      manufacturer: item.manufacturer && item.manufacturer !== '-' ? item.manufacturer : '医用洁净空调制造厂'
+    };
+  }
+
   let name = item.name;
   let manufacturer = item.manufacturer;
   const isMfr = !name || name === '未命名设备' || /公司|厂|有限|制药|系统|电子|仪器|设备厂|集团|社|Inc|Corp|Ltd|GmbH|Co\.|LLC|Siemens|Philips|GE|Mindray|Drager|Olympus|Stryker|Nihon|Fresenius/i.test(name);
@@ -667,6 +905,7 @@ function sanitizeEquipmentItem(item: MedicalEquipment): MedicalEquipment {
 }
 
 function loadPersistentEquipment(): MedicalEquipment[] {
+  const presetLaminarUnits = buildPresetOperatingRoomLaminarUnits();
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -693,7 +932,15 @@ function loadPersistentEquipment(): MedicalEquipment[] {
           }
           return item;
         });
-        const sanitized = mergedWithInitial.map(item => enrichEquipmentWithMasterData(sanitizeEquipmentItem(item), undefined, true));
+        const hasAnyLaminar = mergedWithInitial.some(e => isNonMedicalSpecialEquipment(e));
+        const combinedRaw = hasAnyLaminar ? mergedWithInitial : [...presetLaminarUnits, ...mergedWithInitial];
+        const upgradedResult = upgradeLegacyLaminarEquipmentIfNeeded(combinedRaw);
+        const sanitized = upgradedResult.equipmentList.map(item => {
+          const safe = sanitizeEquipmentItem(item);
+          return safe.assetCategoryType === 'non_medical_special'
+            ? safe
+            : enrichEquipmentWithMasterData(safe, undefined, true);
+        });
         const numAssigned = batchAssignPureNumericInternalNos(sanitized);
         savePersistentEquipment(numAssigned);
         return numAssigned;
@@ -702,7 +949,12 @@ function loadPersistentEquipment(): MedicalEquipment[] {
   } catch (err) {
     console.error('[Storage] Error loading persistent equipment file:', err);
   }
-  const defaultList = INITIAL_EQUIPMENT.map(item => enrichEquipmentWithMasterData(sanitizeEquipmentItem(item), undefined, true));
+  const defaultList = [...presetLaminarUnits, ...INITIAL_EQUIPMENT].map(item => {
+    const safe = sanitizeEquipmentItem(item);
+    return safe.assetCategoryType === 'non_medical_special'
+      ? safe
+      : enrichEquipmentWithMasterData(safe, undefined, true);
+  });
   return batchAssignPureNumericInternalNos(defaultList);
 }
 
@@ -717,8 +969,36 @@ function savePersistentEquipment(data: MedicalEquipment[]) {
   }
 }
 
+function loadPersistentLaminarTopology(equipList: MedicalEquipment[]): LaminarTopologyRoom[] {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(LAMINAR_TOPOLOGY_FILE)) {
+      const raw = fs.readFileSync(LAMINAR_TOPOLOGY_FILE, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch (err) {
+    console.error('[Storage] Error loading persistent laminar topology:', err);
+  }
+  const initialRooms = deriveLaminarTopologyRooms(equipList, buildPresetLaminarTopologyRooms());
+  savePersistentLaminarTopology(initialRooms);
+  return initialRooms;
+}
+
+function savePersistentLaminarTopology(rooms: LaminarTopologyRoom[]) {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(LAMINAR_TOPOLOGY_FILE, JSON.stringify(rooms, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[Storage] Error saving persistent laminar topology:', err);
+  }
+}
+
 // In-memory data store for server runtime backed by persistent storage
 let equipmentStore: MedicalEquipment[] = loadPersistentEquipment();
+let laminarRoomsStore: LaminarTopologyRoom[] = loadPersistentLaminarTopology(equipmentStore);
 
 async function startServer() {
   const app = express();
@@ -729,7 +1009,7 @@ async function startServer() {
   const PORT = portFromArg || (envPort && envPort !== nginxPort ? envPort : 3000);
   const DEMO_MODE = process.env.DEMO_MODE === '1';
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '16mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   const safeDecodeHeader = (val: unknown): string => {
@@ -822,13 +1102,19 @@ async function startServer() {
   // 2. Add new equipment
   app.post('/api/equipment', requireRbac(canAddEquipmentByPolicy, '新增设备建档'), (req, res) => {
     try {
-      const newEquip: MedicalEquipment = {
-        id: `EQ-${Date.now().toString().slice(-4)}`,
-        sn: req.body.sn || `EQ-${Date.now()}`,
+      const isNonMedical = req.body.assetCategoryType === 'non_medical_special' || req.body.categoryNo === '99';
+      const generatedId = req.body.id || (isNonMedical ? `NMS-LAM-${Date.now().toString().slice(-4)}` : `EQ-${Date.now().toString().slice(-4)}`);
+      const newEquip: MedicalEquipment = sanitizeEquipmentItem({
+        ...req.body,
+        id: generatedId,
+        assetCategoryType: isNonMedical ? 'non_medical_special' : (req.body.assetCategoryType || 'medical'),
+        specialTag: isNonMedical ? (req.body.specialTag || '非医特殊设备 · 手术室层流净化') : req.body.specialTag,
+        sn: req.body.sn || `${isNonMedical ? 'LAM' : 'EQ'}-${Date.now()}`,
         name: req.body.name,
         model: req.body.model || '通用规格',
-        category: req.body.category || '急救监护类',
-        department: req.body.department || '急诊科',
+        categoryNo: isNonMedical ? '99' : req.body.categoryNo,
+        category: isNonMedical ? '99 非医特殊设备' : (req.body.category || '急救监护类'),
+        department: req.body.department || (isNonMedical ? '麻醉手术科' : '急诊科'),
         manager: req.body.manager || '医工科',
         status: req.body.status || '正常运行',
         purchaseDate: req.body.purchaseDate || new Date().toISOString().split('T')[0],
@@ -840,26 +1126,368 @@ async function startServer() {
         lastMaintenanceDate: req.body.lastMaintenanceDate || new Date().toISOString().split('T')[0],
         nextMaintenanceDate: req.body.nextMaintenanceDate || '2026-12-31',
         location: req.body.location || '科室库房',
+        calibration: isNonMedical ? 'No' : req.body.calibration,
+        calibrationType: isNonMedical ? '免计量' : req.body.calibrationType,
+        feePolicy: isNonMedical ? 'none' : req.body.feePolicy,
         repairCount: 0,
         repairRecords: [],
+        laminarFilterRecords: Array.isArray(req.body.laminarFilterRecords) ? req.body.laminarFilterRecords : [],
         statusLogs: [
           {
             id: `LOG-${Date.now()}`,
-            equipmentId: `EQ-${Date.now().toString().slice(-4)}`,
+            equipmentId: generatedId,
             oldStatus: '正常运行',
             newStatus: req.body.status || '正常运行',
-            reason: '设备初始台账建档',
+            reason: isNonMedical ? '非医特殊设备台账建档（含初/中/高滤网周期）' : '设备初始台账建档',
             operator: req.body.manager || '系统管理员',
             timestamp: new Date().toLocaleString('zh-CN', { hour12: false })
           }
         ]
-      };
+      });
 
       equipmentStore.unshift(newEquip);
       savePersistentEquipment(equipmentStore);
       res.json({ success: true, data: newEquip });
     } catch (err: any) {
       res.status(400).json({ success: false, error: err.message });
+    }
+  });
+
+  // 2.1 Seed or replenish preset OR laminar purification units
+  app.post('/api/equipment/seed-laminar-units', (_req, res) => {
+    try {
+      const presets = buildPresetOperatingRoomLaminarUnits();
+      const existingIds = new Set(equipmentStore.map(e => e.id));
+      const toAdd = presets.filter(p => !existingIds.has(p.id));
+      if (toAdd.length > 0) {
+        equipmentStore = [...toAdd, ...equipmentStore];
+        savePersistentEquipment(equipmentStore);
+      }
+      if (laminarRoomsStore.length === 0) {
+        laminarRoomsStore = buildPresetLaminarTopologyRooms();
+        savePersistentLaminarTopology(laminarRoomsStore);
+      }
+      res.json({ success: true, addedCount: toAdd.length, data: equipmentStore, rooms: laminarRoomsStore });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 2.1b Get 3-tier laminar topology rooms & bindings
+  app.get('/api/laminar/topology', (_req, res) => {
+    res.json({ success: true, rooms: laminarRoomsStore });
+  });
+
+  // 2.1c Save 3-tier laminar topology rooms & unit upstream/stage bindings
+  app.put('/api/laminar/topology', (req, res) => {
+    try {
+      const { rooms, unitUpdates } = req.body || {};
+      if (Array.isArray(rooms)) {
+        laminarRoomsStore = rooms;
+      }
+
+      const unitUpdateMap = new Map<string, any>();
+      if (Array.isArray(unitUpdates)) {
+        unitUpdates.forEach((u: any) => {
+          if (u && u.id) unitUpdateMap.set(u.id, u);
+        });
+      }
+
+      // 同步更新每台新风机组 / 循环机组 / 末端点位的覆盖手术室名单与上级关联
+      equipmentStore = equipmentStore.map(eq => {
+        if (!eq.laminarFilterConfig) return eq;
+        const patch = unitUpdateMap.get(eq.id);
+        const nextCfg = { ...eq.laminarFilterConfig };
+
+        if (patch) {
+          if (patch.upstreamUnitId !== undefined) {
+            nextCfg.upstreamUnitId = patch.upstreamUnitId || undefined;
+          }
+          if (patch.unitRole) {
+            nextCfg.unitRole = patch.unitRole;
+          }
+          if (patch.enabledStages) {
+            (['coarse', 'medium', 'hepa'] as LaminarFilterStageKey[]).forEach(st => {
+              if (patch.enabledStages[st] !== undefined) {
+                nextCfg[st] = { ...nextCfg[st], enabled: Boolean(patch.enabledStages[st]) };
+              }
+            });
+          }
+          if (patch.cycleMonths) {
+            (['coarse', 'medium', 'hepa'] as LaminarFilterStageKey[]).forEach(st => {
+              if (patch.cycleMonths[st] != null) {
+                nextCfg[st] = { ...nextCfg[st], cycleMonths: Math.max(1, Number(patch.cycleMonths[st])) };
+              }
+            });
+          }
+        }
+
+        const role = nextCfg.unitRole || getLaminarUnitRole(eq);
+        if (role === 'circulating') {
+          const boundRooms = laminarRoomsStore.filter(r => r.circulatingUnitId === eq.id);
+          nextCfg.servedRoomIds = boundRooms.map(r => r.id);
+          nextCfg.servedRoomNames = boundRooms.map(r => r.roomName);
+          if (boundRooms.length > 0) {
+            nextCfg.roomName = boundRooms.length > 1
+              ? `${boundRooms.map(r => r.shortLabel || r.roomName).join(' & ')} (${boundRooms.length}间共用)`
+              : boundRooms[0].roomName;
+          }
+        } else if (role === 'room_terminal') {
+          const boundRoom = laminarRoomsStore.find(r => r.terminalEquipmentId === eq.id);
+          if (boundRoom) {
+            nextCfg.upstreamUnitId = boundRoom.circulatingUnitId;
+            nextCfg.servedRoomIds = [boundRoom.id];
+            nextCfg.servedRoomNames = [boundRoom.roomName];
+            nextCfg.roomName = boundRoom.roomName;
+            nextCfg.cleanlinessGrade = boundRoom.cleanlinessGrade;
+          }
+        }
+
+        return { ...eq, laminarFilterConfig: nextCfg };
+      });
+
+      // 第二遍同步新风机组(MAU)覆盖的下游手术间范围
+      const rcuById = new Map(equipmentStore.filter(e => e.laminarFilterConfig).map(e => [e.id, e]));
+      equipmentStore = equipmentStore.map(eq => {
+        if (!eq.laminarFilterConfig || getLaminarUnitRole(eq) !== 'fresh_air') return eq;
+        const downRcus = Array.from(rcuById.values()).filter(
+          other => getLaminarUnitRole(other) === 'circulating' && other.laminarFilterConfig?.upstreamUnitId === eq.id
+        );
+        const downIds = new Set(downRcus.map(d => d.id));
+        const coveredRooms = laminarRoomsStore.filter(r => r.circulatingUnitId && downIds.has(r.circulatingUnitId));
+        return {
+          ...eq,
+          laminarFilterConfig: {
+            ...eq.laminarFilterConfig,
+            servedRoomIds: coveredRooms.map(r => r.id),
+            servedRoomNames: coveredRooms.map(r => r.roomName)
+          }
+        };
+      });
+
+      savePersistentLaminarTopology(laminarRoomsStore);
+      savePersistentEquipment(equipmentStore);
+      res.json({ success: true, rooms: laminarRoomsStore, equipment: equipmentStore });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 2.1d Create a new Fresh Air (MAU) / Circulating (RCU) / Terminal laminar unit
+  app.post('/api/laminar/units', (req, res) => {
+    try {
+      const {
+        name,
+        role = 'circulating',
+        model,
+        manufacturer,
+        sn,
+        codeId,
+        cleanlinessGrade = '千级(II级)',
+        airVolumeM3h = 12000,
+        upstreamUnitId,
+        enabledStages,
+        location,
+        bindRoomIds
+      } = req.body || {};
+
+      if (!name || typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ success: false, error: '请填写层流净化机组名称' });
+      }
+
+      const unitRole: LaminarUnitRole =
+        role === 'fresh_air' || role === 'circulating' || role === 'room_terminal'
+          ? role
+          : 'circulating';
+
+      const prefix = unitRole === 'fresh_air' ? 'MAU' : unitRole === 'circulating' ? 'RCU' : 'LAM';
+      const newId = `NMS-${prefix}-${Date.now().toString().slice(-4)}`;
+      const todayIso = new Date().toISOString().split('T')[0];
+
+      const boundRooms = Array.isArray(bindRoomIds)
+        ? laminarRoomsStore.filter(r => bindRoomIds.includes(r.id))
+        : [];
+
+      const cfg = createDefaultLaminarConfig(cleanlinessGrade, name.trim(), todayIso, {
+        unitRole,
+        upstreamUnitId: upstreamUnitId || undefined,
+        servedRoomIds: boundRooms.map(r => r.id),
+        servedRoomNames: boundRooms.map(r => r.roomName),
+        enabledStages: enabledStages || (unitRole === 'room_terminal'
+          ? { coarse: false, medium: false, hepa: true }
+          : { coarse: true, medium: true, hepa: false })
+      });
+      cfg.unitModel = model || cfg.unitModel;
+      cfg.airVolumeM3h = Number(airVolumeM3h) || cfg.airVolumeM3h;
+
+      const roleTag =
+        unitRole === 'fresh_air'
+          ? '非医特殊设备 · 层流新风机组(MAU)'
+          : unitRole === 'circulating'
+            ? '非医特殊设备 · 层流循环机组(RCU)'
+            : '非医特殊设备 · 手术室末端高效(HEPA)';
+
+      const newEquip: MedicalEquipment = sanitizeEquipmentItem({
+        id: newId,
+        assetCategoryType: 'non_medical_special',
+        specialTag: roleTag,
+        assetNo: `FM-LAM-${Date.now().toString().slice(-5)}`,
+        assetOwnership: '医院自有',
+        codeId: codeId || `CL-${prefix}-${Date.now().toString().slice(-4)}`,
+        caoliaoCodeName: `麻醉手术科-${name.trim()}`,
+        internalNo: String(820 + equipmentStore.filter(e => e.laminarFilterConfig).length),
+        usageLocation: location || `1号楼 4F 洁净手术部机房 (${name.trim()})`,
+        categoryNo: '99',
+        category: '99 非医特殊设备',
+        level1No: '99-01',
+        level1Category: '99-01 洁净与净化保障设备',
+        level2No: unitRole === 'fresh_air' ? '99-01-01' : unitRole === 'circulating' ? '99-01-02' : '99-01-03',
+        level2Category: unitRole === 'fresh_air' ? '99-01-01 洁净新风机组 (MAU)' : unitRole === 'circulating' ? '99-01-02 洁净循环机组 (RCU)' : '99-01-03 手术室末端高效静压箱',
+        name: name.trim(),
+        model: cfg.unitModel || '标准洁净空调机组',
+        enableDate: todayIso.replace(/-/g, '/'),
+        sn: sn || `${prefix}-${Date.now().toString().slice(-6)}`,
+        manufacturer: manufacturer || '医用洁净空调制造厂',
+        calibration: 'No',
+        calibrationType: '免计量',
+        feePolicy: 'none',
+        calibrationUnit: '免检',
+        department: '麻醉手术科',
+        ownerDepartment: '麻醉手术科',
+        building: '1号楼 综合楼',
+        floor: '4F',
+        manager: '张工 (后勤基建与净化专管)',
+        status: '正常运行',
+        purchaseDate: todayIso,
+        purchasePrice: unitRole === 'fresh_air' ? 195000 : unitRole === 'circulating' ? 128000 : 28000,
+        lastMaintenanceDate: todayIso,
+        nextMaintenanceDate: cfg.coarse.enabled !== false ? cfg.coarse.nextDueDate : cfg.hepa.nextDueDate,
+        location: location || '1号楼 4F 洁净空调机房',
+        laminarFilterConfig: cfg,
+        laminarFilterRecords: [],
+        repairCount: 0,
+        repairRecords: [],
+        statusLogs: [
+          {
+            id: `LOG-NEW-LAM-${Date.now()}`,
+            equipmentId: newId,
+            oldStatus: '正常运行',
+            newStatus: '正常运行',
+            reason: `新增${roleTag}并纳入三级层流拓扑台账`,
+            operator: '设备科专管员',
+            timestamp: new Date().toLocaleString('zh-CN', { hour12: false })
+          }
+        ]
+      });
+
+      equipmentStore = [newEquip, ...equipmentStore];
+
+      if (unitRole === 'circulating' && boundRooms.length > 0) {
+        const bindSet = new Set(boundRooms.map(r => r.id));
+        laminarRoomsStore = laminarRoomsStore.map(r =>
+          bindSet.has(r.id) ? { ...r, circulatingUnitId: newId } : r
+        );
+        savePersistentLaminarTopology(laminarRoomsStore);
+      }
+
+      savePersistentEquipment(equipmentStore);
+      res.json({ success: true, unit: newEquip, equipment: equipmentStore, rooms: laminarRoomsStore });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 2.2 Record laminar filter replacement via mobile QR scan or in-app photo upload
+  app.post('/api/equipment/:id/laminar-filter-replace', (req, res) => {
+    try {
+      const { id } = req.params;
+      const idx = equipmentStore.findIndex(e => e.id === id || e.codeId === id || e.sn === id);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: '未找到对应的层流净化机组台账记录' });
+      }
+      const targetEquip = equipmentStore[idx];
+      const stages: LaminarFilterStageKey[] = Array.isArray(req.body.stages) && req.body.stages.length > 0
+        ? req.body.stages
+        : ['coarse'];
+      const replacedDate: string = req.body.replacedDate || new Date().toISOString().split('T')[0];
+      const operatorName: string = req.body.operatorName || '手术室净化运维员';
+      const photoUrl: string = req.body.photoUrl || '';
+      if (!photoUrl) {
+        return res.status(400).json({ success: false, error: '请先拍摄或上传过滤器更换现场照片后再提交存证' });
+      }
+
+      const { updatedEquipment, newRecord } = applyLaminarFilterReplacement(targetEquip, {
+        stages,
+        replacedDate,
+        operatorName,
+        operatorPhone: req.body.operatorPhone || '',
+        filterBatchModel: req.body.filterBatchModel || '',
+        differentialPressurePa: req.body.differentialPressurePa !== undefined && req.body.differentialPressurePa !== ''
+          ? Number(req.body.differentialPressurePa)
+          : undefined,
+        photoUrl,
+        beforePhotoUrl: req.body.beforePhotoUrl || undefined,
+        source: req.body.source || 'direct_scan',
+        caoliaoRecordNo: req.body.caoliaoRecordNo,
+        notes: req.body.notes || ''
+      });
+
+      const coverageMap = buildUnitCoverageMap(equipmentStore, laminarRoomsStore);
+      const coverage = coverageMap.get(updatedEquipment.id);
+      const affectedRooms = coverage?.servedRooms || [];
+      const affectedRoomNames = affectedRooms.map(r => r.roomName);
+
+      const stageNamesText = stages
+        .map(s => (s === 'coarse' ? '初效(G4)' : s === 'medium' ? '中效(F8)' : '高效(HEPA)'))
+        .join('、');
+
+      const affectedHint = affectedRoomNames.length > 0
+        ? `；已同步刷新关联手术室：${affectedRoomNames.join('、')}`
+        : '';
+
+      updatedEquipment.statusLogs = [
+        {
+          id: `LOG-LF-${Date.now()}`,
+          equipmentId: updatedEquipment.id,
+          oldStatus: targetEquip.status,
+          newStatus: updatedEquipment.status,
+          reason: `扫码更换${stageNamesText}并上传现场照片存证（${newRecord.nextDueSummary}${affectedHint}）`,
+          operator: operatorName,
+          timestamp: new Date().toLocaleString('zh-CN', { hour12: false })
+        },
+        ...(updatedEquipment.statusLogs || [])
+      ];
+
+      equipmentStore[idx] = updatedEquipment;
+      savePersistentEquipment(equipmentStore);
+
+      latestRepairAlert = {
+        id: `ALERT-LF-${Date.now()}`,
+        timestamp: '刚刚',
+        workOrderId: newRecord.id,
+        equipmentId: updatedEquipment.id,
+        equipmentName: updatedEquipment.name,
+        department: updatedEquipment.department,
+        sn: updatedEquipment.sn,
+        reporterName: operatorName,
+        reporterPhone: req.body.operatorPhone || '',
+        faultDescription: `【层流滤网更换存证】已完成 ${stageNamesText} 更换（${newRecord.nextDueSummary}）${affectedHint}`,
+        urgency: 'P3',
+        source: req.body.source === 'caoliao_qr' ? '草料扫码 · 层流滤网更换' : '扫码换网 · 拍照存证已归档',
+        isRead: false,
+        rawRecordNo: newRecord.caoliaoRecordNo || newRecord.id,
+        photoUrl
+      };
+
+      res.json({
+        success: true,
+        data: updatedEquipment,
+        record: newRecord,
+        affectedRooms,
+        alert: latestRepairAlert
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
     }
   });
 
@@ -976,6 +1604,9 @@ async function startServer() {
         equip.status = newStatus;
         if (newStatus === '故障待修') {
           equip.lastFaultReason = repairRecord.faultDescription;
+        } else if (newStatus === '正常运行') {
+          equip.lastFaultReason = undefined;
+          equip.lastMaintenanceDate = req.body.faultDate || new Date().toISOString().split('T')[0];
         }
 
         equip.statusLogs.unshift({
@@ -983,10 +1614,12 @@ async function startServer() {
           equipmentId: equip.id,
           oldStatus,
           newStatus,
-          reason: `登记维修工单 [${repairRecord.repairType}]: ${repairRecord.faultDescription}`,
+          reason: `登记${repairRecord.repairType}: ${repairRecord.faultDescription}`,
           operator: repairRecord.technician,
           timestamp: new Date().toLocaleString('zh-CN', { hour12: false })
         });
+      } else if (isPm) {
+        equip.lastMaintenanceDate = req.body.faultDate || new Date().toISOString().split('T')[0];
       }
 
       // 同步写入统一派工工单池，实现手动报修与草料扫码报修同轨闭环
@@ -1004,7 +1637,7 @@ async function startServer() {
         reporterPhone: req.body.reporterPhone || '',
         reportTime: reportTimeStr,
         priority: req.body.priority || (repairTypeStr.includes('急') ? 'P1_CRITICAL' : 'P2_URGENT'),
-        workOrderType: 'emergency_breakdown',
+        workOrderType: isPm ? 'preventive_pm' : 'emergency_breakdown',
         faultDescription: repairRecord.faultDescription,
         status: isCompleted ? 'closed' : 'pending_dispatch',
         biomedicalGroup: determineBiomedicalGroup(equip.department, equip.name),
@@ -3076,17 +3709,38 @@ ${userQuestion}
     }
   });
 
-  // 17.6 将官方草料 RDS 数据库中的 1317 个真实活码 code_id 与全院设备技术台账进行精准关联绑定
+  const parseCaoliaoMediaUrls = (...fields: any[]): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const field of fields) {
+      if (!field) continue;
+      const parts = String(field)
+        .split(/[\s,;\n]+/)
+        .map(s => s.trim())
+        .filter(s => /^https?:\/\//i.test(s) || s.startsWith('/'));
+      for (const p of parts) {
+        if (!seen.has(p)) {
+          seen.add(p);
+          out.push(p);
+        }
+      }
+    }
+    return out;
+  };
+
+  // 17.6 将官方草料 RDS 数据库中的真实活码 code_id 与全院设备技术台账进行精准关联绑定（含注册证号/照片/说明书）
   app.post('/api/caoliao/sync-equipment-codes', async (req, res) => {
     try {
       const pool = getCaoliaoDbPool();
       const [rdsRows]: any = await pool.query(
-        'SELECT t.code_id, t.商品名称_2647281 as name, t.规格型号_2647282 as model, t.出厂编号_2647283 as sn, t.科室名称_2647288 as dept, t.科内编号_2907705 as kn, t.10425_3013307 as zc, b.url, b.码名称 as codeName FROM template_codeinfo_131886095 t LEFT JOIN base_codeinfo b ON t.code_id = b.code_id'
+        'SELECT t.code_id, t.商品名称_2647281 as name, t.规格型号_2647282 as model, t.出厂编号_2647283 as sn, t.科室名称_2647288 as dept, t.科内编号_2907705 as kn, t.10425_3013307 as zc, t.类别_2665649 as cat, t.生产企业名称_2647292 as mfr, t.注册证编号_2647293 as regNo, t.图片_2651798 as img, t.外观展示_2729422 as appImg, t.使用手册_2907249 as manualUrl, t.视频示教_2907250 as videoUrl, b.url, b.码名称 as codeName, b.目录 as dirName, b.模板名称 as tplName, b.状态 as qrStatus FROM template_codeinfo_131886095 t LEFT JOIN base_codeinfo b ON t.code_id = b.code_id'
       );
 
+      const byCodeId = new Map<string, any>();
       const byZc = new Map<string, any>();
       const bySn = new Map<string, any>();
       rdsRows.forEach((r: any) => {
+        if (r.code_id) byCodeId.set(String(r.code_id).trim(), r);
         if (r.zc) byZc.set(String(r.zc).trim(), r);
         if (r.sn) bySn.set(String(r.sn).trim().toLowerCase(), r);
       });
@@ -3103,17 +3757,35 @@ ${userQuestion}
       let matchedCount = 0;
       let repairSyncedCount = 0;
       equipmentStore = equipmentStore.map(equip => {
-        const match = (equip.id && byZc.get(String(equip.id).trim())) || 
+        const match = (equip.codeId && byCodeId.get(String(equip.codeId).trim())) ||
+                      (equip.id && byZc.get(String(equip.id).trim())) || 
                       (equip.sn && bySn.get(String(equip.sn).trim().toLowerCase()));
         
         let updated = equip;
         if (match) {
           matchedCount++;
+          const photos = parseCaoliaoMediaUrls(match.img, match.appImg);
+          const manuals = parseCaoliaoMediaUrls(match.manualUrl);
+          const videos = parseCaoliaoMediaUrls(match.videoUrl);
+          const regNoStr = String(match.regNo || '').trim();
+          const knStr = String(match.kn || '').trim();
+          const mfrStr = String(match.mfr || '').trim();
           updated = {
             ...equip,
             codeId: String(match.code_id),
             caoliaoUrl: match.url || equip.caoliaoUrl,
-            caoliaoCodeName: match.codeName || match.name || equip.caoliaoCodeName
+            caoliaoCodeName: match.codeName || match.name || equip.caoliaoCodeName,
+            caoliaoProductName: String(match.name || '').trim() || equip.caoliaoProductName,
+            caoliaoCategory: String(match.cat || '').trim() || equip.caoliaoCategory,
+            caoliaoDirectory: String(match.dirName || '').trim() || equip.caoliaoDirectory,
+            caoliaoTemplateName: String(match.tplName || '').trim() || equip.caoliaoTemplateName,
+            caoliaoStatus: String(match.qrStatus || '').trim() || equip.caoliaoStatus,
+            registrationNo: regNoStr || equip.registrationNo,
+            internalNo: equip.internalNo || knStr || undefined,
+            manufacturer: (equip.manufacturer && equip.manufacturer !== '-') ? equip.manufacturer : (mfrStr || equip.manufacturer),
+            caoliaoPhotos: photos.length > 0 ? photos : equip.caoliaoPhotos,
+            caoliaoManualUrls: manuals.length > 0 ? manuals : equip.caoliaoManualUrls,
+            caoliaoVideoUrls: videos.length > 0 ? videos : equip.caoliaoVideoUrls
           };
         }
 
@@ -3204,12 +3876,18 @@ ${userQuestion}
         name: e.name,
         model: e.model,
         department: e.department,
+        category: e.caoliaoCategory || e.category,
         sn: e.sn,
         internalNo: e.internalNo,
         status: e.status,
         codeId: e.codeId,
         caoliaoUrl: e.caoliaoUrl,
         caoliaoCodeName: e.caoliaoCodeName,
+        caoliaoProductName: e.caoliaoProductName,
+        registrationNo: e.registrationNo,
+        caoliaoPhotos: e.caoliaoPhotos,
+        caoliaoManualUrls: e.caoliaoManualUrls,
+        caoliaoLabelImageUrl: e.caoliaoLabelImageUrl,
         isLinked: !!(e.codeId && /^\d+$/.test(e.codeId)),
         repairCount: e.repairCount || 0
       }));
@@ -3217,8 +3895,11 @@ ${userQuestion}
       if (keyword) {
         filtered = filtered.filter(e => 
           (e.name && e.name.toLowerCase().includes(keyword)) ||
+          (e.caoliaoProductName && e.caoliaoProductName.toLowerCase().includes(keyword)) ||
+          (e.caoliaoCodeName && e.caoliaoCodeName.toLowerCase().includes(keyword)) ||
           (e.codeId && e.codeId.toLowerCase().includes(keyword)) ||
           (e.sn && e.sn.toLowerCase().includes(keyword)) ||
+          (e.registrationNo && e.registrationNo.toLowerCase().includes(keyword)) ||
           (e.department && e.department.toLowerCase().includes(keyword)) ||
           (e.id && e.id.toLowerCase().includes(keyword))
         );
@@ -3243,6 +3924,180 @@ ${userQuestion}
       });
     } catch (err: any) {
       console.error('[Caoliao Linked Equip Error]', err);
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 17.7.1 获取草料全量在册活码目录 (base_codeinfo 全部 1602+ 活码，含特种设备/灭菌器/电梯/射线/终端/医疗设备)
+  app.get('/api/caoliao/all-codes', async (req, res) => {
+    try {
+      const keyword = String(req.query.keyword || '').trim().toLowerCase();
+      const templateFilter = String(req.query.template || '').trim();
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const pageSize = Math.min(50, Math.max(5, parseInt(req.query.pageSize as string) || 15));
+
+      const equipByCodeId = new Map<string, any>();
+      equipmentStore.forEach(e => {
+        if (e.codeId) equipByCodeId.set(String(e.codeId).trim(), e);
+      });
+
+      if (DEMO_MODE || !DEFAULT_CAOLIAO_DB_CONFIG.host) {
+        let localRows = equipmentStore
+          .filter(e => e.codeId || e.caoliaoUrl)
+          .map(e => ({
+            codeId: e.codeId || `COD-${e.id}`,
+            codeName: e.caoliaoCodeName || `${e.department}-${e.name}`,
+            templateName: e.caoliaoTemplateName || '医疗设备',
+            directory: e.caoliaoDirectory || e.department,
+            url: e.caoliaoUrl || '',
+            status: e.caoliaoStatus || '正常',
+            productName: e.caoliaoProductName || e.name,
+            model: e.model,
+            sn: e.sn,
+            department: e.department,
+            category: e.caoliaoCategory || e.category,
+            registrationNo: e.registrationNo || '',
+            photos: e.caoliaoPhotos || [],
+            manuals: e.caoliaoManualUrls || [],
+            videos: e.caoliaoVideoUrls || [],
+            linkedEquipmentId: e.id,
+            labelImageUrl: e.caoliaoLabelImageUrl || ''
+          }));
+        if (templateFilter && templateFilter !== 'all') {
+          localRows = localRows.filter(r => r.templateName === templateFilter);
+        }
+        if (keyword) {
+          localRows = localRows.filter(r =>
+            [r.codeId, r.codeName, r.productName, r.model, r.sn, r.department, r.registrationNo, r.url]
+              .some(v => v && String(v).toLowerCase().includes(keyword))
+          );
+        }
+        const total = localRows.length;
+        const offset = (page - 1) * pageSize;
+        return res.json({
+          success: true,
+          source: 'local_fallback',
+          total,
+          templates: [{ name: '医疗设备', count: total }],
+          data: localRows.slice(offset, offset + pageSize),
+          pagination: { page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) }
+        });
+      }
+
+      const pool = getCaoliaoDbPool();
+      const whereClauses: string[] = [];
+      const params: any[] = [];
+      if (templateFilter && templateFilter !== 'all') {
+        whereClauses.push('b.模板名称 = ?');
+        params.push(templateFilter);
+      }
+      if (keyword) {
+        const kw = `%${keyword}%`;
+        whereClauses.push('(CAST(b.code_id AS CHAR) LIKE ? OR b.码名称 LIKE ? OR b.目录 LIKE ? OR b.url LIKE ? OR t.商品名称_2647281 LIKE ? OR t.规格型号_2647282 LIKE ? OR t.出厂编号_2647283 LIKE ? OR t.注册证编号_2647293 LIKE ? OR t.科室名称_2647288 LIKE ?)');
+        params.push(kw, kw, kw, kw, kw, kw, kw, kw, kw);
+      }
+      const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
+      const offset = (page - 1) * pageSize;
+
+      const [[rows], [countRows], [tplStats]]: any = await Promise.all([
+        pool.query(
+          `SELECT b.code_id, b.码名称 as codeName, b.模板名称 as templateName, b.目录 as directory, b.url, b.状态 as qrStatus,
+                  t.商品名称_2647281 as productName, t.规格型号_2647282 as model, t.出厂编号_2647283 as sn,
+                  t.科室名称_2647288 as dept, t.类别_2665649 as category, t.注册证编号_2647293 as regNo,
+                  t.生产企业名称_2647292 as manufacturer, t.10425_3013307 as zc, t.科内编号_2907705 as internalNo,
+                  t.图片_2651798 as img, t.外观展示_2729422 as appImg, t.使用手册_2907249 as manualUrl, t.视频示教_2907250 as videoUrl
+           FROM base_codeinfo b
+           LEFT JOIN template_codeinfo_131886095 t ON b.code_id = t.code_id
+           ${whereSql}
+           ORDER BY b.code_id DESC
+           LIMIT ? OFFSET ?`,
+          [...params, pageSize, offset]
+        ),
+        pool.query(
+          `SELECT COUNT(*) as total
+           FROM base_codeinfo b
+           LEFT JOIN template_codeinfo_131886095 t ON b.code_id = t.code_id
+           ${whereSql}`,
+          params
+        ),
+        pool.query(
+          `SELECT 模板名称 as name, COUNT(*) as count FROM base_codeinfo WHERE 模板名称 IS NOT NULL AND 模板名称 != '' GROUP BY 模板名称 ORDER BY count DESC`
+        )
+      ]);
+
+      const total = Number(countRows[0]?.total || 0);
+      const formatted = (rows || []).map((r: any) => {
+        const cId = String(r.code_id);
+        const linked = equipByCodeId.get(cId) || (r.zc ? equipmentStore.find(e => e.id === String(r.zc).trim()) : undefined);
+        const photos = parseCaoliaoMediaUrls(r.img, r.appImg);
+        const manuals = parseCaoliaoMediaUrls(r.manualUrl);
+        const videos = parseCaoliaoMediaUrls(r.videoUrl);
+        return {
+          codeId: cId,
+          codeName: r.codeName || '',
+          templateName: r.templateName || '未分类模板',
+          directory: r.directory || '全部活码',
+          url: r.url || '',
+          status: r.qrStatus || '正常',
+          productName: String(r.productName || '').trim() || linked?.name || r.codeName || '',
+          model: String(r.model || '').trim() || linked?.model || '',
+          sn: String(r.sn || '').trim() || linked?.sn || '',
+          department: String(r.dept || '').trim() || linked?.department || (r.codeName && String(r.codeName).includes('-') ? String(r.codeName).split('-')[0].trim() : ''),
+          category: String(r.category || '').trim() || linked?.category || r.templateName || '',
+          registrationNo: String(r.regNo || '').trim() || linked?.registrationNo || '',
+          manufacturer: String(r.manufacturer || '').trim() || linked?.manufacturer || '',
+          internalNo: String(r.internalNo || '').trim() || linked?.internalNo || '',
+          photos: photos.length > 0 ? photos : (linked?.caoliaoPhotos || []),
+          manuals: manuals.length > 0 ? manuals : (linked?.caoliaoManualUrls || []),
+          videos: videos.length > 0 ? videos : (linked?.caoliaoVideoUrls || []),
+          linkedEquipmentId: linked?.id || null,
+          labelImageUrl: linked?.caoliaoLabelImageUrl || ''
+        };
+      });
+
+      res.json({
+        success: true,
+        source: 'aliyun_rds',
+        total,
+        templates: (tplStats || []).map((t: any) => ({ name: t.name, count: Number(t.count || 0) })),
+        data: formatted,
+        pagination: {
+          page,
+          pageSize,
+          totalPages: Math.max(1, Math.ceil(total / pageSize))
+        }
+      });
+    } catch (err: any) {
+      console.error('[Caoliao All Codes Error]', err);
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 17.7.2 保存或清除单台设备的草料活码图片标识 (支持扫码上传识别原图存档)
+  app.post('/api/caoliao/equipment/:id/label-image', (req, res) => {
+    try {
+      const equipId = String(req.params.id || '').trim();
+      const { labelImageUrl, caoliaoUrl, codeId, registrationNo } = req.body || {};
+      const idx = equipmentStore.findIndex(e => e.id === equipId || (codeId && e.codeId === String(codeId)));
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: `未找到设备 [${equipId}]` });
+      }
+      const current = equipmentStore[idx];
+      const updated = {
+        ...current,
+        caoliaoLabelImageUrl: labelImageUrl === '' ? undefined : (labelImageUrl || current.caoliaoLabelImageUrl),
+        caoliaoUrl: caoliaoUrl || current.caoliaoUrl,
+        codeId: codeId ? String(codeId) : current.codeId,
+        registrationNo: registrationNo || current.registrationNo
+      };
+      equipmentStore[idx] = updated;
+      savePersistentEquipment(equipmentStore);
+      res.json({
+        success: true,
+        data: updated,
+        message: labelImageUrl === '' ? '已清除自定义活码图片标识' : '已成功关联并保存该设备的草料活码图片标识'
+      });
+    } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
   });
@@ -3481,26 +4336,504 @@ ${userQuestion}
     }
   }
 
-  function reconcileLogsAndWorkOrders() {
+  const CAOLIAO_MERGE_EXCLUSIONS_FILE = path.join(DATA_DIR, 'caoliao_merge_exclusions.json');
+
+  interface CaoliaoMergeExclusion {
+    primaryRecordNo: string;
+    followupRecordNo: string;
+    primaryWorkOrderId?: string;
+    splitAt: string;
+    splitBy: string;
+    reason?: string;
+  }
+
+  function loadCaoliaoMergeExclusions(): CaoliaoMergeExclusion[] {
+    try {
+      if (fs.existsSync(CAOLIAO_MERGE_EXCLUSIONS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CAOLIAO_MERGE_EXCLUSIONS_FILE, 'utf8'));
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      console.warn('[Caoliao Exclusions] Load error:', e);
+    }
+    return [];
+  }
+
+  let caoliaoMergeExclusions: CaoliaoMergeExclusion[] = loadCaoliaoMergeExclusions();
+
+  function saveCaoliaoMergeExclusions(list: CaoliaoMergeExclusion[]) {
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(CAOLIAO_MERGE_EXCLUSIONS_FILE, JSON.stringify(list.slice(-500), null, 2), 'utf8');
+    } catch (e) {
+      console.error('[Caoliao Exclusions] Save error:', e);
+    }
+  }
+
+  function normalizeCaoliaoRecNo(val: any): string {
+    return String(val || '').trim().toUpperCase();
+  }
+
+  function isCaoliaoPairExcluded(primaryKey: string, followupKey: string): boolean {
+    const p = normalizeCaoliaoRecNo(primaryKey);
+    const f = normalizeCaoliaoRecNo(followupKey);
+    if (!p || !f) return false;
+    return caoliaoMergeExclusions.some(
+      ex =>
+        (normalizeCaoliaoRecNo(ex.primaryRecordNo) === p || normalizeCaoliaoRecNo(ex.primaryWorkOrderId) === p) &&
+        normalizeCaoliaoRecNo(ex.followupRecordNo) === f
+    );
+  }
+
+  function collectSafeMediaUrls(...sources: any[]): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const pushUrl = (raw: any) => {
+      if (!raw) return;
+      if (Array.isArray(raw)) {
+        raw.forEach(pushUrl);
+        return;
+      }
+      for (const part of String(raw).split(',')) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith('/')) continue;
+        if (!seen.has(trimmed)) {
+          seen.add(trimmed);
+          out.push(trimmed);
+        }
+      }
+    };
+    sources.forEach(pushUrl);
+    return out;
+  }
+
+  function isCaoliaoMaintenanceLog(log: any): boolean {
+    if (!log) return false;
+    const raw = log.rawPayload || {};
+    return Boolean(
+      raw.isMaintenanceRecord ||
+      String(raw['表单名称'] || '').includes('维保') ||
+      String(log.endpoint || '').includes('table_d237') ||
+      String(log.source || '').includes('维保记录')
+    );
+  }
+
+  function isCaoliaoFaultRepairMaintenanceLog(log: any): boolean {
+    if (!isCaoliaoMaintenanceLog(log)) return false;
+    const raw = log.rawPayload || {};
+    const project = String(raw.maintenanceProject || raw['项目_2794514'] || '').trim();
+    const desc = String(log.faultDescription || raw['故障表现'] || raw.solutionDescription || '').trim();
+    const combined = `${project} ${desc}`;
+    if (/初效|中效|高效|HEPA|滤网更换|更换滤网/i.test(combined) && !/故障维修/.test(combined)) {
+      return false;
+    }
+    if (/故障维修|故障抢修|紧急维修|故障排除|故障处理|报修处置/.test(combined)) {
+      return true;
+    }
+    if (/巡检|预防性保养|定期保养|常规保养|日常保养|质控|计量|检定|校准|清洁|消毒/.test(project || desc)) {
+      return false;
+    }
+    return /维修|抢修|换件|修复/.test(project || desc);
+  }
+
+  function isCaoliaoMaintenanceResolved(logOrMeta: any): boolean {
+    const raw = logOrMeta?.rawPayload || logOrMeta || {};
+    const resultText = String(raw.maintenanceResult || raw['结果_2648791'] || logOrMeta?.maintenanceResult || '').trim();
+    const statusText = String(raw['当前状态'] || raw['处理进度'] || '').trim();
+    const descText = String(logOrMeta?.faultDescription || raw['故障表现'] || '').trim();
+    const probe = `${resultText} ${statusText} ${descText}`;
+    if (/待配件|等待配件|需外协|暂未修复|未修复|无法修复|停机待修|待报废|未解决/.test(resultText || probe)) {
+      return false;
+    }
+    return /完好待用|完好|正常运行|正常|已修复|已完成|合格|已解决/.test(resultText || statusText || descText);
+  }
+
+  function isOrderStandaloneMaintenance(order: any): boolean {
+    if (!order) return false;
+    if (Array.isArray(order.mergedFollowupRecords) && order.mergedFollowupRecords.length > 0) return false;
+    const recNo = normalizeCaoliaoRecNo(order.caoliaoRecordNo);
+    if (recNo) {
+      const log = caoliaoWebhookLogs.find(l => normalizeCaoliaoRecNo(l.recordNo) === recNo);
+      if (log) return isCaoliaoMaintenanceLog(log);
+    }
+    return Boolean(order.clinicalFeedback && String(order.clinicalFeedback).startsWith('维保结果：'));
+  }
+
+  function findMatchedEquipmentForRecord(equipmentId?: string | null, codeId?: string | null, sn?: string | null) {
+    return (
+      (equipmentId ? equipmentStore.find(e => e.id === equipmentId) : undefined) ||
+      (codeId ? equipmentStore.find(e => e.codeId && String(e.codeId).trim() === String(codeId).trim()) : undefined) ||
+      (sn ? equipmentStore.find(e => e.sn && e.sn.trim().toLowerCase() === String(sn).trim().toLowerCase()) : undefined)
+    );
+  }
+
+  function computeRealDowntimeHours(reportTime?: string, endTime?: string, fallback: number = 0.1): number {
+    const startMs = parseComparableTime(reportTime);
+    const endMs = parseComparableTime(endTime);
+    if (startMs > 0 && endMs > 0 && endMs >= startMs) {
+      return Math.max(0.1, Number(((endMs - startMs) / 3600000).toFixed(1)));
+    }
+    return fallback;
+  }
+
+  function dismissResolvedOrderAlert(recNo?: string) {
+    const norm = normalizeCaoliaoRecNo(recNo);
+    if (!norm) return;
+    try {
+      if (typeof caoliaoAlertState !== 'undefined' && caoliaoAlertState) {
+        if (!caoliaoAlertState.dismissedRecordNos.includes(norm)) {
+          caoliaoAlertState.dismissedRecordNos.push(norm);
+          saveCaoliaoAlertState(caoliaoAlertState);
+        }
+      }
+      if (typeof latestRepairAlert !== 'undefined' && latestRepairAlert && normalizeCaoliaoRecNo(latestRepairAlert.rawRecordNo) === norm) {
+        latestRepairAlert = { ...latestRepairAlert, isRead: true };
+      }
+    } catch {
+      // ignore during early boot before alert state init
+    }
+  }
+
+  function syncEquipmentRepairState(matchedEq: any, primaryOrder: any, absorbedFollowupRecNos: string[] = []): boolean {
+    if (!matchedEq) return false;
+    let dirty = false;
+    const absorbedSet = new Set(absorbedFollowupRecNos.map(normalizeCaoliaoRecNo).filter(Boolean));
+    const primaryRecNo = normalizeCaoliaoRecNo(primaryOrder?.caoliaoRecordNo);
+    const prevRecords: any[] = Array.isArray(matchedEq.repairRecords) ? matchedEq.repairRecords : [];
+
+    // 1. 移除已被吸收的维保单重复履历，并对同 recordNo 去重
+    const seenRecNos = new Set<string>();
+    const dedupedRecords: any[] = [];
+    for (const r of prevRecords) {
+      const rNo = normalizeCaoliaoRecNo(r.recordNo);
+      if (rNo && absorbedSet.has(rNo) && r.workOrderId !== primaryOrder?.id) {
+        dirty = true;
+        continue;
+      }
+      if (rNo && seenRecNos.has(rNo)) {
+        dirty = true;
+        continue;
+      }
+      if (rNo) seenRecNos.add(rNo);
+      dedupedRecords.push(r);
+    }
+
+    // 2. 将主工单合并后的闭环信息回写至对应设备维修履历条目
+    if (primaryOrder) {
+      const followups: string[] = Array.isArray(primaryOrder.followupCaoliaoRecordNos)
+        ? primaryOrder.followupCaoliaoRecordNos
+        : [];
+      const orderStatusLabel =
+        primaryOrder.status === 'closed'
+          ? '已完成'
+          : primaryOrder.status === 'waiting_parts'
+          ? '待配件'
+          : '处理中';
+      const completionDate =
+        primaryOrder.status === 'closed'
+          ? String(primaryOrder.acceptanceTime || primaryOrder.repairFinishedTime || '').slice(0, 10) || undefined
+          : undefined;
+      const mergedChainHint =
+        followups.length > 0 && primaryRecNo
+          ? `【草料闭环 ${primaryRecNo} → ${followups.join(' / ')}】`
+          : '';
+      const resolvedSolution = primaryOrder.repairAction || primaryOrder.solutionDescription || '';
+      const targetIdx = dedupedRecords.findIndex(
+        r =>
+          (primaryRecNo && normalizeCaoliaoRecNo(r.recordNo) === primaryRecNo) ||
+          r.workOrderId === primaryOrder.id ||
+          r.id === `REP-${primaryOrder.id}`
+      );
+      if (targetIdx >= 0) {
+        const cur = dedupedRecords[targetIdx];
+        const nextRec = {
+          ...cur,
+          workOrderId: primaryOrder.id,
+          recordNo: primaryOrder.caoliaoRecordNo || cur.recordNo,
+          followupRecordNos: followups.length > 0 ? followups : undefined,
+          status: orderStatusLabel,
+          completionDate,
+          technician: primaryOrder.assignedEngineerName
+            ? `${primaryOrder.assignedEngineerName}${followups.length > 0 ? ' (维保闭环)' : ''}`
+            : cur.technician,
+          resolution:
+            followups.length > 0
+              ? `${mergedChainHint}${resolvedSolution || cur.resolution || '现场维保修复完成'}${primaryOrder.totalDowntimeHours ? `（历时 ${primaryOrder.totalDowntimeHours}h）` : ''}`
+              : resolvedSolution || cur.resolution,
+          photoUrl: primaryOrder.photoUrl || cur.photoUrl,
+          photoUrls: Array.isArray(primaryOrder.photoUrls) && primaryOrder.photoUrls.length > 0 ? primaryOrder.photoUrls : cur.photoUrls,
+          acceptanceSignature: primaryOrder.acceptanceSignature || cur.acceptanceSignature,
+          downtimeHours: primaryOrder.totalDowntimeHours
+        };
+        if (JSON.stringify(cur) !== JSON.stringify(nextRec)) {
+          dedupedRecords[targetIdx] = nextRec;
+          dirty = true;
+        }
+      }
+    }
+
+    if (dedupedRecords.length !== prevRecords.length || dirty) {
+      matchedEq.repairRecords = dedupedRecords;
+      matchedEq.repairCount = dedupedRecords.length;
+      dirty = true;
+    } else if (matchedEq.repairCount !== dedupedRecords.length) {
+      matchedEq.repairCount = dedupedRecords.length;
+      dirty = true;
+    }
+
+    // 3. 根据当前是否存在未结故障工单/晚于本次结案的新未结故障记录，自动校准设备运行状态
+    const hasOpenOrdersOnEq = workOrdersStore.some(
+      o =>
+        (o.equipmentId === matchedEq.id || (matchedEq.codeId && o.caoliaoCodeId && String(o.caoliaoCodeId) === String(matchedEq.codeId))) &&
+        o.status !== 'closed' &&
+        o.status !== 'cancelled'
+    );
+    const primaryClosedMs =
+      primaryOrder?.status === 'closed'
+        ? parseComparableTime(primaryOrder.acceptanceTime || primaryOrder.repairFinishedTime || primaryOrder.reportTime)
+        : 0;
+    const hasNewerOpenRepairRecs = dedupedRecords.some(r => {
+      if (r.status === '已完成') return false;
+      if (primaryClosedMs > 0) {
+        const recMs = parseComparableTime(r.faultDate || r.completionDate);
+        // 晚于最新结案维保的未完成报修才阻断恢复正常（早期的历史孤立草料记录不阻断最新“完好待用”结论）
+        return recMs > primaryClosedMs;
+      }
+      return true;
+    });
+    if (!hasOpenOrdersOnEq && !hasNewerOpenRepairRecs && matchedEq.status === '故障待修') {
+      matchedEq.status = '正常运行';
+      matchedEq.lastFaultReason = undefined;
+      dirty = true;
+    } else if ((hasOpenOrdersOnEq || hasNewerOpenRepairRecs) && matchedEq.status === '正常运行') {
+      matchedEq.status = '故障待修';
+      dirty = true;
+    }
+
+    return dirty;
+  }
+
+  function applyCaoliaoFollowupMerge(
+    primaryOrder: any,
+    followupMeta: {
+      recordNo: string;
+      originalWorkOrderId: string;
+      recordId?: string;
+      codeId?: string;
+      maintenanceTime: string;
+      engineerName: string;
+      engineerPhone?: string;
+      maintenanceProject?: string;
+      faultDescription: string;
+      solutionDescription?: string;
+      maintenanceResult?: string;
+      photoUrl?: string;
+      photoUrls?: string[];
+      acceptanceSignature?: string;
+      isResolved: boolean;
+      originalWorkOrderSnapshot?: any;
+    },
+    options: { mode: 'auto' | 'manual'; operator?: string }
+  ): { merged: boolean; primaryOrder: any; equipDirty: boolean; logsDirty: boolean } {
+    const fRecNo = normalizeCaoliaoRecNo(followupMeta.recordNo);
+    const pRecNo = normalizeCaoliaoRecNo(primaryOrder.caoliaoRecordNo || primaryOrder.id);
+    if (!fRecNo || fRecNo === pRecNo) {
+      return { merged: false, primaryOrder, equipDirty: false, logsDirty: false };
+    }
+
+    const existingFollowupNos: string[] = Array.isArray(primaryOrder.followupCaoliaoRecordNos)
+      ? primaryOrder.followupCaoliaoRecordNos.map(normalizeCaoliaoRecNo)
+      : [];
+    const existingFollowupRecords: any[] = Array.isArray(primaryOrder.mergedFollowupRecords)
+      ? primaryOrder.mergedFollowupRecords
+      : [];
+
+    const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+    // 首次合并前保留主单快照，支持 100% 无损拆分撤销
+    if (!primaryOrder.preMergeStateSnapshot) {
+      primaryOrder.preMergeStateSnapshot = {
+        status: primaryOrder.status || 'pending_dispatch',
+        totalDowntimeHours: primaryOrder.totalDowntimeHours ?? 0.1,
+        isSlaResponseMet: Boolean(primaryOrder.isSlaResponseMet),
+        isSlaRepairMet: Boolean(primaryOrder.isSlaRepairMet),
+        assignedEngineerName: primaryOrder.assignedEngineerName,
+        repairAction: primaryOrder.repairAction,
+        solutionDescription: primaryOrder.solutionDescription,
+        repairFinishedTime: primaryOrder.repairFinishedTime,
+        acceptanceTime: primaryOrder.acceptanceTime,
+        acceptanceStaffName: primaryOrder.acceptanceStaffName,
+        acceptanceSignature: primaryOrder.acceptanceSignature,
+        clinicalFeedback: primaryOrder.clinicalFeedback
+      };
+    }
+
+    // 捕获可能存在的独立维保工单快照，随后从工单池移除重复单
+    const standaloneIdx = workOrdersStore.findIndex(
+      o =>
+        o.id !== primaryOrder.id &&
+        (o.id === followupMeta.originalWorkOrderId || normalizeCaoliaoRecNo(o.caoliaoRecordNo) === fRecNo)
+    );
+    const standaloneSnapshot =
+      followupMeta.originalWorkOrderSnapshot ||
+      (standaloneIdx >= 0 ? JSON.parse(JSON.stringify(workOrdersStore[standaloneIdx])) : undefined);
+
+    if (standaloneIdx >= 0) {
+      workOrdersStore.splice(standaloneIdx, 1);
+    }
+
+    const cleanFollowupPhotos = collectSafeMediaUrls(followupMeta.photoUrl, followupMeta.photoUrls);
+    const mergedPhotoUrls = collectSafeMediaUrls(primaryOrder.photoUrl, primaryOrder.photoUrls, cleanFollowupPhotos);
+    const downtimeHours = computeRealDowntimeHours(
+      primaryOrder.reportTime,
+      followupMeta.maintenanceTime,
+      primaryOrder.totalDowntimeHours || 0.1
+    );
+
+    const recordEntry = {
+      recordNo: fRecNo,
+      originalWorkOrderId: followupMeta.originalWorkOrderId || `WO-CL-${fRecNo}`,
+      recordId: followupMeta.recordId,
+      codeId: followupMeta.codeId || primaryOrder.caoliaoCodeId,
+      maintenanceTime: followupMeta.maintenanceTime,
+      engineerName: followupMeta.engineerName || '医工工程师',
+      engineerPhone: followupMeta.engineerPhone || '',
+      maintenanceProject: followupMeta.maintenanceProject || '故障维修',
+      faultDescription: followupMeta.faultDescription || '',
+      solutionDescription: followupMeta.solutionDescription || followupMeta.faultDescription || '',
+      maintenanceResult: followupMeta.maintenanceResult || (followupMeta.isResolved ? '完好待用' : '处理中'),
+      photoUrl: cleanFollowupPhotos[0] || '',
+      photoUrls: cleanFollowupPhotos,
+      acceptanceSignature: followupMeta.acceptanceSignature || '',
+      mergedAt: nowStr,
+      mergeMode: options.mode,
+      mergedBy: options.operator || (options.mode === 'auto' ? '系统智能归并引擎' : '医工调度管理员'),
+      originalWorkOrderSnapshot: standaloneSnapshot
+    };
+
+    if (!existingFollowupNos.includes(fRecNo)) {
+      primaryOrder.followupCaoliaoRecordNos = [...existingFollowupNos, fRecNo];
+    }
+    const existingRecIdx = existingFollowupRecords.findIndex(r => normalizeCaoliaoRecNo(r.recordNo) === fRecNo);
+    if (existingRecIdx >= 0) {
+      primaryOrder.mergedFollowupRecords = existingFollowupRecords.map((r, i) =>
+        i === existingRecIdx ? { ...r, ...recordEntry, originalWorkOrderSnapshot: r.originalWorkOrderSnapshot || standaloneSnapshot } : r
+      );
+    } else {
+      primaryOrder.mergedFollowupRecords = [...existingFollowupRecords, recordEntry];
+    }
+
+    primaryOrder.photoUrls = mergedPhotoUrls;
+    if (!primaryOrder.photoUrl && mergedPhotoUrls.length > 0) {
+      primaryOrder.photoUrl = mergedPhotoUrls[0];
+    }
+    if (followupMeta.engineerName) {
+      primaryOrder.assignedEngineerName = followupMeta.engineerName;
+    }
+    if (followupMeta.engineerPhone && !primaryOrder.assignedEngineerPhone) {
+      primaryOrder.assignedEngineerPhone = followupMeta.engineerPhone;
+    }
+    const cleanSolution = followupMeta.solutionDescription || followupMeta.faultDescription || '';
+    if (cleanSolution) {
+      primaryOrder.solutionDescription = cleanSolution;
+      primaryOrder.repairAction = cleanSolution;
+    }
+    if (followupMeta.acceptanceSignature) {
+      primaryOrder.acceptanceSignature = followupMeta.acceptanceSignature;
+      primaryOrder.acceptanceStaffName = '科室现场电子签字确认';
+    }
+    if (followupMeta.maintenanceResult) {
+      primaryOrder.clinicalFeedback = `维保结果：${followupMeta.maintenanceResult}（草料维保单 ${fRecNo} 自动关联）`;
+    }
+
+    primaryOrder.totalDowntimeHours = downtimeHours;
+    const slaLimit = primaryOrder.slaRepairLimitHours || 24;
+
+    if (followupMeta.isResolved) {
+      primaryOrder.status = 'closed';
+      primaryOrder.repairFinishedTime = followupMeta.maintenanceTime.slice(0, 16);
+      primaryOrder.acceptanceTime = followupMeta.maintenanceTime.slice(0, 16);
+      primaryOrder.isSlaResponseMet = true;
+      primaryOrder.isSlaRepairMet = downtimeHours <= slaLimit;
+      dismissResolvedOrderAlert(primaryOrder.caoliaoRecordNo);
+    } else {
+      const resStr = String(followupMeta.maintenanceResult || followupMeta.faultDescription || '');
+      if (/待配件|等待配件|备件/.test(resStr)) {
+        primaryOrder.status = 'waiting_parts';
+      } else if (primaryOrder.status === 'pending_dispatch' || primaryOrder.status === 'pre_dispatched') {
+        primaryOrder.status = 'arrived_inspecting';
+      }
+      primaryOrder.isSlaResponseMet = true;
+      primaryOrder.isSlaRepairMet = downtimeHours <= slaLimit;
+    }
+
+    // 回写草料同步审计日志的归并去向
+    let logsDirty = false;
+    const logIdx = caoliaoWebhookLogs.findIndex(l => normalizeCaoliaoRecNo(l.recordNo) === fRecNo);
+    if (logIdx >= 0) {
+      const targetLog = caoliaoWebhookLogs[logIdx];
+      if (
+        targetLog.mergedIntoWorkOrderId !== primaryOrder.id ||
+        targetLog.mergedIntoRecordNo !== (primaryOrder.caoliaoRecordNo || primaryOrder.id) ||
+        targetLog.mergeMode !== options.mode
+      ) {
+        caoliaoWebhookLogs[logIdx] = {
+          ...targetLog,
+          mergedIntoWorkOrderId: primaryOrder.id,
+          mergedIntoRecordNo: primaryOrder.caoliaoRecordNo || primaryOrder.id,
+          mergeMode: options.mode,
+          mergedAt: nowStr
+        };
+        logsDirty = true;
+      }
+    }
+
+    const matchedEq = findMatchedEquipmentForRecord(
+      primaryOrder.equipmentId,
+      primaryOrder.caoliaoCodeId || followupMeta.codeId,
+      primaryOrder.equipmentSn
+    );
+    const equipDirty = syncEquipmentRepairState(matchedEq, primaryOrder, primaryOrder.followupCaoliaoRecordNos || []);
+
+    return { merged: true, primaryOrder, equipDirty, logsDirty };
+  }
+
+  function reconcileLogsAndWorkOrders(): {
+    mergedPairs: Array<{ primaryWorkOrderId: string; primaryRecordNo: string; followupRecordNo: string; equipmentName: string; downtimeHours: number }>;
+    ordersDirty: boolean;
+    equipDirty: boolean;
+    logsDirty: boolean;
+  } {
     let ordersDirty = false;
     let equipDirty = false;
+    let logsDirty = false;
+    const mergedPairs: Array<{ primaryWorkOrderId: string; primaryRecordNo: string; followupRecordNo: string; equipmentName: string; downtimeHours: number }> = [];
 
-    // 1. 将草料审计日志全量与派工单池、设备维修履历幂等对账（解决已有日志但工单或台账缺失）
-    for (const log of caoliaoWebhookLogs) {
-      const recNo = String(log.recordNo || '').trim();
+    // 按时间升序处理草料日志，确保先建立临床报修主单（如 L12282），再处理后续故障维修维保单（如 L12286）
+    const chronologicalLogs = [...caoliaoWebhookLogs].sort((a, b) => {
+      const tA = parseComparableTime(a.rawPayload?.create_time || a.timestamp);
+      const tB = parseComparableTime(b.rawPayload?.create_time || b.timestamp);
+      if (tA !== tB) return tA - tB;
+      const nA = parseInt(String(a.recordNo || '').replace(/\D/g, ''), 10) || 0;
+      const nB = parseInt(String(b.recordNo || '').replace(/\D/g, ''), 10) || 0;
+      return nA - nB;
+    });
+
+    // 1. 将草料审计日志全量与派工单池、设备维修履历幂等对账，并自动合并同设备故障维修后续记录
+    for (const log of chronologicalLogs) {
+      const recNo = normalizeCaoliaoRecNo(log.recordNo);
       const fallbackWoId = recNo && /^L\d+$/i.test(recNo)
-        ? `WO-CL-${recNo.toUpperCase()}`
+        ? `WO-CL-${recNo}`
         : `WO-CL-${String(log.id || '').replace(/\D/g, '').slice(-6) || 'AUTO'}`;
       const woId = log.createdWorkOrderId || fallbackWoId;
 
-      const matchedEq =
-        (log.matchedEquipmentId ? equipmentStore.find(e => e.id === log.matchedEquipmentId) : undefined) ||
-        (log.codeId ? equipmentStore.find(e => e.codeId && String(e.codeId).trim() === String(log.codeId).trim()) : undefined) ||
-        (log.sn ? equipmentStore.find(e => e.sn && e.sn.trim().toLowerCase() === String(log.sn).trim().toLowerCase()) : undefined);
+      const matchedEq = findMatchedEquipmentForRecord(log.matchedEquipmentId, log.codeId, log.sn);
 
       const safeLogDept = log.department && !/^https?:\/\//i.test(String(log.department)) ? log.department : '';
       if (log.department && /^https?:\/\//i.test(String(log.department))) {
         log.department = matchedEq?.department || log.matchedDepartment || (log.codeName?.includes('-') ? log.codeName.split('-')[0].trim() : '未识别科室');
+        logsDirty = true;
       }
       const dept = matchedEq?.department || (log.matchedDepartment && !/^https?:\/\//i.test(String(log.matchedDepartment)) ? log.matchedDepartment : '') || safeLogDept || '功能检查科';
       const eqName = matchedEq?.name || log.matchedEquipmentName || log.codeName || '医疗设备';
@@ -3508,12 +4841,109 @@ ${userQuestion}
       const reportTimeStr = log.rawPayload?.create_time
         ? String(log.rawPayload.create_time).replace('T', ' ').slice(0, 16)
         : (log.timestamp ? String(log.timestamp).replace('T', ' ').slice(0, 16) : new Date().toISOString().replace('T', ' ').slice(0, 16));
-      const isMaintenanceLog = Boolean(log.rawPayload?.isMaintenanceRecord || String(log.rawPayload?.['表单名称'] || '').includes('维保'));
-      const isCompletedInLog = log.rawPayload?.['当前状态'] === '已完成' || log.rawPayload?.['处理进度'] === '已完成';
-      const cleanPhotoUrl = String(log.photoUrl || '').split(',')[0].trim();
+      const isMaintenanceLog = isCaoliaoMaintenanceLog(log);
+      const isFaultRepairMaint = isCaoliaoFaultRepairMaintenanceLog(log);
+      const isCompletedInLog = isMaintenanceLog
+        ? isCaoliaoMaintenanceResolved(log)
+        : (log.rawPayload?.['当前状态'] === '已完成' || log.rawPayload?.['处理进度'] === '已完成');
+      const cleanPhotoUrls = collectSafeMediaUrls(log.photoUrl, log.rawPayload?.photoUrls, log.rawPayload?.['图片']);
+      const cleanPhotoUrl = cleanPhotoUrls[0] || '';
+
+      // 1a. 如果该维保单已被合并到某张主报修工单中，则保持幂等（确保不重生独立工单、同步日志标记和设备履历去重）
+      if (recNo) {
+        const alreadyMergedHost = workOrdersStore.find(
+          o => Array.isArray(o.followupCaoliaoRecordNos) && o.followupCaoliaoRecordNos.map(normalizeCaoliaoRecNo).includes(recNo)
+        );
+        if (alreadyMergedHost) {
+          const orphanIdx = workOrdersStore.findIndex(
+            o => o.id !== alreadyMergedHost.id && (o.id === woId || normalizeCaoliaoRecNo(o.caoliaoRecordNo) === recNo)
+          );
+          if (orphanIdx >= 0) {
+            workOrdersStore.splice(orphanIdx, 1);
+            ordersDirty = true;
+          }
+          if (log.mergedIntoWorkOrderId !== alreadyMergedHost.id || log.mergedIntoRecordNo !== (alreadyMergedHost.caoliaoRecordNo || alreadyMergedHost.id)) {
+            log.mergedIntoWorkOrderId = alreadyMergedHost.id;
+            log.mergedIntoRecordNo = alreadyMergedHost.caoliaoRecordNo || alreadyMergedHost.id;
+            log.mergeMode = log.mergeMode || 'auto';
+            logsDirty = true;
+          }
+          if (matchedEq && syncEquipmentRepairState(matchedEq, alreadyMergedHost, alreadyMergedHost.followupCaoliaoRecordNos || [])) {
+            equipDirty = true;
+          }
+          continue;
+        }
+      }
+
+      // 1b. 若当前记录为「故障维修类」维保记录，按规则自动匹配同设备在维保时间之前最近的未结案故障报修单（不限时间窗口，遵守人工拆分豁免列表）
+      if (isFaultRepairMaint && recNo) {
+        const maintMs = parseComparableTime(log.rawPayload?.create_time || log.timestamp || reportTimeStr);
+        const candidates = workOrdersStore.filter(o => {
+          if (!o || o.id === woId || normalizeCaoliaoRecNo(o.caoliaoRecordNo) === recNo) return false;
+          if (o.status === 'closed' || o.status === 'cancelled') return false;
+          if (isOrderStandaloneMaintenance(o)) return false;
+
+          const sameEquipById = Boolean(matchedEq && o.equipmentId && String(o.equipmentId) === String(matchedEq.id));
+          const sameEquipByCode = Boolean(log.codeId && o.caoliaoCodeId && String(o.caoliaoCodeId).trim() === String(log.codeId).trim());
+          const sameEquipBySn = Boolean(
+            (matchedEq?.sn || log.sn) &&
+            o.equipmentSn &&
+            String(o.equipmentSn).trim().toLowerCase() === String(matchedEq?.sn || log.sn).trim().toLowerCase()
+          );
+          if (!sameEquipById && !sameEquipByCode && !sameEquipBySn) return false;
+
+          const reportMs = parseComparableTime(o.reportTime);
+          if (maintMs > 0 && reportMs > 0 && reportMs > maintMs) return false;
+
+          if (isCaoliaoPairExcluded(o.caoliaoRecordNo || o.id, recNo)) return false;
+          return true;
+        });
+
+        if (candidates.length > 0) {
+          // 匹配最近一条未结故障报修单
+          candidates.sort((a, b) => parseComparableTime(b.reportTime) - parseComparableTime(a.reportTime));
+          const targetPrimary = candidates[0];
+          const mergeRes = applyCaoliaoFollowupMerge(
+            targetPrimary,
+            {
+              recordNo: recNo,
+              originalWorkOrderId: woId,
+              recordId: log.rawPayload?.record_id ? String(log.rawPayload.record_id) : undefined,
+              codeId: log.codeId || matchedEq?.codeId || '',
+              maintenanceTime: log.rawPayload?.create_time
+                ? String(log.rawPayload.create_time).replace('T', ' ').slice(0, 19)
+                : (log.timestamp ? String(log.timestamp).replace('T', ' ').slice(0, 19) : reportTimeStr),
+              engineerName: log.reporterName || '医工工程师',
+              engineerPhone: log.reporterPhone || '',
+              maintenanceProject: log.rawPayload?.maintenanceProject || '故障维修',
+              faultDescription: log.faultDescription || '',
+              solutionDescription: log.rawPayload?.solutionDescription || log.faultDescription || '',
+              maintenanceResult: log.rawPayload?.maintenanceResult || (isCompletedInLog ? '完好待用' : '处理中'),
+              photoUrl: cleanPhotoUrl,
+              photoUrls: cleanPhotoUrls,
+              acceptanceSignature: log.rawPayload?.acceptanceSignature || log.rawPayload?.['科室签字_3473415'] || '',
+              isResolved: isCompletedInLog
+            },
+            { mode: 'auto' }
+          );
+          if (mergeRes.merged) {
+            ordersDirty = true;
+            if (mergeRes.equipDirty) equipDirty = true;
+            if (mergeRes.logsDirty) logsDirty = true;
+            mergedPairs.push({
+              primaryWorkOrderId: targetPrimary.id,
+              primaryRecordNo: targetPrimary.caoliaoRecordNo || targetPrimary.id,
+              followupRecordNo: recNo,
+              equipmentName: targetPrimary.equipmentName,
+              downtimeHours: targetPrimary.totalDowntimeHours
+            });
+            continue;
+          }
+        }
+      }
 
       const existingOrderIdx = workOrdersStore.findIndex(
-        o => o.id === woId || (recNo && o.caoliaoRecordNo === recNo)
+        o => o.id === woId || (recNo && normalizeCaoliaoRecNo(o.caoliaoRecordNo) === recNo)
       );
 
       if (existingOrderIdx < 0) {
@@ -3548,13 +4978,14 @@ ${userQuestion}
           caoliaoRecordNo: recNo,
           caoliaoCodeId: log.codeId || matchedEq?.codeId || '',
           photoUrl: cleanPhotoUrl,
+          photoUrls: cleanPhotoUrls,
           partsReplaced: [],
           totalRepairCost: 0,
           totalDowntimeHours: 0.2,
           slaResponseLimitMinutes: log.urgency === 'P1' ? 15 : log.urgency === 'P2' ? 30 : 120,
           slaRepairLimitHours: log.urgency === 'P1' ? 2 : log.urgency === 'P2' ? 4 : 24,
-          isSlaResponseMet: false,
-          isSlaRepairMet: false
+          isSlaResponseMet: isCompletedInLog,
+          isSlaRepairMet: isCompletedInLog
         });
         ordersDirty = true;
       } else if (matchedEq) {
@@ -3578,20 +5009,22 @@ ${userQuestion}
             department: matchedEq.department || (!hasUrlDept ? existingOrder.department : dept),
             location: matchedEq.location || `${matchedEq.department || dept} 诊疗室`,
             caoliaoCodeId: matchedEq.codeId || existingOrder.caoliaoCodeId || log.codeId,
-            photoUrl: cleanPhotoUrl || existingOrder.photoUrl
+            photoUrl: cleanPhotoUrl || existingOrder.photoUrl,
+            photoUrls: collectSafeMediaUrls(existingOrder.photoUrl, existingOrder.photoUrls, cleanPhotoUrls)
           };
           ordersDirty = true;
         }
       }
 
-      const activeOrder = workOrdersStore.find(o => o.id === woId || (recNo && o.caoliaoRecordNo === recNo));
+      const activeOrder = workOrdersStore.find(o => o.id === woId || (recNo && normalizeCaoliaoRecNo(o.caoliaoRecordNo) === recNo));
       const orderClosed = activeOrder?.status === 'closed' || isCompletedInLog;
 
       if (matchedEq) {
         const repList = Array.isArray(matchedEq.repairRecords) ? matchedEq.repairRecords : [];
         const hasRepair = repList.some(
           (r: any) =>
-            (recNo && r.recordNo === recNo) ||
+            (recNo && normalizeCaoliaoRecNo(r.recordNo) === recNo) ||
+            (recNo && Array.isArray(r.followupRecordNos) && r.followupRecordNos.map(normalizeCaoliaoRecNo).includes(recNo)) ||
             r.workOrderId === woId ||
             r.id === `REP-${woId}` ||
             (log.rawPayload?.record_id && r.id === `REP-CL-${log.rawPayload.record_id}`)
@@ -3624,6 +5057,7 @@ ${userQuestion}
             codeId: log.codeId || matchedEq.codeId,
             recordNo: recNo,
             photoUrl: cleanPhotoUrl,
+            photoUrls: cleanPhotoUrls,
             source: 'caoliao',
             workOrderId: woId
           };
@@ -3632,9 +5066,7 @@ ${userQuestion}
           equipDirty = true;
         }
 
-        if (!orderClosed && matchedEq.status === '正常运行') {
-          matchedEq.status = '故障待修';
-          matchedEq.lastFaultReason = log.faultDescription || matchedEq.lastFaultReason;
+        if (activeOrder && syncEquipmentRepairState(matchedEq, activeOrder, activeOrder.followupCaoliaoRecordNos || [])) {
           equipDirty = true;
         }
       }
@@ -3689,6 +5121,10 @@ ${userQuestion}
     if (equipDirty) {
       savePersistentEquipment(equipmentStore);
     }
+    if (logsDirty) {
+      saveCaoliaoWebhookLogs(caoliaoWebhookLogs);
+    }
+    return { mergedPairs, ordersDirty, equipDirty, logsDirty };
   }
 
   // 最新报修弹出消息广播对象 (供监控大盘实时轮询与消息弹出)
@@ -3794,13 +5230,61 @@ ${userQuestion}
       { excludeKeys: ['签字', '签名', 'signature', '照片', '图片', 'photo', 'image', 'img', 'feedback'], rejectUrl: true }
     );
     const rawPhotoVal = findVal(
-      ['图片', '维修详情照片', '照片', '现场照片', 'photo', 'image', 'img'],
+      ['更换后照片', '更换照片', '滤网照片', '图片', '维修详情照片', '照片', '现场照片', 'photo', 'image', 'img'],
       '',
-      { excludeKeys: ['签字', '签名', 'signature'] }
+      { excludeKeys: ['签字', '签名', 'signature', '更换前', '换前'] }
     );
     const photoUrl = rawPhotoVal ? rawPhotoVal.split(',').map((s: string) => s.trim()).filter(Boolean)[0] || '' : '';
 
-    return { event, codeId, codeName, subcode, recordNo, faultDesc, reporterName, reporterPhone, sn, dept, photoUrl, rawFlat: fieldMap };
+    const rawBeforePhotoVal = findVal(
+      ['更换前照片', '换前照片', '拆前照片'],
+      '',
+      { excludeKeys: ['签字', '签名', 'signature'] }
+    );
+    const beforePhotoUrl = rawBeforePhotoVal ? rawBeforePhotoVal.split(',').map((s: string) => s.trim()).filter(Boolean)[0] || '' : '';
+
+    const formTitle = String(candidate?.form_name || root?.form_name || fieldMap['表单名称'] || '');
+    const laminarStageText = findVal(
+      ['更换滤网级别', '滤网级别', '更换级别', '过滤器级别', '滤网类型', '维护项目', '更换内容'],
+      '',
+      { rejectUrl: true }
+    );
+    const laminarReplacedDateRaw = findVal(
+      ['更换日期', '更换时间', '维保日期'],
+      '',
+      { rejectUrl: true }
+    );
+    const laminarPaRaw = findVal(
+      ['压差', '压差Pa', '实测压差', '压差读数'],
+      '',
+      { rejectUrl: true }
+    );
+    const laminarBatchModel = findVal(
+      ['滤网批次', '耗材规格', '滤网型号', '批次'],
+      '',
+      { rejectUrl: true }
+    );
+
+    return {
+      event,
+      codeId,
+      codeName,
+      subcode,
+      recordNo,
+      faultDesc,
+      reporterName,
+      reporterPhone,
+      sn,
+      dept,
+      photoUrl,
+      beforePhotoUrl,
+      formTitle,
+      laminarStageText,
+      laminarReplacedDateRaw,
+      laminarPaRaw,
+      laminarBatchModel,
+      rawFlat: fieldMap
+    };
   }
 
   // 核心函数：处理从草料二维码发来的报修/维保请求，解析并自动转化为闭环工单与设备履历
@@ -3822,8 +5306,8 @@ ${userQuestion}
     const sn = extracted.sn;
     const dept = extracted.dept;
     const photoUrl = extracted.photoUrl;
-    const isMaintenancePayload = Boolean(payload?.isMaintenanceRecord || String(payload?.['表单名称'] || '').includes('维保'));
-    const isCompletedPayload = payload?.['当前状态'] === '已完成' || payload?.['处理进度'] === '已完成';
+    const isMaintenancePayloadRaw = Boolean(payload?.isMaintenanceRecord || String(payload?.['表单名称'] || extracted.formTitle || '').includes('维保'));
+    const isCompletedPayloadRaw = payload?.['当前状态'] === '已完成' || payload?.['处理进度'] === '已完成';
 
     // 1. 在全院设备技术台账中执行精准关联匹配
     let matchedEquip: MedicalEquipment | null = null;
@@ -3920,6 +5404,27 @@ ${userQuestion}
       }
     }
 
+    // 检测是否为【手术室层流净化过滤器更换】扫码提交（初效/中效/高效滤网）
+    const combinedSignalText = `${extracted.formTitle} ${extracted.laminarStageText} ${codeName} ${faultDesc}`;
+    const hasFilterKeywords = /层流|滤网|过滤器|初效|中效|高效|HEPA|G4|F8|H13|H14/i.test(combinedSignalText);
+    const hasExplicitFaultKeywords = /故障|报错|停机|异响|漏水|跳闸|坏了|无法启动/.test(faultDesc);
+    const isLaminarFilterPayload =
+      Boolean(extracted.laminarStageText) ||
+      /过滤器更换|滤网更换|更换滤网|层流.*(更换|巡检|保养)/.test(combinedSignalText) ||
+      (Boolean(matchedEquip?.laminarFilterConfig) && hasFilterKeywords && !hasExplicitFaultKeywords);
+
+    const parsedStages: LaminarFilterStageKey[] = [];
+    if (isLaminarFilterPayload) {
+      const stageSrc = `${extracted.laminarStageText} ${faultDesc} ${extracted.formTitle}`;
+      if (/初效|G4|coarse/i.test(stageSrc)) parsedStages.push('coarse');
+      if (/中效|F8|medium/i.test(stageSrc)) parsedStages.push('medium');
+      if (/高效|H13|H14|HEPA|hepa/i.test(stageSrc)) parsedStages.push('hepa');
+      if (parsedStages.length === 0) parsedStages.push('coarse');
+    }
+
+    const isMaintenancePayload = isMaintenancePayloadRaw || isLaminarFilterPayload;
+    const isCompletedPayload = isCompletedPayloadRaw || isLaminarFilterPayload;
+
     const isMatchSuccess = Boolean(matchedEquip);
     const parseStatus = isMatchSuccess ? 'success' : 'device_not_found';
     const errorMessage = isMatchSuccess 
@@ -3943,60 +5448,124 @@ ${userQuestion}
       (recordNo && /^L\d+$/i.test(recordNo) ? `WO-CL-${recordNo.toUpperCase()}` : `WO-CL-${Date.now().toString().slice(-6)}`);
     const today = new Date().toISOString().split('T')[0];
 
-    // 如果匹配到了真实设备，按是否已闭环更新设备状态并在未重复时注入 repairRecords 履历
+    let effectiveFaultDesc = faultDesc;
+    let laminarNextSummary = '';
+
+    // 如果匹配到了真实设备，按是否层流换网 / 是否已闭环更新设备状态并写入履历
     if (matchedEquip) {
-      const alreadyHasRepair = (matchedEquip.repairRecords || []).some(
-        (r: any) =>
-          (recordNo && r.recordNo === recordNo) ||
-          r.id === `REP-${workOrderNumber}` ||
-          (payload?.record_id && r.id === `REP-CL-${payload.record_id}`)
-      );
+      if (isLaminarFilterPayload) {
+        const alreadySyncedLaminar = (matchedEquip.laminarFilterRecords || []).some(
+          (r: any) => recordNo && r.caoliaoRecordNo === recordNo
+        );
+        const replacedDateMatch = extracted.laminarReplacedDateRaw.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}/);
+        const createDateMatch = payload?.create_time ? String(payload.create_time).match(/\d{4}-\d{2}-\d{2}/) : null;
+        const normalizedReplacedDate = replacedDateMatch
+          ? replacedDateMatch[0].replace(/\//g, '-')
+          : createDateMatch
+          ? createDateMatch[0]
+          : today;
+        const parsedPaNum = extracted.laminarPaRaw
+          ? Number(String(extracted.laminarPaRaw).replace(/[^\d.]/g, ''))
+          : undefined;
+        const stageLabelsText = parsedStages
+          .map(s => (s === 'coarse' ? '初效(G4)' : s === 'medium' ? '中效(F8)' : '高效(HEPA)'))
+          .join('+');
+        effectiveFaultDesc = `层流滤网更换：${stageLabelsText}${parsedPaNum ? ` · 压差 ${parsedPaNum}Pa` : ''}`;
 
-      if (!alreadyHasRepair) {
-        const newRepair: any = {
-          id: payload?.record_id ? `REP-CL-${payload.record_id}` : `REP-${workOrderNumber}`,
-          equipmentId: matchedEquip.id,
-          equipmentName: matchedEquip.name,
-          equipmentSn: matchedEquip.sn || sn || 'SN-CAOLIAO',
-          faultDate: (payload?.create_time ? String(payload.create_time).replace('T', ' ').slice(0, 19) : '') || today,
-          repairType: isMaintenancePayload ? '草料二维码维保记录' : '草料二维码扫码报修',
-          faultDescription: `【草料单号 ${recordNo}】${faultDesc} (填报人: ${reporterName} 电话: ${reporterPhone || '未留'})`,
-          technician: reporterName ? `${reporterName} (手机: ${reporterPhone || '未留'})` : '待派工分配',
-          cost: 0,
-          partsReplaced: isMaintenancePayload ? '现场维保' : '待检',
-          resolution: isMaintenancePayload
-            ? (payload?.solutionDescription || faultDesc)
-            : `草料二维码实时同步建单 (工单号: ${workOrderNumber})，等待医工派工响应。`,
-          status: isCompletedPayload ? '已完成' : '处理中',
-          completionDate: isCompletedPayload
-            ? ((payload?.create_time ? String(payload.create_time).replace('T', ' ').slice(0, 10) : '') || today)
-            : undefined,
-          department: matchedEquip.department,
-          reporterName,
-          reporterPhone,
-          codeId: codeId || matchedEquip.codeId,
-          recordNo,
-          photoUrl: photoUrl || '',
-          source: 'caoliao',
-          workOrderId: workOrderNumber
-        };
+        if (!alreadySyncedLaminar) {
+          const { updatedEquipment, newRecord } = applyLaminarFilterReplacement(matchedEquip, {
+            stages: parsedStages,
+            replacedDate: normalizedReplacedDate,
+            operatorName: reporterName,
+            operatorPhone: reporterPhone,
+            filterBatchModel: extracted.laminarBatchModel || `${stageLabelsText} 洁净滤网`,
+            differentialPressurePa: Number.isFinite(parsedPaNum) ? parsedPaNum : undefined,
+            photoUrl: photoUrl || '',
+            beforePhotoUrl: extracted.beforePhotoUrl || undefined,
+            source: 'caoliao_qr',
+            caoliaoRecordNo: recordNo,
+            notes: faultDesc && faultDesc !== '设备运行异常，扫码报修' ? faultDesc : `草料扫码上传更换照片并自动更新 ${stageLabelsText} 下次到期日`
+          });
+          const coverageMap = buildUnitCoverageMap(equipmentStore, laminarRoomsStore);
+          const affectedRooms = coverageMap.get(updatedEquipment.id)?.servedRooms || [];
+          const affectedHint = affectedRooms.length > 0
+            ? `；同步更新关联手术室：${affectedRooms.map(r => r.roomName).join('、')}`
+            : '';
 
-        matchedEquip.repairRecords = [newRepair, ...(matchedEquip.repairRecords || [])];
-      }
-
-      if (!isCompletedPayload) {
-        matchedEquip.status = '故障待修';
-        matchedEquip.lastFaultReason = faultDesc;
-      } else {
-        const hasOtherOpenRepairs = (matchedEquip.repairRecords || []).some((r: any) => r.status !== '已完成');
-        if (!hasOtherOpenRepairs && (matchedEquip.status === '维护保养中' || matchedEquip.status === '故障待修')) {
-          matchedEquip.status = '正常运行';
-          matchedEquip.lastFaultReason = undefined;
+          updatedEquipment.statusLogs = [
+            {
+              id: `LOG-CL-LF-${Date.now()}`,
+              equipmentId: updatedEquipment.id,
+              oldStatus: matchedEquip.status,
+              newStatus: updatedEquipment.status,
+              reason: `草料扫码接收层流滤网更换(${stageLabelsText})，自动重算周期：${newRecord.nextDueSummary}${affectedHint}`,
+              operator: reporterName,
+              timestamp: new Date().toLocaleString('zh-CN', { hour12: false })
+            },
+            ...(updatedEquipment.statusLogs || [])
+          ];
+          const eqIdx = equipmentStore.findIndex(e => e.id === matchedEquip!.id);
+          if (eqIdx >= 0) {
+            equipmentStore[eqIdx] = updatedEquipment;
+            matchedEquip = updatedEquipment;
+          }
+          laminarNextSummary = `${newRecord.nextDueSummary}${affectedHint}`;
+          savePersistentEquipment(equipmentStore);
         }
-      }
-      matchedEquip.repairCount = (matchedEquip.repairRecords || []).length;
+      } else {
+        const alreadyHasRepair = (matchedEquip.repairRecords || []).some(
+          (r: any) =>
+            (recordNo && r.recordNo === recordNo) ||
+            r.id === `REP-${workOrderNumber}` ||
+            (payload?.record_id && r.id === `REP-CL-${payload.record_id}`)
+        );
 
-      savePersistentEquipment(equipmentStore);
+        if (!alreadyHasRepair) {
+          const newRepair: any = {
+            id: payload?.record_id ? `REP-CL-${payload.record_id}` : `REP-${workOrderNumber}`,
+            equipmentId: matchedEquip.id,
+            equipmentName: matchedEquip.name,
+            equipmentSn: matchedEquip.sn || sn || 'SN-CAOLIAO',
+            faultDate: (payload?.create_time ? String(payload.create_time).replace('T', ' ').slice(0, 19) : '') || today,
+            repairType: isMaintenancePayload ? '草料二维码维保记录' : '草料二维码扫码报修',
+            faultDescription: `【草料单号 ${recordNo}】${faultDesc} (填报人: ${reporterName} 电话: ${reporterPhone || '未留'})`,
+            technician: reporterName ? `${reporterName} (手机: ${reporterPhone || '未留'})` : '待派工分配',
+            cost: 0,
+            partsReplaced: isMaintenancePayload ? '现场维保' : '待检',
+            resolution: isMaintenancePayload
+              ? (payload?.solutionDescription || faultDesc)
+              : `草料二维码实时同步建单 (工单号: ${workOrderNumber})，等待医工派工响应。`,
+            status: isCompletedPayload ? '已完成' : '处理中',
+            completionDate: isCompletedPayload
+              ? ((payload?.create_time ? String(payload.create_time).replace('T', ' ').slice(0, 10) : '') || today)
+              : undefined,
+            department: matchedEquip.department,
+            reporterName,
+            reporterPhone,
+            codeId: codeId || matchedEquip.codeId,
+            recordNo,
+            photoUrl: photoUrl || '',
+            source: 'caoliao',
+            workOrderId: workOrderNumber
+          };
+
+          matchedEquip.repairRecords = [newRepair, ...(matchedEquip.repairRecords || [])];
+        }
+
+        if (!isCompletedPayload) {
+          matchedEquip.status = '故障待修';
+          matchedEquip.lastFaultReason = faultDesc;
+        } else {
+          const hasOtherOpenRepairs = (matchedEquip.repairRecords || []).some((r: any) => r.status !== '已完成');
+          if (!hasOtherOpenRepairs && (matchedEquip.status === '维护保养中' || matchedEquip.status === '故障待修')) {
+            matchedEquip.status = '正常运行';
+            matchedEquip.lastFaultReason = undefined;
+          }
+        }
+        matchedEquip.repairCount = (matchedEquip.repairRecords || []).length;
+
+        savePersistentEquipment(equipmentStore);
+      }
     }
 
     const responseTimeMs = Date.now() - startTime;
@@ -4027,11 +5596,13 @@ ${userQuestion}
       reporterPhone: reporterPhone || '',
       reportTime: (payload?.create_time ? String(payload.create_time).replace('T', ' ').slice(0, 16) : '') || nowTimeStr.slice(0, 16),
       priority: urgency === 'P1' ? 'P1_CRITICAL' : urgency === 'P2' ? 'P2_URGENT' : 'P3_STANDARD',
-      workOrderType: payload?.workOrderType || 'emergency_breakdown',
-      faultDescription: `【草料扫码单号 ${recordNo}】${faultDesc}`,
+      workOrderType: isLaminarFilterPayload ? 'preventive_pm' : (payload?.workOrderType || 'emergency_breakdown'),
+      faultDescription: `【草料扫码单号 ${recordNo}】${effectiveFaultDesc}`,
       status: isCompletedPayload ? 'closed' : 'pending_dispatch',
       assignedEngineerName: isCompletedPayload ? (reporterName || '医工工程师') : undefined,
-      solutionDescription: payload?.solutionDescription || (isCompletedPayload ? faultDesc : undefined),
+      solutionDescription: isLaminarFilterPayload
+        ? `已完成滤网更换并留存现场照片，${laminarNextSummary || '周期到期日已自动刷新'}`
+        : (payload?.solutionDescription || (isCompletedPayload ? faultDesc : undefined)),
       acceptanceTime: isCompletedPayload ? eventTimeStr.slice(0, 16) : undefined,
       acceptanceStaffName: payload?.acceptanceSignature ? '科室现场电子签字确认' : (isCompletedPayload ? '临床科室确认' : undefined),
       acceptanceSignature: payload?.acceptanceSignature || undefined,
@@ -4086,8 +5657,8 @@ ${userQuestion}
       id: `LOG-CL-${recordNo || Date.now().toString().slice(-6)}`,
       timestamp: eventTimeStr,
       source: endpoint.includes('RDS')
-        ? (isMaintenancePayload ? '阿里云 RDS 专线同步 (维保记录)' : '阿里云 RDS 专线同步')
-        : '草料二维码扫码 Webhook',
+        ? (isLaminarFilterPayload ? '阿里云 RDS 专线同步 (层流滤网)' : isMaintenancePayload ? '阿里云 RDS 专线同步 (维保记录)' : '阿里云 RDS 专线同步')
+        : (isLaminarFilterPayload ? '草料扫码 · 层流滤网更换' : '草料二维码扫码 Webhook'),
       endpoint,
       event,
       codeId,
@@ -4097,7 +5668,7 @@ ${userQuestion}
       reporterPhone,
       sn: matchedEquip?.sn || sn,
       department: matchedEquip ? matchedEquip.department : (cleanDept || codeDeptHint || '未识别科室'),
-      faultDescription: faultDesc,
+      faultDescription: effectiveFaultDesc,
       photoUrl,
       matchedEquipmentId: matchedEquip ? matchedEquip.id : null,
       matchedEquipmentName: matchedEquip ? matchedEquip.name : '未精准匹配',
@@ -4133,19 +5704,28 @@ ${userQuestion}
         sn: matchedEquip ? matchedEquip.sn : sn,
         reporterName,
         reporterPhone,
-        faultDescription: faultDesc,
+        faultDescription: isLaminarFilterPayload && laminarNextSummary
+          ? `${effectiveFaultDesc}（${laminarNextSummary}）`
+          : effectiveFaultDesc,
         urgency,
-        source: isMaintenancePayload ? '草料二维码现场维保' : '草料二维码现场扫码',
+        source: isLaminarFilterPayload ? '草料扫码 · 层流滤网更换' : (isMaintenancePayload ? '草料二维码现场维保' : '草料二维码现场扫码'),
         isRead: false,
         rawRecordNo: recordNo,
         photoUrl
       };
     }
 
+    // 4.5 若本次为故障维修类维保单，立即执行一次幂等归并尝试（实时闭环同设备未结报修单）
+    if (isMaintenancePayload && !isLaminarFilterPayload) {
+      reconcileLogsAndWorkOrders();
+    }
+
     return {
       success: true,
       message: isMatchSuccess
-        ? `${isMaintenancePayload ? '维保记录' : '报修请求'}解析成功！已自动同步至 [${workOrderNumber}]，关联设备 [${matchedEquip!.id} - ${matchedEquip!.name}]。`
+        ? isLaminarFilterPayload
+          ? `层流滤网更换记录解析成功！已刷新 [${matchedEquip!.id} - ${matchedEquip!.name}] 下次到期日${laminarNextSummary ? `（${laminarNextSummary}）` : ''}并留存现场照片。`
+          : `${isMaintenancePayload ? '维保记录' : '报修请求'}解析成功！已自动同步至 [${workOrderNumber}]，关联设备 [${matchedEquip!.id} - ${matchedEquip!.name}]。`
         : `${isMaintenancePayload ? '维保记录' : '报修请求'}已接收并生成工单 [${workOrderNumber}]。注意：设备未在台账中自动匹配，需运维人工关联。`,
       workOrderId: workOrderNumber,
       parseStatus,
@@ -4346,10 +5926,14 @@ ${userQuestion}
       ].sort((a, b) => parseComparableTime(a.row['记录时间']) - parseComparableTime(b.row['记录时间']));
 
       for (const { row, tableType } of taggedRows) {
-        const recNo = String(row['记录编号'] || row.record_id || '').trim();
+        const recNo = normalizeCaoliaoRecNo(row['记录编号'] || row.record_id || '');
         if (!recNo) continue;
-        const alreadyLogged = caoliaoWebhookLogs.some(l => l.recordNo === recNo);
-        const alreadyOrder = workOrdersStore.some(o => o.caoliaoRecordNo === recNo);
+        const alreadyLogged = caoliaoWebhookLogs.some(l => normalizeCaoliaoRecNo(l.recordNo) === recNo);
+        const alreadyOrder = workOrdersStore.some(
+          o =>
+            normalizeCaoliaoRecNo(o.caoliaoRecordNo) === recNo ||
+            (Array.isArray(o.followupCaoliaoRecordNos) && o.followupCaoliaoRecordNos.map(normalizeCaoliaoRecNo).includes(recNo))
+        );
         if (!alreadyLogged || !alreadyOrder) {
           const payload = buildPayloadFromRdsRow(row, tableType);
           const endpoint = tableType === 'd237' ? '阿里云RDS直通-table_d237' : '阿里云RDS直通-table_d233';
@@ -4873,6 +6457,312 @@ ${userQuestion}
       res.status(400).json({ success: false, error: 'workOrders 必须为数组' });
     } catch (e: any) {
       res.status(500).json({ success: false, error: e.message });
+    }
+  });
+
+  // 17.9.12a 一键拆分已合并的草料后续维保记录（写持久化豁免表 + 无损还原两张独立工单及设备履历）
+  app.post('/api/work-orders/:id/split-caoliao-followup', requireRbac(canDispatchWorkOrderByPolicy, '拆分已合并的草料维保工单'), (req, res) => {
+    try {
+      const orderId = String(req.params.id || '').trim();
+      const requestedFollowupNo = normalizeCaoliaoRecNo(req.body?.followupRecordNo);
+      const reason = String(req.body?.reason || '人工核验后拆分为独立工单').trim().slice(0, 200);
+      const operator = String((req as any).authUser?.name || req.body?.operatorName || '医工调度主管').trim();
+
+      const orderIdx = workOrdersStore.findIndex(o => o.id === orderId);
+      if (orderIdx < 0) {
+        return res.status(404).json({ success: false, error: `未找到工单 ${orderId}` });
+      }
+      const primaryOrder = workOrdersStore[orderIdx];
+      const mergedList: any[] = Array.isArray(primaryOrder.mergedFollowupRecords) ? primaryOrder.mergedFollowupRecords : [];
+      if (mergedList.length === 0) {
+        return res.status(400).json({ success: false, error: '该工单未包含已合并的草料维保记录' });
+      }
+
+      const targetMerged = requestedFollowupNo
+        ? mergedList.find(m => normalizeCaoliaoRecNo(m.recordNo) === requestedFollowupNo)
+        : mergedList[mergedList.length - 1];
+      if (!targetMerged) {
+        return res.status(404).json({ success: false, error: `未在工单 ${orderId} 中找到后续单号 ${requestedFollowupNo}` });
+      }
+
+      const fRecNo = normalizeCaoliaoRecNo(targetMerged.recordNo);
+      const pRecNo = normalizeCaoliaoRecNo(primaryOrder.caoliaoRecordNo || primaryOrder.id);
+      const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+      // 1. 登记人工拆分豁免对，防止 8 秒轮询或对账再次自动合并
+      if (!isCaoliaoPairExcluded(pRecNo, fRecNo)) {
+        caoliaoMergeExclusions.push({
+          primaryRecordNo: pRecNo,
+          followupRecordNo: fRecNo,
+          primaryWorkOrderId: primaryOrder.id,
+          splitAt: nowStr,
+          splitBy: operator,
+          reason
+        });
+        saveCaoliaoMergeExclusions(caoliaoMergeExclusions);
+      }
+
+      // 2. 无损重建独立的已闭环维保工单
+      const snapshot = targetMerged.originalWorkOrderSnapshot;
+      const restoredWorkOrderId = snapshot?.id || targetMerged.originalWorkOrderId || `WO-CL-${fRecNo}`;
+      const restoredFollowupOrder = snapshot
+        ? { ...snapshot }
+        : {
+            id: restoredWorkOrderId,
+            equipmentId: primaryOrder.equipmentId,
+            equipmentName: primaryOrder.equipmentName,
+            equipmentModel: primaryOrder.equipmentModel,
+            equipmentSn: primaryOrder.equipmentSn,
+            internalNo: primaryOrder.internalNo,
+            category: primaryOrder.category,
+            department: primaryOrder.department,
+            location: primaryOrder.location,
+            reporterName: targetMerged.engineerName || '医工工程师',
+            reporterPhone: targetMerged.engineerPhone || '',
+            reportTime: String(targetMerged.maintenanceTime || nowStr).slice(0, 16),
+            priority: 'P3_STANDARD',
+            workOrderType: 'emergency_breakdown',
+            faultDescription: `【草料扫码单号 ${fRecNo}】${targetMerged.faultDescription || '故障维修记录'}`,
+            status: isCaoliaoMaintenanceResolved(targetMerged) ? 'closed' : 'pending_dispatch',
+            assignedEngineerName: targetMerged.engineerName || '医工工程师',
+            solutionDescription: targetMerged.solutionDescription || targetMerged.faultDescription || '',
+            acceptanceTime: isCaoliaoMaintenanceResolved(targetMerged) ? String(targetMerged.maintenanceTime || nowStr).slice(0, 16) : undefined,
+            acceptanceStaffName: targetMerged.acceptanceSignature ? '科室现场电子签字确认' : undefined,
+            acceptanceSignature: targetMerged.acceptanceSignature || undefined,
+            clinicalFeedback: targetMerged.maintenanceResult ? `维保结果：${targetMerged.maintenanceResult}` : undefined,
+            biomedicalGroup: primaryOrder.biomedicalGroup,
+            source: 'caoliao',
+            caoliaoRecordId: parseInt(fRecNo.replace(/\D/g, ''), 10) || 0,
+            caoliaoRecordNo: fRecNo,
+            caoliaoCodeId: targetMerged.codeId || primaryOrder.caoliaoCodeId || '',
+            photoUrl: targetMerged.photoUrl || '',
+            photoUrls: collectSafeMediaUrls(targetMerged.photoUrl, targetMerged.photoUrls),
+            partsReplaced: [],
+            totalRepairCost: 0,
+            totalDowntimeHours: 0.1,
+            slaResponseLimitMinutes: 120,
+            slaRepairLimitHours: 24,
+            isSlaResponseMet: isCaoliaoMaintenanceResolved(targetMerged),
+            isSlaRepairMet: isCaoliaoMaintenanceResolved(targetMerged)
+          };
+
+      if (!workOrdersStore.some(o => o.id === restoredFollowupOrder.id)) {
+        workOrdersStore.unshift(restoredFollowupOrder);
+      }
+
+      // 3. 还原主报修工单状态
+      const remainingMerged = mergedList.filter(m => normalizeCaoliaoRecNo(m.recordNo) !== fRecNo);
+      const remainingFollowupNos = remainingMerged.map(m => normalizeCaoliaoRecNo(m.recordNo));
+      const snap = primaryOrder.preMergeStateSnapshot;
+      const primaryPhotos = collectSafeMediaUrls(
+        primaryOrder.photoUrl,
+        ...remainingMerged.map(m => m.photoUrls || m.photoUrl)
+      );
+
+      if (remainingMerged.length === 0) {
+        primaryOrder.followupCaoliaoRecordNos = [];
+        primaryOrder.mergedFollowupRecords = [];
+        primaryOrder.status = snap?.status || 'pending_dispatch';
+        primaryOrder.totalDowntimeHours = snap?.totalDowntimeHours ?? 0.1;
+        primaryOrder.isSlaResponseMet = snap?.isSlaResponseMet ?? false;
+        primaryOrder.isSlaRepairMet = snap?.isSlaRepairMet ?? false;
+        primaryOrder.assignedEngineerName = snap?.assignedEngineerName;
+        primaryOrder.repairAction = snap?.repairAction;
+        primaryOrder.solutionDescription = snap?.solutionDescription;
+        primaryOrder.repairFinishedTime = snap?.repairFinishedTime;
+        primaryOrder.acceptanceTime = snap?.acceptanceTime;
+        primaryOrder.acceptanceStaffName = snap?.acceptanceStaffName;
+        primaryOrder.acceptanceSignature = snap?.acceptanceSignature;
+        primaryOrder.clinicalFeedback = snap?.clinicalFeedback;
+        primaryOrder.photoUrls = collectSafeMediaUrls(primaryOrder.photoUrl);
+        delete primaryOrder.preMergeStateSnapshot;
+      } else {
+        const lastRemaining = remainingMerged[remainingMerged.length - 1];
+        primaryOrder.followupCaoliaoRecordNos = remainingFollowupNos;
+        primaryOrder.mergedFollowupRecords = remainingMerged;
+        primaryOrder.photoUrls = primaryPhotos;
+        primaryOrder.assignedEngineerName = lastRemaining.engineerName || snap?.assignedEngineerName;
+        primaryOrder.solutionDescription = lastRemaining.solutionDescription || snap?.solutionDescription;
+        primaryOrder.repairAction = lastRemaining.solutionDescription || snap?.repairAction;
+        primaryOrder.acceptanceSignature = lastRemaining.acceptanceSignature || snap?.acceptanceSignature;
+        primaryOrder.totalDowntimeHours = computeRealDowntimeHours(primaryOrder.reportTime, lastRemaining.maintenanceTime, 0.1);
+      }
+
+      // 4. 清除草料日志中的归并目标标记
+      const logIdx = caoliaoWebhookLogs.findIndex(l => normalizeCaoliaoRecNo(l.recordNo) === fRecNo);
+      if (logIdx >= 0) {
+        const { mergedIntoWorkOrderId: _a, mergedIntoRecordNo: _b, mergeMode: _c, mergedAt: _d, ...cleanLog } = caoliaoWebhookLogs[logIdx];
+        caoliaoWebhookLogs[logIdx] = cleanLog;
+        saveCaoliaoWebhookLogs(caoliaoWebhookLogs);
+      }
+
+      // 5. 同步还原设备台账维修履历与状态
+      const matchedEq = findMatchedEquipmentForRecord(primaryOrder.equipmentId, primaryOrder.caoliaoCodeId, primaryOrder.equipmentSn);
+      if (matchedEq) {
+        const repList: any[] = Array.isArray(matchedEq.repairRecords) ? matchedEq.repairRecords : [];
+        const hasFollowupRec = repList.some(r => normalizeCaoliaoRecNo(r.recordNo) === fRecNo);
+        if (!hasFollowupRec) {
+          repList.unshift({
+            id: targetMerged.recordId ? `REP-CL-${targetMerged.recordId}` : `REP-${restoredFollowupOrder.id}`,
+            equipmentId: matchedEq.id,
+            equipmentName: matchedEq.name,
+            equipmentSn: matchedEq.sn || '',
+            faultDate: targetMerged.maintenanceTime || nowStr,
+            repairType: '草料二维码维保记录',
+            faultDescription: `【草料单号 ${fRecNo}】${targetMerged.faultDescription || '现场维保'} (填报人: ${targetMerged.engineerName || '医工'})`,
+            technician: targetMerged.engineerName || '医工工程师',
+            cost: 0,
+            partsReplaced: '现场维保',
+            resolution: targetMerged.solutionDescription || targetMerged.faultDescription || '现场维保完成',
+            status: restoredFollowupOrder.status === 'closed' ? '已完成' : '处理中',
+            completionDate: restoredFollowupOrder.status === 'closed' ? String(targetMerged.maintenanceTime || nowStr).slice(0, 10) : undefined,
+            department: matchedEq.department,
+            reporterName: targetMerged.engineerName,
+            reporterPhone: targetMerged.engineerPhone,
+            codeId: targetMerged.codeId || matchedEq.codeId,
+            recordNo: fRecNo,
+            photoUrl: targetMerged.photoUrl || '',
+            photoUrls: collectSafeMediaUrls(targetMerged.photoUrl, targetMerged.photoUrls),
+            acceptanceSignature: targetMerged.acceptanceSignature || undefined,
+            source: 'caoliao',
+            workOrderId: restoredFollowupOrder.id
+          });
+          matchedEq.repairRecords = repList;
+        }
+        syncEquipmentRepairState(matchedEq, primaryOrder, remainingFollowupNos);
+        savePersistentEquipment(equipmentStore);
+      }
+
+      savePersistentWorkOrders(workOrdersStore);
+
+      return res.json({
+        success: true,
+        message: `已成功拆分草料单号 ${fRecNo} 为独立工单 ${restoredFollowupOrder.id}，主报修单 ${primaryOrder.id} 已恢复，并已登记自动合并豁免。`,
+        primaryOrder,
+        restoredFollowupOrder,
+        exclusionsCount: caoliaoMergeExclusions.length
+      });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: e.message || '拆分工单失败' });
+    }
+  });
+
+  // 17.9.12b 手动关联并合并另一张草料维保工单至目标报修主单
+  app.post('/api/work-orders/:id/merge-caoliao-followup', requireRbac(canDispatchWorkOrderByPolicy, '手动合并草料维保记录至报修工单'), (req, res) => {
+    try {
+      const primaryId = String(req.params.id || '').trim();
+      const followupWorkOrderId = String(req.body?.followupWorkOrderId || '').trim();
+      const followupRecordNoInput = normalizeCaoliaoRecNo(req.body?.followupRecordNo);
+      const operator = String((req as any).authUser?.name || req.body?.operatorName || '医工调度主管').trim();
+
+      if (!followupWorkOrderId && !followupRecordNoInput) {
+        return res.status(400).json({ success: false, error: '请指定需要合并的维保工单编号或草料单号' });
+      }
+
+      const primaryOrder = workOrdersStore.find(o => o.id === primaryId);
+      if (!primaryOrder) {
+        return res.status(404).json({ success: false, error: `未找到主报修工单 ${primaryId}` });
+      }
+
+      const followupOrder = workOrdersStore.find(
+        o =>
+          o.id !== primaryOrder.id &&
+          ((followupWorkOrderId && o.id === followupWorkOrderId) ||
+            (followupRecordNoInput && normalizeCaoliaoRecNo(o.caoliaoRecordNo) === followupRecordNoInput))
+      );
+      if (!followupOrder) {
+        return res.status(404).json({ success: false, error: '未找到待合并的独立维保工单' });
+      }
+
+      const fRecNo = normalizeCaoliaoRecNo(followupOrder.caoliaoRecordNo || followupOrder.id);
+      const pRecNo = normalizeCaoliaoRecNo(primaryOrder.caoliaoRecordNo || primaryOrder.id);
+
+      // 若此前被人工拆分豁免过，用户主动手动重新合并则移出豁免列表
+      const prevExLen = caoliaoMergeExclusions.length;
+      caoliaoMergeExclusions = caoliaoMergeExclusions.filter(
+        ex =>
+          !(
+            (normalizeCaoliaoRecNo(ex.primaryRecordNo) === pRecNo || normalizeCaoliaoRecNo(ex.primaryWorkOrderId) === normalizeCaoliaoRecNo(primaryOrder.id)) &&
+            normalizeCaoliaoRecNo(ex.followupRecordNo) === fRecNo
+          )
+      );
+      if (caoliaoMergeExclusions.length !== prevExLen) {
+        saveCaoliaoMergeExclusions(caoliaoMergeExclusions);
+      }
+
+      const relatedLog = caoliaoWebhookLogs.find(l => normalizeCaoliaoRecNo(l.recordNo) === fRecNo);
+      const isResolved =
+        followupOrder.status === 'closed' || (relatedLog ? isCaoliaoMaintenanceResolved(relatedLog) : true);
+
+      const mergeRes = applyCaoliaoFollowupMerge(
+        primaryOrder,
+        {
+          recordNo: fRecNo,
+          originalWorkOrderId: followupOrder.id,
+          recordId: relatedLog?.rawPayload?.record_id ? String(relatedLog.rawPayload.record_id) : undefined,
+          codeId: followupOrder.caoliaoCodeId || relatedLog?.codeId || primaryOrder.caoliaoCodeId,
+          maintenanceTime:
+            relatedLog?.rawPayload?.create_time
+              ? String(relatedLog.rawPayload.create_time).replace('T', ' ').slice(0, 19)
+              : (followupOrder.acceptanceTime || followupOrder.reportTime || new Date().toISOString().replace('T', ' ').slice(0, 19)),
+          engineerName: followupOrder.assignedEngineerName || followupOrder.reporterName || '医工工程师',
+          engineerPhone: followupOrder.assignedEngineerPhone || followupOrder.reporterPhone || '',
+          maintenanceProject: relatedLog?.rawPayload?.maintenanceProject || '故障维修',
+          faultDescription: String(followupOrder.faultDescription || '').replace(/^【草料扫码单号\s+[^】]+】\s*/, ''),
+          solutionDescription:
+            followupOrder.solutionDescription ||
+            followupOrder.repairAction ||
+            relatedLog?.rawPayload?.solutionDescription ||
+            followupOrder.faultDescription ||
+            '',
+          maintenanceResult:
+            relatedLog?.rawPayload?.maintenanceResult ||
+            String(followupOrder.clinicalFeedback || '').replace(/^维保结果：/, '') ||
+            (isResolved ? '完好待用' : '处理中'),
+          photoUrl: followupOrder.photoUrl || relatedLog?.photoUrl || '',
+          photoUrls: collectSafeMediaUrls(followupOrder.photoUrl, followupOrder.photoUrls, relatedLog?.photoUrl, relatedLog?.rawPayload?.photoUrls),
+          acceptanceSignature: followupOrder.acceptanceSignature || relatedLog?.rawPayload?.acceptanceSignature || '',
+          isResolved,
+          originalWorkOrderSnapshot: JSON.parse(JSON.stringify(followupOrder))
+        },
+        { mode: 'manual', operator }
+      );
+
+      savePersistentWorkOrders(workOrdersStore);
+      if (mergeRes.equipDirty) savePersistentEquipment(equipmentStore);
+      if (mergeRes.logsDirty) saveCaoliaoWebhookLogs(caoliaoWebhookLogs);
+
+      return res.json({
+        success: true,
+        message: `已将维保单 ${fRecNo}（原 ${followupOrder.id}）手动合并闭环至主报修单 ${primaryOrder.id}（真实停机 ${primaryOrder.totalDowntimeHours}h）。`,
+        data: primaryOrder,
+        removedWorkOrderId: followupOrder.id
+      });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: e.message || '手动合并工单失败' });
+    }
+  });
+
+  // 17.9.12c 手动触发全量存量草料「报修 → 故障维修维保」智能对账合并
+  app.post('/api/caoliao/reconcile-followups', requireRbac(canDispatchWorkOrderByPolicy, '执行草料报修与维保记录全量智能对账'), (_req, res) => {
+    try {
+      const result = reconcileLogsAndWorkOrders();
+      const totalMergedOrders = workOrdersStore.filter(
+        o => Array.isArray(o.followupCaoliaoRecordNos) && o.followupCaoliaoRecordNos.length > 0
+      ).length;
+      return res.json({
+        success: true,
+        newlyMergedCount: result.mergedPairs.length,
+        mergedPairs: result.mergedPairs,
+        totalMergedOrders,
+        exclusionsCount: caoliaoMergeExclusions.length,
+        message:
+          result.mergedPairs.length > 0
+            ? `智能对账完成：本次自动合并闭环 ${result.mergedPairs.length} 对割裂记录（${result.mergedPairs.map(p => `${p.primaryRecordNo}←${p.followupRecordNo}`).join('、')}），全院累计已合并 ${totalMergedOrders} 笔闭环工单。`
+            : `智能对账完成：当前无新增割裂记录，全院已闭环合并 ${totalMergedOrders} 笔双单号工单，人工拆分豁免 ${caoliaoMergeExclusions.length} 对。`
+      });
+    } catch (e: any) {
+      res.status(500).json({ success: false, error: e.message || '智能对账执行失败' });
     }
   });
 
@@ -6111,6 +8001,704 @@ ${userQuestion}
     }
   );
 
+  // 19B-2. 合同与发票全链条闭环管理接口（强绑定前置审批/项目台账/预批，禁止孤儿合同与孤儿发票）
+  app.get(
+    '/api/contract-invoice/overview',
+    requireRbac(canViewProjectLedgerByPolicy, '查看合同与发票闭环管理台账'),
+    (_req, res) => {
+      try {
+        const mergedProjects = getMergedProjectLedger();
+        const evalCtx = {
+          approvals: approvalsStore,
+          vendorOrders: vendorCollabOrdersStore,
+          biddingProjects: biddingProjectsStore
+        };
+        const contractsWithStats = contractsStore.map(c => computeContractWithStats(c, invoicesStore));
+        const projectClosures = buildProjectClosureSummaries(
+          mergedProjects,
+          contractsStore,
+          invoicesStore,
+          evalCtx
+        );
+
+        const totalContractAmount = Number(
+          contractsWithStats.reduce((sum, c) => sum + Number(c.totalAmount || 0), 0).toFixed(2)
+        );
+        const totalInvoicedAmount = Number(
+          invoicesStore.reduce((sum, i) => sum + Number(i.totalAmount || 0), 0).toFixed(2)
+        );
+        const contractInvoicedAmount = Number(
+          contractsWithStats.reduce((sum, c) => sum + Number(c.invoicedAmount || 0), 0).toFixed(2)
+        );
+        const pendingContractBalance = Number(
+          Math.max(0, totalContractAmount - contractInvoicedAmount).toFixed(2)
+        );
+        const closedProjectCount = projectClosures.filter(p => p.closureStage === 'closed').length;
+        const eligibleProjectCount = projectClosures.filter(p => p.prerequisite.canCreateContract).length;
+
+        res.json({
+          success: true,
+          data: {
+            contracts: contractsWithStats,
+            invoices: invoicesStore,
+            projectClosures,
+            stats: {
+              contractCount: contractsWithStats.length,
+              invoiceCount: invoicesStore.length,
+              totalContractAmount,
+              totalInvoicedAmount,
+              pendingContractBalance,
+              closedProjectCount,
+              eligibleProjectCount,
+              totalProjectCount: mergedProjects.length
+            }
+          }
+        });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+      }
+    }
+  );
+
+  app.post(
+    '/api/contracts',
+    requireRbac(canOperateProjectLedgerByPolicy, '登记关联合同'),
+    (req, res) => {
+      try {
+        const user = extractRequestUser(req);
+        const body = req.body || {};
+        const contractNo = String(body.contractNo || '').trim();
+        const contractName = String(body.contractName || '').trim();
+        const linkedProjectIds: string[] = Array.isArray(body.linkedProjectIds)
+          ? Array.from(new Set(body.linkedProjectIds.map((x: any) => String(x).trim()).filter(Boolean)))
+          : [];
+        const totalAmount = Number(body.totalAmount || 0);
+
+        if (!contractNo || !contractName) {
+          return res.status(400).json({ success: false, error: '请填写完整的合同编号与合同名称' });
+        }
+        if (linkedProjectIds.length === 0) {
+          return res.status(422).json({
+            success: false,
+            error: '合规强阻断：原则上禁止录入孤儿合同，必须至少关联 1 个已完成审批与预批的设备项目台账记录'
+          });
+        }
+        if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+          return res.status(400).json({ success: false, error: '合同总金额必须大于 ¥0' });
+        }
+        const dupContract = contractsStore.find(
+          c => c.contractNo.trim().toUpperCase() === contractNo.toUpperCase()
+        );
+        if (dupContract) {
+          return res.status(409).json({
+            success: false,
+            error: `合同编号 ${contractNo} 已存在（${dupContract.contractName}），禁止重复建档`
+          });
+        }
+
+        const evalCtx = {
+          approvals: approvalsStore,
+          vendorOrders: vendorCollabOrdersStore,
+          biddingProjects: biddingProjectsStore
+        };
+        const resolvedProjects: HospitalProjectRecord[] = [];
+        for (const pid of linkedProjectIds) {
+          const proj = findMergedProjectById(pid);
+          if (!proj) {
+            return res.status(404).json({ success: false, error: `未找到关联项目台账 #${pid}` });
+          }
+          const prereq = evaluateProjectForContractInvoice(proj, evalCtx);
+          if (!prereq.canCreateContract) {
+            return res.status(422).json({
+              success: false,
+              error: `合规强阻断：项目 #${proj.id}（${proj.projectName}）前置手续未齐备，禁止签建合同`,
+              blockingReasons: prereq.blockingReasons
+            });
+          }
+          resolvedProjects.push(proj);
+        }
+
+        const primaryProj = resolvedProjects[0];
+        const primaryPrereq = evaluateProjectForContractInvoice(primaryProj, evalCtx);
+        const nowTimestamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+        const today = nowTimestamp.slice(0, 10);
+
+        const newContract: ProcurementContractRecord = {
+          id: `CON-${Date.now().toString().slice(-8)}`,
+          contractNo,
+          contractName,
+          contractType: body.contractType || 'maintenance_service',
+          linkedProjectIds,
+          primaryProjectId: primaryProj.id,
+          primaryProjectName: primaryProj.projectName,
+          department: String(body.department || primaryProj.department || '医疗设备科').trim(),
+          approvalDocNo: String(body.approvalDocNo || primaryPrereq.approvalDocLabel).trim(),
+          preApprovalDocNo: String(body.preApprovalDocNo || primaryPrereq.preApprovalDocLabel).trim(),
+          vendorName: String(body.vendorName || primaryProj.vendor?.companyName || '').trim(),
+          vendorCreditCode: String(body.vendorCreditCode || primaryProj.vendor?.creditCode || '').trim(),
+          vendorContact: String(body.vendorContact || primaryProj.vendor?.contactPerson || '').trim(),
+          vendorPhone: String(body.vendorPhone || primaryProj.vendor?.contactPhone || '').trim(),
+          vendorBankName: String(body.vendorBankName || primaryProj.vendor?.bankName || '').trim(),
+          vendorBankAccount: String(body.vendorBankAccount || primaryProj.vendor?.bankAccount || '').trim(),
+          totalAmount: Number(totalAmount.toFixed(2)),
+          signedDate: String(body.signedDate || today).trim(),
+          startDate: String(body.startDate || today).trim(),
+          endDate: String(body.endDate || today).trim(),
+          paymentTerms: String(body.paymentTerms || '验收合格并开具正规增值税发票后电汇支付').trim(),
+          status: 'active',
+          attachmentName: body.attachmentName ? String(body.attachmentName).slice(0, 200) : undefined,
+          attachmentUrl:
+            typeof body.attachmentUrl === 'string' &&
+            (body.attachmentUrl.startsWith('/assets/') ||
+              body.attachmentUrl.startsWith('data:application/pdf;base64,') ||
+              /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(body.attachmentUrl))
+              ? body.attachmentUrl
+              : undefined,
+          attachmentMimeType: body.attachmentMimeType ? String(body.attachmentMimeType) : undefined,
+          remarks: body.remarks ? String(body.remarks).trim() : '',
+          createdBy: user?.name || '台账管理员',
+          createdAt: nowTimestamp,
+          updatedAt: nowTimestamp
+        };
+
+        contractsStore.unshift(newContract);
+        savePersistentContracts(contractsStore);
+
+        // 回写关联项目的文档计数与审计追踪
+        resolvedProjects.forEach(proj => {
+          const updatedProj: HospitalProjectRecord = {
+            ...proj,
+            relatedDocsCount: Number(proj.relatedDocsCount || 0) + 1,
+            complianceDossier: proj.complianceDossier
+              ? {
+                  ...proj.complianceDossier,
+                  auditTrail: [
+                    {
+                      id: `AUD-CON-${Date.now()}`,
+                      timestamp: nowTimestamp,
+                      operatorName: user?.name || '台账管理员',
+                      operatorRole: user?.role || '设备科',
+                      action: '关联合同建档',
+                      detail: `已登记正式合同 ${newContract.contractNo}（${newContract.contractName}，总额 ¥${newContract.totalAmount.toFixed(2)}）`
+                    },
+                    ...(proj.complianceDossier.auditTrail || [])
+                  ]
+                }
+              : undefined
+          };
+          upsertDynamicProjectRecord(updatedProj);
+        });
+
+        res.status(201).json({
+          success: true,
+          data: computeContractWithStats(newContract, invoicesStore)
+        });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+      }
+    }
+  );
+
+  app.put(
+    '/api/contracts/:id',
+    requireRbac(canOperateProjectLedgerByPolicy, '更新合同状态与信息'),
+    (req, res) => {
+      try {
+        const { id } = req.params;
+        const idx = contractsStore.findIndex(c => c.id === id);
+        if (idx < 0) {
+          return res.status(404).json({ success: false, error: '未找到指定合同档案' });
+        }
+        const patch = req.body || {};
+        const current = contractsStore[idx];
+        const nextContract: ProcurementContractRecord = {
+          ...current,
+          status: patch.status || current.status,
+          paymentTerms: patch.paymentTerms !== undefined ? String(patch.paymentTerms) : current.paymentTerms,
+          remarks: patch.remarks !== undefined ? String(patch.remarks) : current.remarks,
+          updatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16)
+        };
+        contractsStore[idx] = nextContract;
+        savePersistentContracts(contractsStore);
+        res.json({
+          success: true,
+          data: computeContractWithStats(nextContract, invoicesStore)
+        });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/contracts/:id',
+    requireRbac(canOperateProjectLedgerByPolicy, '删除合同档案'),
+    (req, res) => {
+      try {
+        const { id } = req.params;
+        const linkedInv = invoicesStore.filter(inv => inv.contractId === id);
+        if (linkedInv.length > 0) {
+          return res.status(422).json({
+            success: false,
+            error: `禁止删除：该合同下已关联 ${linkedInv.length} 张已核销发票，须保留完整审计链`
+          });
+        }
+        const before = contractsStore.length;
+        contractsStore = contractsStore.filter(c => c.id !== id);
+        if (contractsStore.length === before) {
+          return res.status(404).json({ success: false, error: '未找到指定合同档案' });
+        }
+        savePersistentContracts(contractsStore);
+        res.json({ success: true, deletedId: id });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+      }
+    }
+  );
+
+  app.post(
+    '/api/invoices',
+    requireRbac(canOperateProjectLedgerByPolicy, '登记与核验发票'),
+    (req, res) => {
+      try {
+        const user = extractRequestUser(req);
+        const body = req.body || {};
+        const bindingMode: 'contract' | 'small_project_direct' =
+          body.bindingMode === 'small_project_direct' ? 'small_project_direct' : 'contract';
+        const projectId = String(body.projectId || '').trim();
+        const contractId = body.contractId ? String(body.contractId).trim() : undefined;
+
+        const project = projectId ? findMergedProjectById(projectId) : undefined;
+        const contract = contractId ? contractsStore.find(c => c.id === contractId) : undefined;
+        const evalCtx = {
+          approvals: approvalsStore,
+          vendorOrders: vendorCollabOrdersStore,
+          biddingProjects: biddingProjectsStore
+        };
+        const projectPrereq = project ? evaluateProjectForContractInvoice(project, evalCtx) : null;
+
+        const amountWithoutTax = Number(body.amountWithoutTax || 0);
+        const taxRate = Number(body.taxRate ?? 0.06);
+        const taxAmount = Number(body.taxAmount || 0);
+        const totalAmount = Number(body.totalAmount || 0);
+        const invoiceNumber = normalizeInvoiceNumber(body.invoiceNumber);
+
+        const integrity = validateInvoiceIntegrity({
+          bindingMode,
+          projectPrereq,
+          contract,
+          noContractExemptionReason: body.noContractExemptionReason,
+          invoiceNumber,
+          buyerName: String(body.buyerName || ''),
+          buyerTaxId: String(body.buyerTaxId || ''),
+          amountWithoutTax,
+          taxAmount,
+          totalAmount,
+          existingInvoices: invoicesStore
+        });
+
+        if (!integrity.valid || !project || !projectPrereq) {
+          return res.status(422).json({
+            success: false,
+            error: integrity.errors[0] || '发票合规校验未通过，禁止入账',
+            errors: integrity.errors,
+            checks: integrity.checks
+          });
+        }
+
+        const nowTimestamp = new Date().toISOString().replace('T', ' ').slice(0, 16);
+        const today = nowTimestamp.slice(0, 10);
+
+        const newInvoice: ProcurementInvoiceRecord = {
+          id: `INV-${Date.now().toString().slice(-8)}`,
+          bindingMode,
+          projectId: project.id,
+          projectName: project.projectName,
+          department: project.department,
+          contractId: bindingMode === 'contract' ? contract?.id : undefined,
+          contractNo: bindingMode === 'contract' ? contract?.contractNo : undefined,
+          contractName: bindingMode === 'contract' ? contract?.contractName : undefined,
+          noContractExemptionReason:
+            bindingMode === 'small_project_direct' ? String(body.noContractExemptionReason || '').trim() : undefined,
+          invoiceType: body.invoiceType || '电子发票（普通发票）',
+          invoiceCode: String(body.invoiceCode || '').trim(),
+          invoiceNumber,
+          invoiceDate: String(body.invoiceDate || today).trim(),
+          buyerName: String(body.buyerName || '').trim(),
+          buyerTaxId: String(body.buyerTaxId || '').trim().toUpperCase(),
+          buyerAddressPhone: body.buyerAddressPhone ? String(body.buyerAddressPhone).trim() : undefined,
+          buyerBankAccount: body.buyerBankAccount ? String(body.buyerBankAccount).trim() : undefined,
+          sellerName: String(body.sellerName || contract?.vendorName || project.vendor?.companyName || '').trim(),
+          sellerTaxId: String(body.sellerTaxId || contract?.vendorCreditCode || project.vendor?.creditCode || '').trim().toUpperCase(),
+          sellerAddressPhone: body.sellerAddressPhone ? String(body.sellerAddressPhone).trim() : undefined,
+          sellerBankAccount: body.sellerBankAccount ? String(body.sellerBankAccount).trim() : undefined,
+          itemName: String(body.itemName || project.projectName).trim(),
+          specification: body.specification ? String(body.specification).trim() : undefined,
+          unit: body.unit ? String(body.unit).trim() : '次',
+          quantity: Number(body.quantity || 1),
+          unitPrice: Number(body.unitPrice || amountWithoutTax),
+          amountWithoutTax: Number(amountWithoutTax.toFixed(2)),
+          taxRate: Number(taxRate),
+          taxAmount: Number(taxAmount.toFixed(2)),
+          totalAmount: Number(totalAmount.toFixed(2)),
+          totalAmountChinese: String(body.totalAmountChinese || '').trim() || amountToChineseCurrency(totalAmount),
+          issuer: body.issuer ? String(body.issuer).trim() : undefined,
+          remarks: body.remarks ? String(body.remarks).trim() : '',
+          fileName: body.fileName ? String(body.fileName).slice(0, 200) : undefined,
+          fileUrl:
+            typeof body.fileUrl === 'string' &&
+            (body.fileUrl.startsWith('/assets/') ||
+              body.fileUrl.startsWith('data:application/pdf;base64,') ||
+              /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(body.fileUrl))
+              ? body.fileUrl
+              : undefined,
+          fileMimeType: body.fileMimeType ? String(body.fileMimeType) : undefined,
+          verificationChecks: integrity.checks,
+          paymentStatus: '已核验待付款',
+          paymentVoucherNo: body.paymentVoucherNo ? String(body.paymentVoucherNo).trim() : '',
+          createdBy: user?.name || '台账管理员',
+          createdAt: nowTimestamp,
+          verifiedBy: user?.name || '台账管理员',
+          verifiedAt: nowTimestamp
+        };
+
+        invoicesStore.unshift(newInvoice);
+        savePersistentInvoices(invoicesStore);
+
+        // 更新关联合同的核销状态
+        if (contract) {
+          const statsAfter = computeContractWithStats(contract, invoicesStore);
+          contractsStore = contractsStore.map(c =>
+            c.id === contract.id ? { ...c, status: statsAfter.status, updatedAt: nowTimestamp } : c
+          );
+          savePersistentContracts(contractsStore);
+        }
+
+        // 回写关联项目台账的发票汇总
+        const projectInvoices = invoicesStore.filter(inv => inv.projectId === project.id);
+        const totalProjInvoiced = Number(
+          projectInvoices.reduce((s, i) => s + Number(i.totalAmount || 0), 0).toFixed(2)
+        );
+        const totalProjPreTax = Number(
+          projectInvoices.reduce((s, i) => s + Number(i.amountWithoutTax || 0), 0).toFixed(2)
+        );
+        const totalProjTax = Number(
+          projectInvoices.reduce((s, i) => s + Number(i.taxAmount || 0), 0).toFixed(2)
+        );
+        const updatedProj: HospitalProjectRecord = {
+          ...project,
+          relatedDocsCount: Number(project.relatedDocsCount || 0) + 1,
+          invoice: {
+            ...project.invoice,
+            invoiceNumber: projectInvoices.map(i => i.invoiceNumber).join(' / '),
+            invoiceCode: newInvoice.invoiceCode || project.invoice.invoiceCode || '全电发票无代码',
+            amountWithoutTax: totalProjPreTax,
+            taxRate: newInvoice.taxRate,
+            taxAmount: totalProjTax,
+            totalAmount: totalProjInvoiced,
+            totalAmountChinese: amountToChineseCurrency(totalProjInvoiced),
+            invoiceDate: newInvoice.invoiceDate,
+            taxCheckStatus: 'verified',
+            taxCheckTime: nowTimestamp,
+            paymentStatus: '财务核销中'
+          },
+          complianceDossier: project.complianceDossier
+            ? {
+                ...project.complianceDossier,
+                auditTrail: [
+                  {
+                    id: `AUD-INV-${Date.now()}`,
+                    timestamp: nowTimestamp,
+                    operatorName: user?.name || '台账管理员',
+                    operatorRole: user?.role || '设备科',
+                    action: '电子发票查重核验入账',
+                    detail: `已登记发票 ${newInvoice.invoiceNumber}（¥${newInvoice.totalAmount.toFixed(2)}，${newInvoice.remarks || newInvoice.itemName}），累计开票 ¥${totalProjInvoiced.toFixed(2)}`
+                  },
+                  ...(project.complianceDossier.auditTrail || [])
+                ]
+              }
+            : undefined
+        };
+        upsertDynamicProjectRecord(updatedProj);
+
+        res.status(201).json({
+          success: true,
+          data: newInvoice
+        });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+      }
+    }
+  );
+
+  app.put(
+    '/api/invoices/:id/payment-status',
+    requireRbac(canOperateProjectLedgerByPolicy, '更新发票核销与付款状态'),
+    (req, res) => {
+      try {
+        const { id } = req.params;
+        const idx = invoicesStore.findIndex(inv => inv.id === id);
+        if (idx < 0) {
+          return res.status(404).json({ success: false, error: '未找到指定发票记录' });
+        }
+        const { paymentStatus, paymentVoucherNo } = req.body || {};
+        const allowedStatuses = ['待核验', '已核验待付款', '财务核销中', '已支付归档'];
+        if (!allowedStatuses.includes(paymentStatus)) {
+          return res.status(400).json({ success: false, error: '无效的核销付款状态' });
+        }
+        const updated: ProcurementInvoiceRecord = {
+          ...invoicesStore[idx],
+          paymentStatus,
+          paymentVoucherNo: paymentVoucherNo !== undefined ? String(paymentVoucherNo).trim() : invoicesStore[idx].paymentVoucherNo
+        };
+        invoicesStore[idx] = updated;
+        savePersistentInvoices(invoicesStore);
+
+        // 若同一项目下所有发票均已支付归档，同步更新项目台账付款状态
+        const proj = findMergedProjectById(updated.projectId);
+        if (proj) {
+          const allProjInvs = invoicesStore.filter(i => i.projectId === proj.id);
+          const allPaid = allProjInvs.length > 0 && allProjInvs.every(i => i.paymentStatus === '已支付归档');
+          upsertDynamicProjectRecord({
+            ...proj,
+            invoice: {
+              ...proj.invoice,
+              paymentStatus: allPaid ? '已支付电汇' : '财务核销中',
+              paymentDocNo: updated.paymentVoucherNo || proj.invoice.paymentDocNo
+            }
+          });
+        }
+
+        res.json({ success: true, data: updated });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/invoices/:id',
+    requireRbac(canOperateProjectLedgerByPolicy, '撤销未归档发票'),
+    (req, res) => {
+      try {
+        const { id } = req.params;
+        const target = invoicesStore.find(inv => inv.id === id);
+        if (!target) {
+          return res.status(404).json({ success: false, error: '未找到指定发票记录' });
+        }
+        if (target.paymentStatus === '已支付归档') {
+          return res.status(422).json({
+            success: false,
+            error: '禁止删除已完成财务支付归档的发票凭证'
+          });
+        }
+        invoicesStore = invoicesStore.filter(inv => inv.id !== id);
+        savePersistentInvoices(invoicesStore);
+        res.json({ success: true, deletedId: id });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+      }
+    }
+  );
+
+  // 19B-3. 服务端多模态 PDF/图片电子发票与合同智能识别提取接口（基于 @google/genai gemini-4-hydrogen）
+  app.post(
+    '/api/contract-invoice/parse-document',
+    requireRbac(canOperateProjectLedgerByPolicy, '智能识别电子发票或合同文件'),
+    async (req, res) => {
+      try {
+        const { docType, fileName, mimeType, base64Data } = req.body || {};
+        const allowedMimeTypes = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+        if (!mimeType || !allowedMimeTypes.includes(String(mimeType))) {
+          return res.status(400).json({
+            success: false,
+            error: '仅支持上传 PDF、PNG、JPG 或 WEBP 格式的电子发票/合同文件'
+          });
+        }
+        if (!base64Data || typeof base64Data !== 'string') {
+          return res.status(400).json({ success: false, error: '缺少文件内容，无法识别' });
+        }
+        // Strip optional data URI prefix
+        const cleanBase64 = base64Data.includes(',') ? base64Data.split(',').pop() || '' : base64Data;
+        const approxBytes = Math.floor((cleanBase64.length * 3) / 4);
+        if (approxBytes > 10 * 1024 * 1024) {
+          return res.status(413).json({ success: false, error: '单份文件大小不能超过 10MB' });
+        }
+
+        // 对于标准中国全电 PDF 电子发票（含矢量文本与 ToUnicode 编码表），优先执行本地无损精准解析（毫秒级、零误识、不依赖外部并发）
+        if (docType !== 'contract' && String(mimeType) === 'application/pdf') {
+          try {
+            const pdfBuffer = Buffer.from(cleanBase64, 'base64');
+            const localFields = extractChineseEInvoiceFromPdfBuffer(pdfBuffer);
+            if (localFields && localFields.invoiceNumber && Number(localFields.totalAmount || 0) > 0) {
+              return res.json({
+                success: true,
+                docType: 'invoice',
+                modelUsed: 'pdf-vector-local',
+                fields: localFields
+              });
+            }
+          } catch {
+            // 非矢量/扫描件 PDF 自动转入下方服务端多模态视觉识别
+          }
+        }
+
+        const apiKey = process.env.GEMINI_API_KEY;
+        if (!apiKey) {
+          return res.status(503).json({
+            success: false,
+            error: '服务端尚未配置 GEMINI_API_KEY，请在设置面板配置密钥，或直接手工核对录入票面字段。'
+          });
+        }
+
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build'
+            }
+          }
+        });
+
+        const filePart = {
+          inlineData: {
+            mimeType: String(mimeType),
+            data: cleanBase64
+          }
+        };
+
+        const runMultimodalExtract = async (
+          promptText: string,
+          schemaProperties: Record<string, { type: Type }>
+        ) => {
+          const attempts: Array<{ model: string; delayMs: number }> = [
+            { model: 'gemini-4-hydrogen', delayMs: 0 },
+            { model: 'gemini-4-hydrogen', delayMs: 800 },
+            { model: 'gemini-3.1-flash-lite', delayMs: 0 },
+            { model: 'gemini-3.1-flash-lite', delayMs: 800 }
+          ];
+          let lastErr: any = null;
+          for (const attempt of attempts) {
+            if (attempt.delayMs > 0) {
+              await new Promise(resolve => setTimeout(resolve, attempt.delayMs));
+            }
+            try {
+              const response = await ai.models.generateContent({
+                model: attempt.model,
+                contents: {
+                  parts: [filePart, { text: promptText }]
+                },
+                config: {
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    properties: schemaProperties
+                  }
+                }
+              });
+              const rawText = (response.text ?? '{}').trim();
+              const parsed = JSON.parse(rawText);
+              return { parsed, modelUsed: attempt.model };
+            } catch (err: any) {
+              lastErr = err;
+              const code = Number(err?.status || err?.code || 0);
+              const msg = String(err?.message || '');
+              const isTransient =
+                code === 503 ||
+                code === 429 ||
+                code === 500 ||
+                msg.includes('503') ||
+                msg.includes('UNAVAILABLE') ||
+                msg.includes('high demand') ||
+                msg.includes('RESOURCE_EXHAUSTED');
+              if (!isTransient) {
+                throw err;
+              }
+            }
+          }
+          throw lastErr;
+        };
+
+        if (docType === 'contract') {
+          const { parsed, modelUsed } = await runMultimodalExtract(
+            `请精准识别这份医院采购/维保/检测合同文件（文件名：${String(fileName || '合同文件').slice(0, 100)}），提取关键结构化条款。日期统一为 YYYY-MM-DD 格式，金额统一为纯数字（元）。无法识别的字段请返回空字符串或 0。`,
+            {
+              contractNo: { type: Type.STRING },
+              contractName: { type: Type.STRING },
+              vendorName: { type: Type.STRING },
+              vendorCreditCode: { type: Type.STRING },
+              vendorContact: { type: Type.STRING },
+              vendorPhone: { type: Type.STRING },
+              vendorBankName: { type: Type.STRING },
+              vendorBankAccount: { type: Type.STRING },
+              totalAmount: { type: Type.NUMBER },
+              signedDate: { type: Type.STRING },
+              startDate: { type: Type.STRING },
+              endDate: { type: Type.STRING },
+              paymentTerms: { type: Type.STRING },
+              remarks: { type: Type.STRING }
+            }
+          );
+          return res.json({ success: true, docType: 'contract', modelUsed, fields: parsed });
+        }
+
+        const { parsed, modelUsed } = await runMultimodalExtract(
+          `请精准识别这份中国增值税电子发票/普通发票/专用发票（文件名：${String(fileName || '电子发票').slice(0, 100)}），提取全部票面关键字段。注意：开票日期统一输出为 YYYY-MM-DD；税率输出小数（例如 6% 输出 0.06，13% 输出 0.13）；不含税金额、税额、价税合计输出精确到两位小数的数字；备注栏文字请完整提取。`,
+          {
+            invoiceType: { type: Type.STRING },
+            invoiceCode: { type: Type.STRING },
+            invoiceNumber: { type: Type.STRING },
+            invoiceDate: { type: Type.STRING },
+            buyerName: { type: Type.STRING },
+            buyerTaxId: { type: Type.STRING },
+            buyerAddressPhone: { type: Type.STRING },
+            buyerBankAccount: { type: Type.STRING },
+            sellerName: { type: Type.STRING },
+            sellerTaxId: { type: Type.STRING },
+            sellerAddressPhone: { type: Type.STRING },
+            sellerBankAccount: { type: Type.STRING },
+            itemName: { type: Type.STRING },
+            specification: { type: Type.STRING },
+            unit: { type: Type.STRING },
+            quantity: { type: Type.NUMBER },
+            unitPrice: { type: Type.NUMBER },
+            amountWithoutTax: { type: Type.NUMBER },
+            taxRate: { type: Type.NUMBER },
+            taxAmount: { type: Type.NUMBER },
+            totalAmount: { type: Type.NUMBER },
+            totalAmountChinese: { type: Type.STRING },
+            issuer: { type: Type.STRING },
+            remarks: { type: Type.STRING }
+          }
+        );
+
+        return res.json({ success: true, docType: 'invoice', modelUsed, fields: parsed });
+      } catch (err: any) {
+        console.error('[ContractInvoice Parse Error]', err);
+        const rawMsg = String(err?.message || '');
+        const code = Number(err?.status || err?.code || 0);
+        const isHighDemand =
+          code === 503 || rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand');
+        const isQuota = code === 429 || rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED');
+        const isAuth = code === 401 || code === 403 || rawMsg.includes('API_KEY_INVALID');
+
+        const status = isAuth ? 403 : isQuota ? 429 : isHighDemand ? 503 : 502;
+        const friendlyError = isAuth
+          ? '服务端智能识别密钥无效或权限不足，请检查密钥配置或直接手工核对录入票面字段。'
+          : isQuota
+          ? '当前智能识别调用频率达到上限，请稍后重试或直接手工核对录入票面字段。'
+          : isHighDemand
+          ? '当前智能识别模型并发繁忙，已自动重试仍暂时拥堵，请稍候数秒再试或直接手工核对录入。'
+          : '智能识别服务暂时异常，请稍后重试或直接手工核对填写票面信息。';
+
+        return res.status(status).json({
+          success: false,
+          error: friendlyError
+        });
+      }
+    }
+  );
+
   app.post(
     '/api/project-ledger/upsert-from-work-order',
     requireRbac(canParticipateDispatchDiscussionByPolicy, '工单收费自动立项至设备项目台账'),
@@ -6512,17 +9100,30 @@ ${userQuestion}
     }
   );
 
-  // 19C. 电子审批流持久化与项目台账自动回写接口
-  app.get('/api/approvals', (_req, res) => {
-    res.json({ success: true, data: approvalsStore });
+  // 19C. 电子审批流持久化与项目台账自动回写接口（严禁外部供应商访问或审批院内申请单）
+  const canAccessInternalApprovals = (user: any) => resolveRoleArchetype(user) !== 'vendor';
+
+  app.get('/api/approvals', requireRbac(canAccessInternalApprovals, '查看院内电子审批单'), (_req, res) => {
+    const validApprovals = approvalsStore.filter(
+      a => a && typeof a.id === 'string' && a.id.trim().length > 0 && typeof a.status === 'string' && a.status.trim().length > 0
+    );
+    res.json({ success: true, data: validApprovals });
   });
 
-  app.post('/api/approvals', (req, res) => {
+  app.post('/api/approvals', requireRbac(canAccessInternalApprovals, '提交院内电子审批申请'), (req, res) => {
     try {
-      const payload = req.body as ApprovalApplication;
-      if (!payload || !payload.id) {
-        return res.status(400).json({ success: false, error: '审批单数据不完整' });
+      const rawPayload = req.body as Partial<ApprovalApplication>;
+      if (!rawPayload || !rawPayload.id || !rawPayload.title) {
+        return res.status(400).json({ success: false, error: '审批单数据不完整（缺少单号或标题）' });
       }
+      const payload: ApprovalApplication = {
+        ...rawPayload,
+        id: String(rawPayload.id).trim(),
+        title: String(rawPayload.title).trim(),
+        status: (typeof rawPayload.status === 'string' && rawPayload.status.trim()
+          ? rawPayload.status.trim()
+          : 'pending_dept') as ApprovalApplication['status']
+      } as ApprovalApplication;
       const idx = approvalsStore.findIndex(a => a.id === payload.id);
       if (idx >= 0) {
         approvalsStore[idx] = { ...approvalsStore[idx], ...payload };
@@ -6581,7 +9182,7 @@ ${userQuestion}
     }
   });
 
-  app.put('/api/approvals/:id', (req, res) => {
+  app.put('/api/approvals/:id', requireRbac(canAccessInternalApprovals, '更新或批复院内电子审批单'), (req, res) => {
     try {
       const { id } = req.params;
       const patch = req.body || {};
@@ -7269,37 +9870,79 @@ ${userQuestion}
     });
   });
 
-  app.post('/api/vendor-collaboration/orders', (req, res) => {
-    try {
-      const payload = req.body;
-      if (!payload || !payload.id) {
-        return res.status(400).json({ success: false, error: '外协协同单数据不完整' });
+  app.post(
+    '/api/vendor-collaboration/orders',
+    requireRbac(canParticipateDispatchDiscussionByPolicy, '创建医院外协协同派工单'),
+    (req, res) => {
+      try {
+        const payload = req.body;
+        if (!payload || !payload.id) {
+          return res.status(400).json({ success: false, error: '外协协同单数据不完整' });
+        }
+        const idx = vendorCollabOrdersStore.findIndex(
+          (o: any) => o.id === payload.id || (payload.workOrderId && o.workOrderId === payload.workOrderId)
+        );
+        if (idx >= 0) {
+          vendorCollabOrdersStore[idx] = normalizeServerVendorCollabOrder({ ...vendorCollabOrdersStore[idx], ...payload });
+        } else {
+          vendorCollabOrdersStore.unshift(normalizeServerVendorCollabOrder(payload));
+        }
+        savePersistentVendorCollabOrders(vendorCollabOrdersStore);
+        res.json({ success: true, data: vendorCollabOrdersStore[idx >= 0 ? idx : 0] });
+      } catch (e: any) {
+        res.status(500).json({ success: false, error: e.message });
       }
-      const idx = vendorCollabOrdersStore.findIndex(
-        (o: any) => o.id === payload.id || (payload.workOrderId && o.workOrderId === payload.workOrderId)
-      );
-      if (idx >= 0) {
-        vendorCollabOrdersStore[idx] = { ...vendorCollabOrdersStore[idx], ...payload };
-      } else {
-        vendorCollabOrdersStore.unshift(payload);
-      }
-      savePersistentVendorCollabOrders(vendorCollabOrdersStore);
-      res.json({ success: true, data: vendorCollabOrdersStore[idx >= 0 ? idx : 0] });
-    } catch (e: any) {
-      res.status(500).json({ success: false, error: e.message });
     }
-  });
+  );
 
   app.put('/api/vendor-collaboration/orders/:id', (req, res) => {
     try {
       const { id } = req.params;
       const patch = req.body || {};
+      const reqUser = extractRequestUser(req);
+      const reqArch = resolveRoleArchetype(reqUser);
       const idx = vendorCollabOrdersStore.findIndex((o: any) => o.id === id);
+      const existingOrder = idx >= 0 ? vendorCollabOrdersStore[idx] : null;
+
+      // 供应商端防越权校验：严禁供应商自行归档入库，或跳过院方议价底价擅自核准进入维修状态
+      if (reqArch === 'vendor') {
+        if (!existingOrder) {
+          return res.status(403).json({
+            success: false,
+            error: '权限不足：外部服务商无权新建医院外协协同单'
+          });
+        }
+        if (patch.status === 'ARCHIVED') {
+          return res.status(403).json({
+            success: false,
+            error: '权限不足：外协协同单最终归档入库仅限医院医学工程主管操作'
+          });
+        }
+        if (patch.status === 'APPROVED_REPAIRING' && existingOrder.status !== 'APPROVED_REPAIRING') {
+          const existingRounds = Array.isArray(existingOrder.negotiationRounds) ? existingOrder.negotiationRounds : [];
+          const latestHospitalRound = existingRounds.length > 0 ? existingRounds[existingRounds.length - 1] : null;
+          const hospitalDemandedPrice = Number(latestHospitalRound?.demandedPrice || 0);
+          const proposedFinalPrice = Number(patch.finalNegotiatedPrice || 0);
+          const canVendorAcceptHospitalTarget =
+            existingOrder.status === 'MULTI_DEPT_NEGOTIATING' &&
+            hospitalDemandedPrice > 0 &&
+            proposedFinalPrice > 0 &&
+            proposedFinalPrice <= hospitalDemandedPrice;
+
+          if (!canVendorAcceptHospitalTarget) {
+            return res.status(403).json({
+              success: false,
+              error: '权限不足：未经医院多科室议价核定目标底价，外部服务商无权擅自审批进入核准维修状态'
+            });
+          }
+        }
+      }
+
       let savedOrder: any;
       if (idx >= 0) {
-        savedOrder = { ...vendorCollabOrdersStore[idx], ...patch, id };
+        savedOrder = normalizeServerVendorCollabOrder({ ...vendorCollabOrdersStore[idx], ...patch, id });
       } else {
-        savedOrder = { ...patch, id };
+        savedOrder = normalizeServerVendorCollabOrder({ ...patch, id });
       }
 
       // 审计强阻断检查：若外协协同单拟归档入库且涉及费用，必须先通过关联项目台账三支柱校验
@@ -7403,45 +10046,705 @@ ${userQuestion}
     }
   });
 
-  // Vite middleware in development vs production static build
-  const isDev =
-    process.env.NODE_ENV === 'development' ||
-    !process.env.NODE_ENV ||
-    Boolean(process.env.K_SERVICE?.startsWith('ais-dev-'));
+  // =========================================================================
+  // REGULATORY PLATFORMS ARCHIVE, PAPER-FILING ATTACHMENTS & LIVE WEB RADAR
+  // =========================================================================
+  let regulatoryStateStore: PersistentRegulatoryState = loadPersistentRegulatoryState();
 
-  const distHtmlPath = path.join(process.cwd(), 'dist', 'index.html');
+  const ALLOWED_REGULATORY_MIME_TO_EXT: Record<string, { ext: string; safeMime: string }> = {
+    'application/pdf': { ext: '.pdf', safeMime: 'application/pdf' },
+    'image/png': { ext: '.png', safeMime: 'image/png' },
+    'image/jpeg': { ext: '.jpg', safeMime: 'image/jpeg' },
+    'image/jpg': { ext: '.jpg', safeMime: 'image/jpeg' },
+    'image/webp': { ext: '.webp', safeMime: 'image/webp' },
+    'application/msword': { ext: '.doc', safeMime: 'application/msword' },
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': {
+      ext: '.docx',
+      safeMime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    }
+  };
+
+  const EXT_TO_SAFE_MIME: Record<string, string> = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  };
+
+  app.get('/api/regulatory/state', (_req, res) => {
+    res.json({
+      success: true,
+      data: regulatoryStateStore
+    });
+  });
+
+  app.post('/api/regulatory/state', (req, res) => {
+    try {
+      const { platforms, documents, logs } = req.body || {};
+      if (!Array.isArray(platforms) || !Array.isArray(documents) || !Array.isArray(logs)) {
+        return res.status(400).json({
+          success: false,
+          error: '请求参数格式无效：platforms、documents、logs 必须为数组'
+        });
+      }
+      regulatoryStateStore = {
+        platforms,
+        documents,
+        logs,
+        updatedAt: new Date().toISOString()
+      };
+      savePersistentRegulatoryState(regulatoryStateStore);
+      return res.json({ success: true, updatedAt: regulatoryStateStore.updatedAt });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || '保存监管平台档案失败' });
+    }
+  });
+
+  app.post('/api/regulatory/upload', (req, res) => {
+    try {
+      const { fileName, mimeType, dataBase64 } = req.body || {};
+      if (typeof fileName !== 'string' || !fileName.trim() || typeof dataBase64 !== 'string' || !dataBase64.trim()) {
+        return res.status(400).json({ success: false, error: '缺少有效的文件名称或文件内容' });
+      }
+
+      const cleanOriginalName = path.basename(fileName.trim()).slice(0, 180);
+      const rawExt = path.extname(cleanOriginalName).toLowerCase();
+      const mimeEntry = typeof mimeType === 'string' ? ALLOWED_REGULATORY_MIME_TO_EXT[mimeType.toLowerCase()] : undefined;
+
+      let resolvedExt = mimeEntry?.ext || '';
+      let resolvedMime = mimeEntry?.safeMime || '';
+      if (!resolvedExt && rawExt && EXT_TO_SAFE_MIME[rawExt]) {
+        resolvedExt = rawExt;
+        resolvedMime = EXT_TO_SAFE_MIME[rawExt];
+      }
+
+      if (!resolvedExt || !resolvedMime) {
+        return res.status(400).json({
+          success: false,
+          error: '仅支持上传 PDF、JPG/PNG/WEBP 扫描件或 DOC/DOCX 文档'
+        });
+      }
+
+      const buffer = Buffer.from(dataBase64, 'base64');
+      const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+      if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
+        return res.status(400).json({
+          success: false,
+          error: '上传文件为空或超过 10MB 大小限制'
+        });
+      }
+
+      if (!fs.existsSync(REGULATORY_UPLOADS_DIR)) {
+        fs.mkdirSync(REGULATORY_UPLOADS_DIR, { recursive: true });
+      }
+
+      const safeFileId = `reg_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${resolvedExt}`;
+      const baseDir = path.resolve(REGULATORY_UPLOADS_DIR);
+      const targetPath = path.resolve(baseDir, safeFileId);
+      if (!targetPath.startsWith(baseDir + path.sep)) {
+        return res.status(400).json({ success: false, error: '非法文件路径' });
+      }
+
+      fs.writeFileSync(targetPath, buffer);
+
+      const fileSizeLabel = buffer.length < 1024 * 1024
+        ? `${Math.max(1, Math.round(buffer.length / 1024))} KB`
+        : `${(buffer.length / (1024 * 1024)).toFixed(2)} MB`;
+
+      return res.json({
+        success: true,
+        data: {
+          id: safeFileId,
+          fileName: cleanOriginalName,
+          mimeType: resolvedMime,
+          fileSize: fileSizeLabel,
+          sizeBytes: buffer.length,
+          uploadedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+          url: `/api/regulatory/files/${encodeURIComponent(safeFileId)}`
+        }
+      });
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || '上传留存材料失败' });
+    }
+  });
+
+  app.get('/api/regulatory/files/:fileId', (req, res) => {
+    try {
+      const fileId = String(req.params.fileId || '');
+      if (!/^reg_[a-zA-Z0-9_-]+\.(pdf|png|jpg|jpeg|webp|doc|docx)$/.test(fileId)) {
+        return res.status(400).json({ success: false, error: '无效的附件标识符' });
+      }
+
+      const baseDir = path.resolve(REGULATORY_UPLOADS_DIR);
+      const resolvedPath = path.resolve(baseDir, fileId);
+      if (!resolvedPath.startsWith(baseDir + path.sep)) {
+        return res.status(403).json({ success: false, error: '禁止访问该路径' });
+      }
+
+      if (!fs.existsSync(resolvedPath)) {
+        return res.status(404).json({ success: false, error: '留存附件不存在或已被清理' });
+      }
+
+      const ext = path.extname(fileId).toLowerCase();
+      const safeMime = EXT_TO_SAFE_MIME[ext] || 'application/octet-stream';
+      const forceDownload = req.query.download === '1';
+      const isInlinePreviewable = safeMime === 'application/pdf' || safeMime.startsWith('image/');
+      const dispositionType = forceDownload || !isInlinePreviewable ? 'attachment' : 'inline';
+
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', safeMime);
+      res.setHeader('Content-Disposition', `${dispositionType}; filename="${fileId}"`);
+      return res.sendFile(resolvedPath);
+    } catch (e: any) {
+      return res.status(500).json({ success: false, error: e?.message || '读取留存附件失败' });
+    }
+  });
+
+  // In-memory TTL cache (15 minutes) to avoid redundant quota usage
+  const regulatoryLiveCache = new Map<string, { expiresAt: number; data: any }>();
+
+  const decodeBasicXmlEntities = (str: string): string =>
+    str
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const CATEGORY_KEYWORDS_ZH: Record<string, string> = {
+    radiation: '核技术利用 辐射安全',
+    special_equipment: '特种设备 检验 安全监管',
+    medical_device: '医疗器械 不良事件 监管',
+    metrology: '计量 强制检定',
+    occupational_health: '放射卫生 职业健康',
+    environmental: '环境影响评价 环保验收',
+    other: '医疗机构 行政审批 通知公告'
+  };
+
+  async function fetchLivePublicRegulatoryRss(params: {
+    platformName: string;
+    managingAuthority: string;
+    superiorMinistry: string;
+    category: string;
+    customQuery: string;
+  }): Promise<{
+    items: Array<{
+      title: string;
+      dateHint?: string;
+      category: string;
+      summary: string;
+      impactOnHospital?: string;
+      sourceUrl?: string;
+    }>;
+    sources: Array<{ title: string; uri: string; domain: string }>;
+    usedQueries: string[];
+  }> {
+    const authBase = (params.managingAuthority || params.superiorMinistry || '').replace(/^中华人民共和国/, '').trim();
+    const catHint = CATEGORY_KEYWORDS_ZH[params.category] || '政策 通知公告';
+    const cleanPlatform = params.platformName.replace(/（[^）]*）|\([^)]*\)/g, '').trim();
+
+    const candidateQueries: string[] = [];
+    if (params.customQuery) {
+      candidateQueries.push(`${authBase} ${params.customQuery}`.trim());
+      candidateQueries.push(`${cleanPlatform} ${params.customQuery}`.trim());
+    } else {
+      candidateQueries.push(`${authBase} ${cleanPlatform}`.trim());
+      candidateQueries.push(`${authBase} ${catHint}`.trim());
+      if (params.superiorMinistry && params.superiorMinistry !== params.managingAuthority) {
+        const supBase = params.superiorMinistry.replace(/^中华人民共和国/, '').trim();
+        candidateQueries.push(`${supBase} ${catHint}`.trim());
+      }
+    }
+
+    const dedupQueries = Array.from(new Set(candidateQueries.filter(Boolean))).slice(0, 3);
+    const items: Array<{
+      title: string;
+      dateHint?: string;
+      category: string;
+      summary: string;
+      impactOnHospital?: string;
+      sourceUrl?: string;
+    }> = [];
+    const sources: Array<{ title: string; uri: string; domain: string }> = [];
+    const seenLinks = new Set<string>();
+    const seenTitles = new Set<string>();
+    const usedQueries: string[] = [];
+
+    for (const qText of dedupQueries) {
+      if (items.length >= 6) break;
+      usedQueries.push(qText);
+      const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(qText)}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans`;
+      try {
+        const resp = await fetch(rssUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HospitalComplianceBot/1.0)' },
+          signal: AbortSignal.timeout(7000)
+        });
+        if (!resp.ok) continue;
+        const xml = await resp.text();
+        const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)];
+
+        for (const m of matches) {
+          if (items.length >= 8) break;
+          const block = m[1];
+          const rawTitle = decodeBasicXmlEntities(block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '');
+          const rawLink = decodeBasicXmlEntities(block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '');
+          const rawPubDate = decodeBasicXmlEntities(block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] || '');
+          const rawSource = decodeBasicXmlEntities(block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || '');
+          const rawSourceUrl = (block.match(/<source[^>]*url="([^"]+)"/)?.[1] || '').trim();
+
+          if (!rawTitle || !rawLink) continue;
+
+          let parsedLink: URL;
+          try {
+            parsedLink = new URL(rawLink);
+            if (parsedLink.protocol !== 'http:' && parsedLink.protocol !== 'https:') continue;
+          } catch {
+            continue;
+          }
+
+          const cleanTitle = rawSource && rawTitle.endsWith(` - ${rawSource}`)
+            ? rawTitle.slice(0, -(` - ${rawSource}`).length).trim()
+            : rawTitle;
+          const normKey = cleanTitle.slice(0, 28);
+          if (seenLinks.has(rawLink) || seenTitles.has(normKey)) continue;
+          seenLinks.add(rawLink);
+          seenTitles.add(normKey);
+
+          let dateHint = '近期公开资讯';
+          if (rawPubDate) {
+            const dt = new Date(rawPubDate);
+            if (!Number.isNaN(dt.getTime())) {
+              dateHint = dt.toISOString().slice(0, 10);
+            }
+          }
+
+          let domain = parsedLink.hostname.replace(/^www\./, '');
+          if (rawSourceUrl) {
+            try {
+              const sp = new URL(rawSourceUrl);
+              if (sp.protocol === 'http:' || sp.protocol === 'https:') {
+                domain = sp.hostname.replace(/^www\./, '');
+              }
+            } catch {}
+          }
+
+          items.push({
+            title: cleanTitle,
+            dateHint,
+            category: rawSource || '公开资讯',
+            summary: `来源媒体/机构：${rawSource || domain}（发布日期 ${dateHint}）。点击标题或下方来源链接可直接跳转原文查阅政策及通知详情。`,
+            sourceUrl: rawLink
+          });
+
+          sources.push({
+            title: rawSource ? `${cleanTitle}（${rawSource}）` : cleanTitle,
+            uri: rawLink,
+            domain
+          });
+        }
+      } catch (rssErr: any) {
+        console.warn('[Regulatory Live Updates] RSS query skipped:', rssErr?.message || rssErr);
+      }
+    }
+
+    return { items, sources, usedQueries };
+  }
+
+  app.post('/api/regulatory/live-updates', async (req, res) => {
+    try {
+      const platformId = Number(req.body?.platformId || 0);
+      const platformName = String(req.body?.platformName || '').trim().slice(0, 120);
+      const managingAuthority = String(req.body?.managingAuthority || '').trim().slice(0, 120);
+      const superiorMinistry = String(req.body?.superiorMinistry || '').trim().slice(0, 120);
+      const category = String(req.body?.category || 'other').trim().slice(0, 40);
+      const customQuery = String(req.body?.customQuery || '').trim().slice(0, 120);
+      const forceRefresh = Boolean(req.body?.forceRefresh);
+
+      if (!platformName && !managingAuthority) {
+        return res.status(400).json({ success: false, error: '请提供监管平台名称或管理机关名称' });
+      }
+
+      const cacheKey = `${platformId}::${platformName}::${customQuery}`;
+      const cached = regulatoryLiveCache.get(cacheKey);
+      if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+        return res.json({ success: true, data: cached.data });
+      }
+
+      const queryFocus = customQuery
+        ? `${managingAuthority || superiorMinistry} ${platformName} ${customQuery}`
+        : `${managingAuthority || superiorMinistry} ${platformName} 医疗机构 最新政策 通知公告 办事指南 申报流程`;
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      let geminiQuotaLimited = false;
+      let lastGeminiError = '';
+
+      if (apiKey) {
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+        });
+
+        const prompt = [
+          `你是一名中国公立医院行政合规与医学装备监管档案研究员。`,
+          `请使用网络搜索工具检索以下监管部门与政务申报平台的近期官方公开动态、政策法规修订、审批办理流程变更、政务窗口公告或系统升级维护通知：`,
+          `- 监管平台名称：${platformName || '未指定'}`,
+          `- 主管/管理机关：${managingAuthority || superiorMinistry || '未指定'}`,
+          `- 上级部委：${superiorMinistry || '未指定'}`,
+          customQuery ? `- 重点检索关键词：${customQuery}` : `- 重点关注方向：面向山东省及全国医疗机构的行政许可、年度申报、材料邮寄/网办要求及最新通知公告`,
+          ``,
+          `请严格基于搜索到的真实公开信息，输出一个标准 JSON 代码块（\`\`\`json ... \`\`\`），结构如下：`,
+          `{`,
+          `  "overview": "用2-3句客观凝练的话概括近期该监管部门及平台的总体政策与办事动向",`,
+          `  "items": [`,
+          `    {`,
+          `      "title": "具体公告/政策/动态标题",`,
+          `      "dateHint": "发布时间或年份（如 2025-11 或 近期）",`,
+          `      "category": "政策法规 | 办事指南 | 系统公告 | 监管通报",`,
+          `      "summary": "简明扼要的核心要点摘要（50-100字）",`,
+          `      "impactOnHospital": "对公立医院医学工程科/申报经办工作的具体参考建议"`,
+          `    }`,
+          `  ]`,
+          `}`,
+          `请尽量整理 3-6 条与该部门高度相关且有据可查的条目；若某些时间信息未在公开网页中明确标注，请如实写"近期公开信息"，切勿编造文号或虚假日期。`
+        ].join('\n');
+
+        const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+        for (const modelName of candidateModels) {
+          try {
+            const response = await ai.models.generateContent({
+              model: modelName,
+              contents: prompt,
+              config: {
+                tools: [{ googleSearch: {} }]
+              }
+            });
+
+            const rawText = (response?.text || '').trim();
+            const groundingChunks = (response as any)?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+            const seenUris = new Set<string>();
+            const sources: Array<{ title: string; uri: string; domain: string }> = [];
+
+            for (const chunk of groundingChunks) {
+              const uri = chunk?.web?.uri;
+              const title = chunk?.web?.title;
+              if (typeof uri === 'string') {
+                try {
+                  const parsedUrl = new URL(uri);
+                  if ((parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') && !seenUris.has(uri)) {
+                    seenUris.add(uri);
+                    sources.push({
+                      title: typeof title === 'string' && title.trim() ? title.trim() : parsedUrl.hostname,
+                      uri,
+                      domain: parsedUrl.hostname.replace(/^www\./, '')
+                    });
+                  }
+                } catch {
+                  // Skip malformed URLs
+                }
+              }
+            }
+
+            let overview = '';
+            let items: Array<{
+              title: string;
+              dateHint?: string;
+              category: string;
+              summary: string;
+              impactOnHospital?: string;
+            }> = [];
+
+            const jsonMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
+            const candidateJson = jsonMatch ? jsonMatch[1].trim() : rawText;
+            try {
+              const parsed = JSON.parse(candidateJson);
+              if (parsed && typeof parsed === 'object') {
+                overview = typeof parsed.overview === 'string' ? parsed.overview.trim() : '';
+                if (Array.isArray(parsed.items)) {
+                  items = parsed.items
+                    .filter((it: any) => it && typeof it.title === 'string' && it.title.trim())
+                    .slice(0, 8)
+                    .map((it: any) => ({
+                      title: String(it.title).trim(),
+                      dateHint: typeof it.dateHint === 'string' ? it.dateHint.trim() : '近期',
+                      category: typeof it.category === 'string' ? it.category.trim() : '监管动态',
+                      summary: typeof it.summary === 'string' ? it.summary.trim() : '',
+                      impactOnHospital: typeof it.impactOnHospital === 'string' ? it.impactOnHospital.trim() : ''
+                    }));
+                }
+              }
+            } catch {
+              overview = rawText.replace(/```[\s\S]*?```/g, '').trim();
+            }
+
+            if (!overview && items.length === 0 && rawText) {
+              overview = rawText;
+            }
+
+            const resultPayload = {
+              platformId,
+              platformName,
+              managingAuthority: managingAuthority || superiorMinistry,
+              query: queryFocus,
+              fetchedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+              overview,
+              items,
+              sources,
+              modelUsed: modelName,
+              retrievalMode: 'gemini_search' as const
+            };
+
+            regulatoryLiveCache.set(cacheKey, {
+              expiresAt: Date.now() + 15 * 60 * 1000,
+              data: resultPayload
+            });
+
+            return res.json({ success: true, data: resultPayload });
+          } catch (modelErr: any) {
+            const msg = String(modelErr?.message || '');
+            lastGeminiError = msg;
+            if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('quota')) {
+              geminiQuotaLimited = true;
+            }
+            console.warn(`[Regulatory Live Updates] Model ${modelName} unavailable, trying next channel...`);
+          }
+        }
+      }
+
+      // Live public RSS fallback when Gemini API key is missing or hits 429 quota limits
+      const rssResult = await fetchLivePublicRegulatoryRss({
+        platformName,
+        managingAuthority,
+        superiorMinistry,
+        category,
+        customQuery
+      });
+
+      if (rssResult.items.length > 0) {
+        const noticeText = geminiQuotaLimited
+          ? '当前 Gemini 免费配额已达上限，已自动切换为全网公开新闻源实时直连检索（所有动态条目与链接均来自实时公开网络）。'
+          : !apiKey
+          ? '当前采用全网公开新闻源实时直连检索模式展示最新公开资讯。'
+          : 'AI 智能摘要服务暂时繁忙，已自动切换为全网公开新闻源实时直连检索。';
+
+        const resultPayload = {
+          platformId,
+          platformName,
+          managingAuthority: managingAuthority || superiorMinistry,
+          query: rssResult.usedQueries.join(' / ') || queryFocus,
+          fetchedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+          overview: `已通过公开网络资讯通道实时检索到 ${rssResult.items.length} 条与「${managingAuthority || superiorMinistry} · ${platformName}」相关的公开动态与通知报道，点击条目标题或下方来源链接即可直达原网页查阅。`,
+          items: rssResult.items,
+          sources: rssResult.sources,
+          modelUsed: 'live-public-rss',
+          retrievalMode: 'public_rss' as const,
+          notice: noticeText
+        };
+
+        regulatoryLiveCache.set(cacheKey, {
+          expiresAt: Date.now() + 10 * 60 * 1000,
+          data: resultPayload
+        });
+
+        return res.json({ success: true, data: resultPayload });
+      }
+
+      const friendlyMsg = geminiQuotaLimited
+        ? '当前 AI 检索接口触发调用配额限制，且公开资讯通道暂未匹配到相关条目；请尝试简化关键词后重新检索。'
+        : lastGeminiError
+        ? '全网动态检索服务暂时繁忙，且公开资讯通道暂未返回新条目，请稍后重试。'
+        : '暂未检索到匹配的公开动态，请尝试调整关键词重新检索。';
+
+      return res.status(502).json({
+        success: false,
+        error: friendlyMsg
+      });
+    } catch (err: any) {
+      console.warn('[Regulatory Live Updates] Unexpected error:', err?.message || err);
+      return res.status(502).json({
+        success: false,
+        error: '全网动态检索服务暂时不可用，请稍后重试。'
+      });
+    }
+  });
+
+  // 智能静态产物优先策略：
+  // 在 DISABLE_HMR / 无文件监听环境下，若 dist/index.html 已是最新编译产物（晚于 index.html 与 src/ 修改时间），
+  // 直接以 Express + 内置 Gzip 压缩提供编译后的静态包（2个压缩文件替代100+未打包ESM瀑布流），
+  // 彻底根治 Vite watch:null 缓存过期、504 Outdated Optimize Dep 及弱网/冷启动超时；
+  // 仅当存在未编译源码改动或尚未构建 dist 时自动回退到 Vite 中间件模式。
+  const distPath = path.join(process.cwd(), 'dist');
+  const distHtmlPath = path.join(distPath, 'index.html');
   const hasDist = fs.existsSync(distHtmlPath);
 
-  if (isDev || !hasDist) {
+  const getLatestSourceMtimeMs = (): number => {
+    let latest = 0;
+    const checkFile = (p: string) => {
+      try {
+        const st = fs.statSync(p);
+        if (st.mtimeMs > latest) latest = st.mtimeMs;
+      } catch {}
+    };
+    const walkDir = (dir: string) => {
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            walkDir(full);
+          } else if (entry.isFile()) {
+            checkFile(full);
+          }
+        }
+      } catch {}
+    };
+    checkFile(path.join(process.cwd(), 'index.html'));
+    walkDir(path.join(process.cwd(), 'src'));
+    return latest;
+  };
+
+  const isDistFresh = (() => {
+    if (!hasDist) return false;
+    try {
+      const distMtime = fs.statSync(distHtmlPath).mtimeMs;
+      const srcMtime = getLatestSourceMtimeMs();
+      return distMtime + 2000 >= srcMtime;
+    } catch {
+      return false;
+    }
+  })();
+
+  const isForceViteDev = process.env.FORCE_VITE_DEV === 'true';
+
+  if (!isForceViteDev && isDistFresh) {
+    console.log('[Server Mode] Serving freshly compiled dist/ bundle with gzip compression (fast & zero-timeout mode).');
+
+    // 对带内容哈希的 JS/CSS 静态资源启用内存级 Gzip 压缩缓存（可将 ~1.8MB 压缩至 ~400KB，提速 4 倍以上）
+    const gzipCache = new Map<string, { buf: Buffer; mtimeMs: number; contentType: string }>();
+    const mimeByExt: Record<string, string> = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.mjs': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.json': 'application/json; charset=utf-8',
+    };
+
+    app.get('/assets/*', (req, res, next) => {
+      const relPath = decodeURIComponent(req.path).replace(/^\/+/, '');
+      const fullPath = path.resolve(distPath, relPath);
+      if (!fullPath.startsWith(distPath + path.sep)) {
+        return res.status(403).end();
+      }
+      if (!fs.existsSync(fullPath)) {
+        // 严禁把不存在的旧哈希 JS/CSS 回退成 index.html（否则会触发 MIME text/html 致命加载报错）
+        return res.status(404).type('text/plain').send('Asset not found');
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      const contentType = mimeByExt[ext];
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (contentType && acceptEnc.includes('gzip')) {
+        try {
+          const stat = fs.statSync(fullPath);
+          let cached = gzipCache.get(fullPath);
+          if (!cached || cached.mtimeMs !== stat.mtimeMs) {
+            const raw = fs.readFileSync(fullPath);
+            cached = {
+              buf: zlib.gzipSync(raw, { level: 6 }),
+              mtimeMs: stat.mtimeMs,
+              contentType,
+            };
+            if (gzipCache.size > 180) gzipCache.clear();
+            gzipCache.set(fullPath, cached);
+          }
+          res.setHeader('Content-Type', cached.contentType);
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          return res.send(cached.buf);
+        } catch {
+          return next();
+        }
+      }
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      return res.sendFile(fullPath);
+    });
+
+    app.use(
+      express.static(distPath, {
+        index: false,
+        maxAge: '1d',
+      })
+    );
+
+    app.get('*', (req, res) => {
+      // 静态资源后缀缺失时返回明确 404，绝不误返回 HTML
+      if (/\.(js|mjs|css|map|png|jpg|jpeg|webp|svg|ico|woff2?)$/i.test(req.path)) {
+        return res.status(404).end();
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.sendFile(distHtmlPath);
+    });
+  } else {
+    console.log('[Server Mode] Falling back to Vite dev middleware (unbuilt source changes detected).');
+    process.env.DISABLE_HMR = 'true';
+    app.use((req, res, next) => {
+      if (req.path === '/' || req.path.startsWith('/src/') || req.path.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+      next();
+    });
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: null
+      },
       appType: 'spa'
     });
     app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(distHtmlPath);
-    });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Medical Equipment Management Server running on http://localhost:${PORT}`);
+    // 将耗时的存量数据合并与外部 RDS 同步延后至事件循环空闲后执行，确保首屏 HTTP 请求零阻塞秒级响应
+    setTimeout(() => {
+      try {
+        const initReconcile = reconcileLogsAndWorkOrders();
+        if (initReconcile.mergedPairs.length > 0) {
+          console.log(
+            `[Caoliao Merge Engine] Startup auto-merged ${initReconcile.mergedPairs.length} split pairs: ${initReconcile.mergedPairs
+              .map(p => `${p.primaryRecordNo}<-${p.followupRecordNo}(${p.downtimeHours}h)`)
+              .join(', ')}`
+          );
+        }
+      } catch (e: any) {
+        console.warn('[Caoliao Merge Engine] Startup reconcile notice:', e.message);
+      }
+    }, 800);
     if (DEMO_MODE || !DEFAULT_CAOLIAO_DB_CONFIG.host) {
       console.log('[Caoliao Auto-Sync] Skipped in demo mode or when database is not configured.');
       return;
     }
-    // Auto-sync real code_ids from Caoliao RDS database in background
+    // Auto-sync real code_ids from Caoliao RDS database in background (delayed 5s after boot to keep startup ultra-fast)
     setTimeout(async () => {
       try {
         const pool = getCaoliaoDbPool();
         const [rdsRows]: any = await pool.query(
-          'SELECT t.code_id, t.商品名称_2647281 as name, t.规格型号_2647282 as model, t.出厂编号_2647283 as sn, t.科室名称_2647288 as dept, t.科内编号_2907705 as kn, t.10425_3013307 as zc, b.url, b.码名称 as codeName FROM template_codeinfo_131886095 t LEFT JOIN base_codeinfo b ON t.code_id = b.code_id'
+          'SELECT t.code_id, t.商品名称_2647281 as name, t.规格型号_2647282 as model, t.出厂编号_2647283 as sn, t.科室名称_2647288 as dept, t.科内编号_2907705 as kn, t.10425_3013307 as zc, t.类别_2665649 as cat, t.生产企业名称_2647292 as mfr, t.注册证编号_2647293 as regNo, t.图片_2651798 as img, t.外观展示_2729422 as appImg, t.使用手册_2907249 as manualUrl, t.视频示教_2907250 as videoUrl, b.url, b.码名称 as codeName, b.目录 as dirName, b.模板名称 as tplName, b.状态 as qrStatus FROM template_codeinfo_131886095 t LEFT JOIN base_codeinfo b ON t.code_id = b.code_id'
         );
+        const byCodeId = new Map<string, any>();
         const byZc = new Map<string, any>();
         const bySn = new Map<string, any>();
         rdsRows.forEach((r: any) => {
+          if (r.code_id) byCodeId.set(String(r.code_id).trim(), r);
           if (r.zc) byZc.set(String(r.zc).trim(), r);
           if (r.sn) bySn.set(String(r.sn).trim().toLowerCase(), r);
         });
@@ -7456,16 +10759,34 @@ ${userQuestion}
         let matched = 0;
         let repSynced = 0;
         equipmentStore = equipmentStore.map(equip => {
-          const match = (equip.id && byZc.get(String(equip.id).trim())) || 
+          const match = (equip.codeId && byCodeId.get(String(equip.codeId).trim())) ||
+                        (equip.id && byZc.get(String(equip.id).trim())) || 
                         (equip.sn && bySn.get(String(equip.sn).trim().toLowerCase()));
           let updated = equip;
           if (match) {
             matched++;
+            const photos = parseCaoliaoMediaUrls(match.img, match.appImg);
+            const manuals = parseCaoliaoMediaUrls(match.manualUrl);
+            const videos = parseCaoliaoMediaUrls(match.videoUrl);
+            const regNoStr = String(match.regNo || '').trim();
+            const knStr = String(match.kn || '').trim();
+            const mfrStr = String(match.mfr || '').trim();
             updated = {
               ...equip,
               codeId: String(match.code_id),
               caoliaoUrl: match.url || equip.caoliaoUrl,
-              caoliaoCodeName: match.codeName || match.name || equip.caoliaoCodeName
+              caoliaoCodeName: match.codeName || match.name || equip.caoliaoCodeName,
+              caoliaoProductName: String(match.name || '').trim() || equip.caoliaoProductName,
+              caoliaoCategory: String(match.cat || '').trim() || equip.caoliaoCategory,
+              caoliaoDirectory: String(match.dirName || '').trim() || equip.caoliaoDirectory,
+              caoliaoTemplateName: String(match.tplName || '').trim() || equip.caoliaoTemplateName,
+              caoliaoStatus: String(match.qrStatus || '').trim() || equip.caoliaoStatus,
+              registrationNo: regNoStr || equip.registrationNo,
+              internalNo: equip.internalNo || knStr || undefined,
+              manufacturer: (equip.manufacturer && equip.manufacturer !== '-') ? equip.manufacturer : (mfrStr || equip.manufacturer),
+              caoliaoPhotos: photos.length > 0 ? photos : equip.caoliaoPhotos,
+              caoliaoManualUrls: manuals.length > 0 ? manuals : equip.caoliaoManualUrls,
+              caoliaoVideoUrls: videos.length > 0 ? videos : equip.caoliaoVideoUrls
             };
           }
 
@@ -7528,6 +10849,12 @@ ${userQuestion}
         });
         savePersistentEquipment(equipmentStore);
 
+        // 启动后立即执行一次本地存量草料「报修 → 维保后续」幂等回溯合并（即使 RDS 暂不可用也能自愈存量割裂记录）
+        const bootReconcile = reconcileLogsAndWorkOrders();
+        if (bootReconcile.mergedPairs.length > 0) {
+          console.log(`[Caoliao Merge Engine] Boot auto-merged ${bootReconcile.mergedPairs.length} split pairs: ${bootReconcile.mergedPairs.map(p => `${p.primaryRecordNo}<-${p.followupRecordNo}(${p.downtimeHours}h)`).join(', ')}`);
+        }
+
         // 同步近期尚未入库的 RDS 报修(table_d233)与维保(table_d237)记录至日志池与派工单池，并开启每8秒自动轮询保鲜与新单实时弹窗提醒
         const rdsSyncSummary = await syncCaoliaoRdsTables({ limitPerTable: 50, suppressAlert: false });
         console.log(`[Caoliao Auto-Sync] Successfully linked ${matched} equipments with official code_ids, synced ${repSynced} repairs, and bridged ${rdsSyncSummary.importedCount} recent RDS orders (table_d233 + table_d237).`);
@@ -7537,8 +10864,11 @@ ${userQuestion}
         }, 8000);
       } catch (e: any) {
         console.warn('[Caoliao Auto-Sync] Notice:', e.message);
+        try {
+          reconcileLogsAndWorkOrders();
+        } catch {}
       }
-    }, 1500);
+    }, 5000);
   });
 }
 

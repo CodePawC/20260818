@@ -1,14 +1,14 @@
-import { VendorPortalView } from "./components/VendorPortalView";
-import { VendorCollaborationHospitalView } from "./components/VendorCollaborationHospitalView";
 import { VendorCollaborationOrder, VendorUserAccount } from "./types/vendorCollaborationTypes";
 import { 
   getVendorCollaborationOrders, 
   saveVendorCollaborationOrders, 
   syncVendorCollaborationToPartner, 
+  normalizeVendorCollaborationOrder,
   VENDOR_ACCOUNTS 
 } from "./utils/vendorCollaborationData";
 import "./utils/fontSizeScale";
-import React, { useState, useEffect, useMemo } from 'react';
+import "./utils/userPreferences";
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import { 
   MedicalEquipment, 
   RepairRecord,
@@ -34,78 +34,19 @@ import { DEFAULT_NMPA_CATEGORY_MASTER } from './utils/nmpaCategoryData';
 import { INITIAL_EQUIPMENT } from './mockData';
 import { Sidebar, ActiveTab } from './components/Sidebar';
 import { Header } from './components/Header';
-import { StatsOverview } from './components/StatsOverview';
-import { EquipmentFilterBar } from './components/EquipmentFilterBar';
-import { EquipmentTable } from './components/EquipmentTable';
-import { Pagination } from './components/Pagination';
-import { EquipmentDetailModal } from './components/EquipmentDetailModal';
-import { OverdueEquipmentFilingModal } from './components/OverdueEquipmentFilingModal';
-import { GlobalQuickSearchModal } from './components/GlobalQuickSearchModal';
-import { AddEquipmentModal } from './components/AddEquipmentModal';
-import { AddRepairModal } from './components/AddRepairModal';
-import { StatusChangeModal } from './components/StatusChangeModal';
-import { AiDiagnosticsModal } from './components/AiDiagnosticsModal';
-import { AiDimensionAnalysisModal } from './components/AiDimensionAnalysisModal';
-import { ImportModal } from './components/ImportModal';
-import { ExportModal } from './components/ExportModal';
-import { QrLabelModal } from './components/QrLabelModal';
-import { BatchTransferModal } from './components/BatchTransferModal';
-import { CalibrationAgencyModal } from './components/CalibrationAgencyModal';
-import { DepartmentDetailModal } from './components/DepartmentDetailModal';
-import { MaintenancePlansView } from './components/MaintenancePlansView';
-import { RepairLogsView } from './components/RepairLogsView';
-import { DispatchWorkOrderView } from './components/DispatchWorkOrderView';
-import { SparePartsWarehouseView } from './components/SparePartsWarehouseView';
-import { AdverseEventReportingView } from './components/AdverseEventReportingView';
-import { TrackingView } from './components/TrackingView';
-import { AnalyticsView } from './components/AnalyticsView';
-import { RoiAnalyticsView } from './components/RoiAnalyticsView';
-import { DrgCostAuditView } from './components/drg/DrgCostAuditView';
 import { DashboardView } from './components/DashboardView';
-import { StatusBar } from './components/StatusBar';
-import { PartnerManagementView } from './components/PartnerManagementView';
-import { PartnerDetailModal } from './components/PartnerDetailModal';
-import { AddPartnerModal } from './components/AddPartnerModal';
-import { MasterDataView } from './components/MasterDataView';
-import { EmergencyReserveView } from './components/EmergencyReserveView';
-import { MobileInspectionView } from './components/MobileInspectionView';
-import { ApprovalsView } from './components/ApprovalsView';
 import { LoginPage } from './components/LoginPage';
-import { FactoryRepairWorkflowView } from './components/factory_repair/FactoryRepairWorkflowView';
-import { RepairClosedLoopView } from './components/RepairClosedLoopView';
-import { RegulationsView } from './components/RegulationsView';
-import { ProjectConcludingView } from './components/project_concluding/ProjectConcludingView';
-import { SystemOpsUnifiedView } from './components/SystemOpsUnifiedView';
-import { AccreditationQualityView } from './components/accreditation/AccreditationQualityView';
-import { EquipmentScrapWorkflowView } from './components/scrap/EquipmentScrapWorkflowView';
-import { SmartManagementRatingView } from './components/smart_management/SmartManagementRatingView';
-import { EquipmentDigitalTwinSandbox } from './components/smart_management/EquipmentDigitalTwinSandbox';
-import { AiTroubleshootModal } from './components/smart_management/AiTroubleshootModal';
-import { UserManualView } from './components/UserManualView';
-import { RegulatoryPlatformsView } from './components/regulatory/RegulatoryPlatformsView';
-import { HospitalProjectLedgerView } from './components/ledger/HospitalProjectLedgerView';
-import { MobileCollaborationView } from './components/mobile_collaboration/MobileCollaborationView';
-import { MobileNotificationCenterDrawer } from './components/mobile_collaboration/MobileNotificationCenterDrawer';
-import { RepairAlertPopupModal, RepairAlertData } from './components/RepairAlertPopupModal';
-import { RepairReportDetailModal, RepairReportDetailData } from './components/RepairReportDetailModal';
-import { DispatchAssignModal } from './components/DispatchAssignModal';
+import { PersonalSettingsView } from './components/PersonalSettingsView';
+import type { RepairAlertData } from './components/RepairAlertPopupModal';
+import type { RepairReportDetailData } from './components/RepairReportDetailModal';
 import { DEFAULT_BIOMEDICAL_ENGINEERS, buildVendorOrderFromWorkOrder, upsertVendorCollaborationOrder } from './utils/dispatchData';
 import { EngineeringWorkOrder, OutsourcedDispatchMeta } from './types/dispatchTypes';
-import { BorrowEquipmentModal } from './components/BorrowEquipmentModal';
-import { ReturnEquipmentModal } from './components/ReturnEquipmentModal';
-import { LoanVoucherPrintModal } from './components/LoanVoucherPrintModal';
 import { INITIAL_EMERGENCY_EQUIPMENT } from './utils/emergencyReserveData';
 import { ApprovalApplication } from './types/approvalTypes';
 import { INITIAL_APPROVAL_APPLICATIONS } from './utils/approvalMockData';
 import { HospitalProjectRecord } from './types/hospitalProjectLedgerTypes';
 import { EquipmentLoanRecord } from './types';
 import { CheckCircle2 } from 'lucide-react';
-import { ClinicalQuickActionPortal } from './components/clinical/ClinicalQuickActionPortal';
-import { UdiConsumableManagementModal } from './components/udi/UdiConsumableManagementModal';
-import { BatchRecallRadarModal } from './components/udi/BatchRecallRadarModal';
-import { HealthScoreDetailModal } from './components/HealthScoreDetailModal';
-import { MetrologyCertificateViewModal } from './components/metrology/MetrologyCertificateViewModal';
-import { HospitalOfficialReportModal } from './components/official_report/HospitalOfficialReportModal';
 import { 
   HospitalOfficialReportData, 
   SEED_REPORT_546,
@@ -118,7 +59,123 @@ import {
 import { getEquipmentValidityInfo } from './utils/validityUtils';
 import { getEquipmentCalibrationInfo } from './utils/calibrationUtils';
 import { getEquipmentHealthScore } from './utils/equipmentUtils';
+import type { LaminarModalTab } from './components/LaminarFilterModal';
+import { isNonMedicalSpecialEquipment, buildPresetOperatingRoomLaminarUnits, buildPresetLaminarTopologyRooms } from './utils/laminarFilterUtils';
+import { buildDefaultNonMedicalSeedEquipment } from './utils/specialRegulatoryStore';
+import { installGlobalButtonSoundListener, playUiSound } from './utils/uiSoundEffects';
+import type { LaminarFilterStageKey, LaminarTopologyRoom } from './types';
 import { DEFAULT_PARTNERS, findOrCreatePartnerProfile } from './utils/partnerData';
+
+function lazyNamed<T extends React.ComponentType<any>>(
+  loader: () => Promise<Record<string, any>>,
+  exportName: string
+): React.LazyExoticComponent<T> {
+  return React.lazy(async () => {
+    try {
+      const mod = await loader();
+      return { default: mod[exportName] as T };
+    } catch (firstErr) {
+      // 网络瞬时抖动：延迟 600ms 重试一次
+      await new Promise((r) => setTimeout(r, 600));
+      try {
+        const mod = await loader();
+        return { default: mod[exportName] as T };
+      } catch (secondErr) {
+        // 若是版本发布/重新构建导致的旧分包哈希失效，自动刷新拉取最新入口（30秒内最多1次防止死循环）
+        const errMsg = String((secondErr as any)?.message || secondErr || '').toLowerCase();
+        const isChunkMismatch =
+          errMsg.includes('failed to fetch dynamically imported module') ||
+          errMsg.includes('importing a module script failed') ||
+          errMsg.includes('loading chunk') ||
+          errMsg.includes('unexpected token');
+        if (isChunkMismatch) {
+          try {
+            const lastAt = Number(sessionStorage.getItem('medtech_chunk_reload_at') || '0');
+            if (Date.now() - lastAt > 30000) {
+              sessionStorage.setItem('medtech_chunk_reload_at', String(Date.now()));
+              const u = new URL(window.location.href);
+              u.searchParams.set('_boot_r', String(Date.now()));
+              window.location.replace(u.toString());
+              return new Promise<{ default: T }>(() => {});
+            }
+          } catch {}
+        }
+        throw firstErr;
+      }
+    }
+  });
+}
+
+const VendorPortalView = lazyNamed(() => import('./components/VendorPortalView'), 'VendorPortalView');
+const VendorCollaborationHospitalView = lazyNamed(() => import('./components/VendorCollaborationHospitalView'), 'VendorCollaborationHospitalView');
+const StatsOverview = lazyNamed(() => import('./components/StatsOverview'), 'StatsOverview');
+const EquipmentFilterBar = lazyNamed(() => import('./components/EquipmentFilterBar'), 'EquipmentFilterBar');
+const EquipmentTable = lazyNamed(() => import('./components/EquipmentTable'), 'EquipmentTable');
+const Pagination = lazyNamed(() => import('./components/Pagination'), 'Pagination');
+const EquipmentDetailModal = lazyNamed(() => import('./components/EquipmentDetailModal'), 'EquipmentDetailModal');
+const OverdueEquipmentFilingModal = lazyNamed(() => import('./components/OverdueEquipmentFilingModal'), 'OverdueEquipmentFilingModal');
+const AddEquipmentModal = lazyNamed(() => import('./components/AddEquipmentModal'), 'AddEquipmentModal');
+const AddRepairModal = lazyNamed(() => import('./components/AddRepairModal'), 'AddRepairModal');
+const StatusChangeModal = lazyNamed(() => import('./components/StatusChangeModal'), 'StatusChangeModal');
+const AiDiagnosticsModal = lazyNamed(() => import('./components/AiDiagnosticsModal'), 'AiDiagnosticsModal');
+const AiDimensionAnalysisModal = lazyNamed(() => import('./components/AiDimensionAnalysisModal'), 'AiDimensionAnalysisModal');
+const ImportModal = lazyNamed(() => import('./components/ImportModal'), 'ImportModal');
+const ExportModal = lazyNamed(() => import('./components/ExportModal'), 'ExportModal');
+const QrLabelModal = lazyNamed(() => import('./components/QrLabelModal'), 'QrLabelModal');
+const BatchTransferModal = lazyNamed(() => import('./components/BatchTransferModal'), 'BatchTransferModal');
+const CalibrationAgencyModal = lazyNamed(() => import('./components/CalibrationAgencyModal'), 'CalibrationAgencyModal');
+const DepartmentDetailModal = lazyNamed(() => import('./components/DepartmentDetailModal'), 'DepartmentDetailModal');
+const MaintenancePlansView = lazyNamed(() => import('./components/MaintenancePlansView'), 'MaintenancePlansView');
+const RepairLogsView = lazyNamed(() => import('./components/RepairLogsView'), 'RepairLogsView');
+const DispatchWorkOrderView = lazyNamed(() => import('./components/DispatchWorkOrderView'), 'DispatchWorkOrderView');
+const DutyRosterView = lazyNamed(() => import('./components/DutyRosterView'), 'DutyRosterView');
+const DepartmentTimelineView = lazyNamed(() => import('./components/DepartmentTimelineView'), 'DepartmentTimelineView');
+const SparePartsWarehouseView = lazyNamed(() => import('./components/SparePartsWarehouseView'), 'SparePartsWarehouseView');
+const AdverseEventReportingView = lazyNamed(() => import('./components/AdverseEventReportingView'), 'AdverseEventReportingView');
+const TrackingView = lazyNamed(() => import('./components/TrackingView'), 'TrackingView');
+const AnalyticsView = lazyNamed(() => import('./components/AnalyticsView'), 'AnalyticsView');
+const RoiAnalyticsView = lazyNamed(() => import('./components/RoiAnalyticsView'), 'RoiAnalyticsView');
+const DrgCostAuditView = lazyNamed(() => import('./components/drg/DrgCostAuditView'), 'DrgCostAuditView');
+const PartnerManagementView = lazyNamed(() => import('./components/PartnerManagementView'), 'PartnerManagementView');
+const PartnerDetailModal = lazyNamed(() => import('./components/PartnerDetailModal'), 'PartnerDetailModal');
+const AddPartnerModal = lazyNamed(() => import('./components/AddPartnerModal'), 'AddPartnerModal');
+const MasterDataView = lazyNamed(() => import('./components/MasterDataView'), 'MasterDataView');
+const EmergencyReserveView = lazyNamed(() => import('./components/EmergencyReserveView'), 'EmergencyReserveView');
+const MobileInspectionView = lazyNamed(() => import('./components/MobileInspectionView'), 'MobileInspectionView');
+const ApprovalsView = lazyNamed(() => import('./components/ApprovalsView'), 'ApprovalsView');
+const FactoryRepairWorkflowView = lazyNamed(() => import('./components/factory_repair/FactoryRepairWorkflowView'), 'FactoryRepairWorkflowView');
+const RepairClosedLoopView = lazyNamed(() => import('./components/RepairClosedLoopView'), 'RepairClosedLoopView');
+const RegulationsView = lazyNamed(() => import('./components/RegulationsView'), 'RegulationsView');
+const ProjectConcludingView = lazyNamed(() => import('./components/project_concluding/ProjectConcludingView'), 'ProjectConcludingView');
+const SystemOpsUnifiedView = lazyNamed(() => import('./components/SystemOpsUnifiedView'), 'SystemOpsUnifiedView');
+const AccreditationQualityView = lazyNamed(() => import('./components/accreditation/AccreditationQualityView'), 'AccreditationQualityView');
+const EquipmentScrapWorkflowView = lazyNamed(() => import('./components/scrap/EquipmentScrapWorkflowView'), 'EquipmentScrapWorkflowView');
+const SmartManagementRatingView = lazyNamed(() => import('./components/smart_management/SmartManagementRatingView'), 'SmartManagementRatingView');
+const EquipmentDigitalTwinSandbox = lazyNamed(() => import('./components/smart_management/EquipmentDigitalTwinSandbox'), 'EquipmentDigitalTwinSandbox');
+const NonMedicalLedgerView = lazyNamed(() => import('./components/regulatory_special/NonMedicalLedgerView'), 'NonMedicalLedgerView');
+const LaminarManagementView = lazyNamed(() => import('./components/regulatory_special/LaminarManagementView'), 'LaminarManagementView');
+const SpecialEquipmentView = lazyNamed(() => import('./components/regulatory_special/SpecialEquipmentView'), 'SpecialEquipmentView');
+const RadiationSafetyView = lazyNamed(() => import('./components/regulatory_special/RadiationSafetyView'), 'RadiationSafetyView');
+const AiTroubleshootModal = lazyNamed(() => import('./components/smart_management/AiTroubleshootModal'), 'AiTroubleshootModal');
+const UserManualView = lazyNamed(() => import('./components/UserManualView'), 'UserManualView');
+const RegulatoryPlatformsView = lazyNamed(() => import('./components/regulatory/RegulatoryPlatformsView'), 'RegulatoryPlatformsView');
+const HospitalProjectLedgerView = lazyNamed(() => import('./components/ledger/HospitalProjectLedgerView'), 'HospitalProjectLedgerView');
+const ContractInvoiceManagementView = lazyNamed(() => import('./components/contract_invoice/ContractInvoiceManagementView'), 'ContractInvoiceManagementView');
+const MobileCollaborationView = lazyNamed(() => import('./components/mobile_collaboration/MobileCollaborationView'), 'MobileCollaborationView');
+const MobileNotificationCenterDrawer = lazyNamed(() => import('./components/mobile_collaboration/MobileNotificationCenterDrawer'), 'MobileNotificationCenterDrawer');
+const RepairAlertPopupModal = lazyNamed(() => import('./components/RepairAlertPopupModal'), 'RepairAlertPopupModal');
+const RepairReportDetailModal = lazyNamed(() => import('./components/RepairReportDetailModal'), 'RepairReportDetailModal');
+const DispatchAssignModal = lazyNamed(() => import('./components/DispatchAssignModal'), 'DispatchAssignModal');
+const BorrowEquipmentModal = lazyNamed(() => import('./components/BorrowEquipmentModal'), 'BorrowEquipmentModal');
+const ReturnEquipmentModal = lazyNamed(() => import('./components/ReturnEquipmentModal'), 'ReturnEquipmentModal');
+const LoanVoucherPrintModal = lazyNamed(() => import('./components/LoanVoucherPrintModal'), 'LoanVoucherPrintModal');
+const ClinicalQuickActionPortal = lazyNamed(() => import('./components/clinical/ClinicalQuickActionPortal'), 'ClinicalQuickActionPortal');
+const UdiConsumableManagementModal = lazyNamed(() => import('./components/udi/UdiConsumableManagementModal'), 'UdiConsumableManagementModal');
+const BatchRecallRadarModal = lazyNamed(() => import('./components/udi/BatchRecallRadarModal'), 'BatchRecallRadarModal');
+const HealthScoreDetailModal = lazyNamed(() => import('./components/HealthScoreDetailModal'), 'HealthScoreDetailModal');
+const MetrologyCertificateViewModal = lazyNamed(() => import('./components/metrology/MetrologyCertificateViewModal'), 'MetrologyCertificateViewModal');
+const HospitalOfficialReportModal = lazyNamed(() => import('./components/official_report/HospitalOfficialReportModal'), 'HospitalOfficialReportModal');
+const LaminarFilterModal = lazyNamed(() => import('./components/LaminarFilterModal'), 'LaminarFilterModal');
 import { 
   loadSavedUser, 
   saveUserToStorage, 
@@ -181,8 +238,8 @@ export default function App() {
       if (json.success && Array.isArray(json.data)) {
         setVendorCollabOrders(prev => {
           const map = new Map<string, VendorCollaborationOrder>();
-          prev.forEach(o => map.set(o.id, o));
-          json.data.forEach((o: VendorCollaborationOrder) => map.set(o.id, o));
+          prev.forEach(o => map.set(o.id, normalizeVendorCollaborationOrder(o)));
+          json.data.forEach((o: VendorCollaborationOrder) => map.set(o.id, normalizeVendorCollaborationOrder(o)));
           const merged = Array.from(map.values());
           saveVendorCollaborationOrders(merged);
           return merged;
@@ -282,10 +339,22 @@ export default function App() {
   });
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [equipmentList, setEquipmentList] = useState<MedicalEquipment[]>(() => {
-    // 确保医疗设备应急库的设备全部加载到全院台账中
+    // 确保医疗设备应急库与手术室层流净化机组(非医特殊设备)全部加载到全院台账中
     const existingIds = new Set(INITIAL_EQUIPMENT.map(e => e.id));
     const merged = [...INITIAL_EQUIPMENT];
     INITIAL_EMERGENCY_EQUIPMENT.forEach(item => {
+      if (!existingIds.has(item.id)) {
+        merged.push(item);
+        existingIds.add(item.id);
+      }
+    });
+    buildPresetOperatingRoomLaminarUnits().forEach(item => {
+      if (!existingIds.has(item.id)) {
+        merged.push(item);
+        existingIds.add(item.id);
+      }
+    });
+    buildDefaultNonMedicalSeedEquipment().forEach(item => {
       if (!existingIds.has(item.id)) {
         merged.push(item);
         existingIds.add(item.id);
@@ -350,12 +419,27 @@ export default function App() {
   });
 
   // ==================== 业务审批流与立项流转数据 (Approval Hub Applications) ====================
+  const sanitizeApprovalList = (list: unknown): ApprovalApplication[] => {
+    if (!Array.isArray(list)) return [];
+    return list.filter(
+      (item): item is ApprovalApplication =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            typeof (item as ApprovalApplication).id === 'string' &&
+            (item as ApprovalApplication).id.trim().length > 0 &&
+            typeof (item as ApprovalApplication).status === 'string' &&
+            (item as ApprovalApplication).status.trim().length > 0
+        )
+    );
+  };
+
   const [approvalApplications, setApprovalApplications] = useState<ApprovalApplication[]>(() => {
     try {
       const saved = localStorage.getItem('hospital-approval-applications');
       if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        const parsed = sanitizeApprovalList(JSON.parse(saved));
+        if (parsed.length > 0) return parsed;
       }
     } catch (e) {
       console.warn('Failed to load approvals from storage', e);
@@ -378,10 +462,12 @@ export default function App() {
       .then(res => res.json())
       .then(json => {
         if (!active || !json?.success || !Array.isArray(json.data) || json.data.length === 0) return;
+        const validRemote = sanitizeApprovalList(json.data);
+        if (validRemote.length === 0) return;
         setApprovalApplications(prev => {
           const map = new Map<string, ApprovalApplication>();
-          prev.forEach(a => map.set(a.id, a));
-          json.data.forEach((a: ApprovalApplication) => map.set(a.id, a));
+          sanitizeApprovalList(prev).forEach(a => map.set(a.id, a));
+          validRemote.forEach(a => map.set(a.id, a));
           return Array.from(map.values());
         });
       })
@@ -427,9 +513,10 @@ export default function App() {
 
   const [initialApprovalData, setInitialApprovalData] = useState<Partial<ApprovalApplication> | null>(null);
   const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
+  const [focusedContractProjectId, setFocusedContractProjectId] = useState<string | null>(null);
 
   const pendingApprovalCount = useMemo(() => {
-    return approvalApplications.filter(a => a.status.startsWith('pending_')).length;
+    return approvalApplications.filter(a => typeof a?.status === 'string' && a.status.startsWith('pending_')).length;
   }, [approvalApplications]);
 
   const handleNavigateToApprovals = (data: Partial<ApprovalApplication>) => {
@@ -461,6 +548,13 @@ export default function App() {
       }
       setActiveTab('project_ledger');
     };
+    const onFocusContractInvoice = (e: Event) => {
+      const detail = (e as CustomEvent<{ projectId?: string }>)?.detail;
+      if (detail?.projectId) {
+        setFocusedContractProjectId(detail.projectId);
+      }
+      setActiveTab('contract_invoice');
+    };
     const onStartApproval = (e: Event) => {
       const detail = (e as CustomEvent<{ project?: HospitalProjectRecord }>)?.detail;
       if (detail?.project) {
@@ -468,9 +562,11 @@ export default function App() {
       }
     };
     window.addEventListener('medtech:focus-project-ledger', onFocusLedger as EventListener);
+    window.addEventListener('medtech:focus-contract-invoice', onFocusContractInvoice as EventListener);
     window.addEventListener('medtech:start-project-approval', onStartApproval as EventListener);
     return () => {
       window.removeEventListener('medtech:focus-project-ledger', onFocusLedger as EventListener);
+      window.removeEventListener('medtech:focus-contract-invoice', onFocusContractInvoice as EventListener);
       window.removeEventListener('medtech:start-project-approval', onStartApproval as EventListener);
     };
   }, []);
@@ -483,10 +579,22 @@ export default function App() {
 
   const showToast = (text: string, type: 'success' | 'info' | 'warning' = 'success') => {
     setToastMessage({ text, type });
+    if (type === 'warning') {
+      playUiSound('danger_delete');
+    } else if (type === 'info') {
+      playUiSound('alert_incoming');
+    } else {
+      playUiSound('success_chime');
+    }
     setTimeout(() => {
       setToastMessage(prev => prev?.text === text ? null : prev);
     }, 4500);
   };
+
+  // 全局安装按键差异化音效监听器
+  useEffect(() => {
+    return installGlobalButtonSoundListener();
+  }, []);
 
   // 全局监听后端 RBAC 403 拦截事件并即时弹出提示
   useEffect(() => {
@@ -850,9 +958,35 @@ export default function App() {
     department: '',
     status: '',
     category: '',
+    assetCategoryType: 'medical',
     sortField: 'categoryNo',
     sortOrder: 'asc'
   });
+
+  // 资产/强检总览统计口径：默认不计入非医特殊设备，支持用户随时勾选计入
+  const [includeNonMedicalSpecial, setIncludeNonMedicalSpecial] = useState<boolean>(false);
+
+  // 手术室层流净化机组 滤网更换扫码存证 / 草料生码表导出 / 三级拓扑状态
+  const [laminarRooms, setLaminarRooms] = useState<LaminarTopologyRoom[]>(() => buildPresetLaminarTopologyRooms());
+  const [isLaminarModalOpen, setIsLaminarModalOpen] = useState<boolean>(false);
+  const [laminarModalTab, setLaminarModalTab] = useState<LaminarModalTab>('scan_replace');
+  const [laminarTargetDeviceId, setLaminarTargetDeviceId] = useState<string | null>(null);
+  const [laminarPreselectedStages, setLaminarPreselectedStages] = useState<LaminarFilterStageKey[] | null>(null);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const scanId = params.get('laminarScan');
+      if (scanId) {
+        setActiveTab('ledger');
+        setLaminarTargetDeviceId(scanId);
+        setLaminarModalTab('scan_replace');
+        setIsLaminarModalOpen(true);
+      }
+    } catch {
+      // ignore URLSearchParams error
+    }
+  }, []);
 
   // Table selection & pagination & density & split columns & column visibility
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -941,7 +1075,7 @@ export default function App() {
 
   // Modals
   const [detailDevice, setDetailDevice] = useState<MedicalEquipment | null>(null);
-  const [detailInitialTab, setDetailInitialTab] = useState<'basic' | 'timeline' | 'roi' | 'repairs' | 'cost_analysis' | 'logs' | 'loans' | 'acceptance' | undefined>(undefined);
+  const [detailInitialTab, setDetailInitialTab] = useState<'basic' | 'timeline' | 'roi' | 'repairs' | 'cost_analysis' | 'forecast' | 'logs' | 'loans' | 'acceptance' | 'laminar_filters' | undefined>(undefined);
 
   const handleUpdateEquipmentDirectly = (updatedItem: MedicalEquipment) => {
     setEquipmentList(prev => prev.map(e => e.id === updatedItem.id ? updatedItem : e));
@@ -962,7 +1096,6 @@ export default function App() {
   const [aiPreSelectedDevice, setAiPreSelectedDevice] = useState<MedicalEquipment | null>(null);
 
   // 全局智慧命令盘搜索模态框状态与快捷键
-  const [isQuickSearchOpen, setIsQuickSearchOpen] = useState<boolean>(false);
 
   // 规章制度中心目标直达制度
   const [targetRegulationId, setTargetRegulationId] = useState<string>('REG-019');
@@ -1001,17 +1134,6 @@ export default function App() {
   const [isBatchRecallRadarOpen, setIsBatchRecallRadarOpen] = useState<boolean>(false);
   const [udiPreSelectedDevice, setUdiPreSelectedDevice] = useState<MedicalEquipment | null>(null);
   const [radarPreSelectedLot, setRadarPreSelectedLot] = useState<string>('');
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setIsQuickSearchOpen(prev => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
 
   // 超期服役稳定性检测与备案申报模态框状态
   const [overdueFilingDevice, setOverdueFilingDevice] = useState<MedicalEquipment | null>(null);
@@ -1392,12 +1514,21 @@ export default function App() {
   // Fetch data from server on boot
   const fetchEquipmentData = async () => {
     try {
-      const res = await fetch('/api/equipment');
-      const json = await res.json();
+      const [eqRes, topRes] = await Promise.all([
+        fetch('/api/equipment'),
+        fetch('/api/laminar/topology').catch(() => null)
+      ]);
+      const json = await eqRes.json();
       if (json.success && json.data) {
         setEquipmentList(json.data);
         if (json.stats) {
           setStats(json.stats);
+        }
+      }
+      if (topRes) {
+        const topJson = await topRes.json().catch(() => null);
+        if (topJson?.success && Array.isArray(topJson.rooms) && topJson.rooms.length > 0) {
+          setLaminarRooms(topJson.rooms);
         }
       }
     } catch (err) {
@@ -1406,23 +1537,49 @@ export default function App() {
   };
 
   useEffect(() => {
+    let lastSyncAt = Date.now();
+    const silentSync = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastSyncAt < 15000) return;
+      lastSyncAt = now;
+      fetchEquipmentData();
+    };
+
     fetchEquipmentData();
     // 兜底捕获服务端启动 1.5s 异步 RDS 对账结果，避免首屏加载早于后端同步完成
     const bootCatchupTimer = setTimeout(() => {
-      fetchEquipmentData();
+      silentSync(true);
     }, 2800);
 
+    // 切回页面或网络恢复时自动静默同步，无需人工手动刷新
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        silentSync(false);
+      }
+    };
+    const handleOnline = () => silentSync(true);
+    const backgroundSyncTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        silentSync(false);
+      }
+    }, 60000);
+
     const handleRefresh = () => {
-      fetchEquipmentData();
+      silentSync(true);
     };
     window.addEventListener('medical_equipment_updated', handleRefresh);
     window.addEventListener('caoliao_repair_received', handleRefresh);
     window.addEventListener('work_orders_updated', handleRefresh);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
     return () => {
       clearTimeout(bootCatchupTimer);
+      clearInterval(backgroundSyncTimer);
       window.removeEventListener('medical_equipment_updated', handleRefresh);
       window.removeEventListener('caoliao_repair_received', handleRefresh);
       window.removeEventListener('work_orders_updated', handleRefresh);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
@@ -1642,7 +1799,15 @@ export default function App() {
         }
       }
 
-      return matchesKeyword && matchesDept && matchesLoan && matchesStatus && matchesCategory && matchesLevel1 && matchesValidity && matchesCalibration && matchesOverdue && matchesQuickFilter;
+      // 台账分类归属隔离筛选（全部 | 医疗器械 | 非医特殊设备）
+      let matchesAssetCategoryType = true;
+      if (filterState.assetCategoryType === 'medical') {
+        matchesAssetCategoryType = !isNonMedicalSpecialEquipment(item);
+      } else if (filterState.assetCategoryType === 'non_medical_special') {
+        matchesAssetCategoryType = isNonMedicalSpecialEquipment(item);
+      }
+
+      return matchesKeyword && matchesDept && matchesLoan && matchesStatus && matchesCategory && matchesLevel1 && matchesValidity && matchesCalibration && matchesOverdue && matchesQuickFilter && matchesAssetCategoryType;
     });
 
     const field = filterState.sortField;
@@ -1755,17 +1920,30 @@ export default function App() {
     });
   }, [userAccessibleEquipment, filterState]);
 
-  // Dynamically calculate stats based on current filtered equipment
+  const nonMedicalSpecialCount = useMemo(
+    () => userAccessibleEquipment.filter(e => isNonMedicalSpecialEquipment(e)).length,
+    [userAccessibleEquipment]
+  );
+
+  // 资产总览/KPI统计口径：默认排除非医特殊设备，勾选或切至非医特殊设备标签时自动计入
+  const statsScopeEquipment = useMemo(() => {
+    const shouldIncludeNonMed = includeNonMedicalSpecial || filterState.assetCategoryType === 'non_medical_special';
+    return shouldIncludeNonMed
+      ? filteredEquipment
+      : filteredEquipment.filter(e => !isNonMedicalSpecialEquipment(e));
+  }, [filteredEquipment, includeNonMedicalSpecial, filterState.assetCategoryType]);
+
+  // Dynamically calculate stats based on current filtered & scoped equipment
   const filteredStats = useMemo(() => {
-    const totalCount = filteredEquipment.length;
-    const normalCount = filteredEquipment.filter(e => e.status === '正常运行').length;
-    const maintenanceCount = filteredEquipment.filter(e => e.status === '维护保养中').length;
-    const faultCount = filteredEquipment.filter(e => e.status === '故障待修').length;
-    const decommissionedCount = filteredEquipment.filter(e => e.status === '停用/报废').length;
-    const totalValue = filteredEquipment.reduce((sum, e) => sum + e.purchasePrice, 0);
+    const totalCount = statsScopeEquipment.length;
+    const normalCount = statsScopeEquipment.filter(e => e.status === '正常运行').length;
+    const maintenanceCount = statsScopeEquipment.filter(e => e.status === '维护保养中').length;
+    const faultCount = statsScopeEquipment.filter(e => e.status === '故障待修').length;
+    const decommissionedCount = statsScopeEquipment.filter(e => e.status === '停用/报废').length;
+    const totalValue = statsScopeEquipment.reduce((sum, e) => sum + e.purchasePrice, 0);
 
     let monthlyRepairCost = 0;
-    filteredEquipment.forEach(e => {
+    statsScopeEquipment.forEach(e => {
       e.repairRecords?.forEach(r => {
         monthlyRepairCost += r.cost || 0;
       });
@@ -1780,7 +1958,7 @@ export default function App() {
       totalValue,
       monthlyRepairCost
     };
-  }, [filteredEquipment]);
+  }, [statsScopeEquipment]);
 
   // Paginated equipment list
   const paginatedEquipment = useMemo(() => {
@@ -1815,6 +1993,7 @@ export default function App() {
       status: '',
       category: '',
       level1Category: '',
+      assetCategoryType: 'medical',
       quickFilter: 'all',
       sortField: 'categoryNo',
       sortOrder: 'asc'
@@ -2085,18 +2264,30 @@ export default function App() {
     }
   };
 
+  // 检查当前Tab对于当前用户的访问权限（必须在所有条件 return 之前调用 Hook，避免登录/登出时触发 React Hooks 数量不一致崩溃）
+  const isCurrentTabRestricted = currentUser ? !canAccessTab(currentUser, activeTab) : false;
+
+  // 若非指定人员试图打开设备项目台账，主动触发后端 RBAC 403 权限拦截校验
+  useEffect(() => {
+    if (currentUser && activeTab === 'project_ledger' && isCurrentTabRestricted) {
+      fetch('/api/project-ledger').catch(() => {});
+    }
+  }, [currentUser, activeTab, isCurrentTabRestricted]);
+
   // 如果未登录，展示医疗系统登录及主数据角色矩阵授权页面
   
   // 若已登录供应商身份，直接渲染专属供应商协同门户
   if (currentVendor) {
     return (
-      <VendorPortalView
-        currentVendor={currentVendor}
-        orders={vendorCollabOrders}
-        onUpdateOrder={handleUpdateVendorOrder}
-        onLogout={handleLogoutVendor}
-        onSwitchVendor={handleLoginAsVendor}
-      />
+      <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-slate-50 text-sm text-slate-500">正在加载供应商协同门户…</div>}>
+        <VendorPortalView
+          currentVendor={currentVendor}
+          orders={vendorCollabOrders}
+          onUpdateOrder={handleUpdateVendorOrder}
+          onLogout={handleLogoutVendor}
+          onSwitchVendor={handleLoginAsVendor}
+        />
+      </Suspense>
     );
   }
   if (!currentUser) {
@@ -2109,18 +2300,8 @@ export default function App() {
     );
   }
 
-  // 检查当前Tab对于当前用户的访问权限
-  const isCurrentTabRestricted = !canAccessTab(currentUser, activeTab);
-
-  // 若非指定人员试图打开设备项目台账，主动触发后端 RBAC 403 权限拦截校验
-  useEffect(() => {
-    if (currentUser && activeTab === 'project_ledger' && isCurrentTabRestricted) {
-      fetch('/api/project-ledger').catch(() => {});
-    }
-  }, [currentUser, activeTab, isCurrentTabRestricted]);
-
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 font-sans antialiased text-slate-800">
+    <div className="flex h-screen w-full max-w-full overflow-hidden bg-[var(--app-bg)] font-sans antialiased text-[var(--app-text)] transition-colors duration-200">
       {/* 1. Left Sidebar */}
       <Sidebar
         activeTab={activeTab}
@@ -2132,6 +2313,10 @@ export default function App() {
         departmentCount={departments.length}
         pendingApprovalCount={pendingApprovalCount}
         currentUser={currentUser}
+        onGoHome={() => {
+          setIsClinicalQuickMode(false);
+          setActiveTab('dashboard');
+        }}
       />
 
       {/* 2. Main Content Area */}
@@ -2139,6 +2324,10 @@ export default function App() {
         {/* Top Header (Clean Global Bar) */}
         <Header
           activeTab={activeTab}
+          onGoHome={() => {
+            setIsClinicalQuickMode(false);
+            setActiveTab('dashboard');
+          }}
           onOpenAiModal={() => {
             setAiPreSelectedDevice(null);
             setIsAiModalOpen(true);
@@ -2147,7 +2336,6 @@ export default function App() {
           onLogout={handleLogout}
           onSwitchUser={handleSwitchUser}
           masterStaff={staff}
-          onOpenQuickSearch={() => setIsQuickSearchOpen(true)}
           onQuickRepair={() => {
             setRepairPreSelectedDevice(null);
             setIsRepairModalOpen(true);
@@ -2158,7 +2346,6 @@ export default function App() {
           onSwitchToVendorPortal={handleLoginAsVendor}
           pendingAlertsCount={stats.faultCount + pendingApprovalCount}
           faultCount={stats.faultCount}
-          onRefreshData={fetchEquipmentData}
           isClinicalQuickMode={isClinicalQuickMode}
           onToggleDualTrackMode={
             ['admin', 'engineering_supervisor', 'engineer', 'clinical_nurse', 'clinical_director'].includes(resolveRoleArchetype(currentUser))
@@ -2184,17 +2371,36 @@ export default function App() {
         />
 
         {/* Main Workspace Body */}
-        <main className={`flex-1 min-h-0 flex flex-col ${
+        <main className={`app-main-viewport flex-1 w-full min-w-0 min-h-0 flex flex-col overflow-x-hidden transition-colors duration-200 ${
           activeTab === 'mobile_collaboration'
             ? 'p-0 overflow-hidden bg-slate-950'
             : activeTab === 'vendor_collaboration' || activeTab === 'dispatch'
-            ? 'p-2 sm:p-2.5 gap-2 overflow-hidden bg-slate-100/70' 
+            ? 'p-2 sm:p-2.5 gap-2 overflow-hidden bg-[var(--app-bg)]' 
+            : activeTab === 'ledger' ||
+              activeTab === 'non_medical_ledger' ||
+              activeTab === 'laminar_health' ||
+              activeTab === 'special_equipment' ||
+              activeTab === 'radiation_safety' ||
+              activeTab === 'duty_roster' ||
+              activeTab === 'department_timeline' ||
+              activeTab === 'project_ledger' ||
+              activeTab === 'maintenance' ||
+              activeTab === 'repairs' ||
+              activeTab === 'parts_inventory' ||
+              activeTab === 'emergency_reserve' ||
+              activeTab === 'approvals' ||
+              activeTab === 'tracking' ||
+              activeTab === 'adverse_events' ||
+              activeTab === 'partners' ||
+              activeTab === 'master_data' ||
+              activeTab === 'mobile_inspection' ||
+              activeTab === 'repair_closed_loop'
+            ? 'p-4 sm:p-5 lg:p-6 overflow-hidden gap-4 bg-[var(--app-bg)]'
             : activeTab === 'system_ops' || activeTab === 'ai_config' || activeTab === 'database_backup' || activeTab === 'system_update' || activeTab === 'caoliao_integration' || activeTab === 'caoliao_sync_settings' || activeTab === 'caoliao_webhook_logs'
-            ? 'p-0 overflow-y-auto bg-slate-100/70'
-            : activeTab === 'roi' || activeTab === 'master_data' || activeTab === 'partners' || activeTab === 'regulations'
-            ? 'p-3 sm:p-3.5 lg:p-4 overflow-y-auto gap-3.5 bg-slate-100/70'
-            : 'p-3 sm:p-3.5 lg:p-4 overflow-y-auto gap-3.5 bg-slate-100/70'
+            ? 'p-0 overflow-y-auto bg-[var(--app-bg)]'
+            : 'p-4 sm:p-5 lg:p-6 overflow-y-auto gap-4 bg-[var(--app-bg)]'
         }`}>
+          <Suspense fallback={<div className="flex-1 w-full flex items-center justify-center py-20 text-sm text-[var(--app-text-muted)]">正在加载功能模块…</div>}>
           {isCurrentTabRestricted ? (
             <div className="bg-white rounded-xl border border-slate-200 p-8 flex flex-col items-center justify-center text-center space-y-4 my-auto max-w-xl mx-auto shadow-xs">
               <div className="w-14 h-14 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center">
@@ -2217,7 +2423,7 @@ export default function App() {
                   className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <LayoutDashboard className="w-4 h-4" />
-                  <span>返回工作台概览</span>
+                  <span>返回主页</span>
                 </button>
               </div>
             </div>
@@ -2315,12 +2521,15 @@ export default function App() {
              <>
                <StatsOverview
                  stats={filteredStats}
-                 equipmentList={filteredEquipment}
+                 equipmentList={statsScopeEquipment}
                  activeStatusFilter={filterState.status}
                  onFilterByStatus={(status) => setFilterState(prev => ({ ...prev, status }))}
+                 includeNonMedicalSpecial={includeNonMedicalSpecial}
+                 onToggleIncludeNonMedicalSpecial={setIncludeNonMedicalSpecial}
+                 nonMedicalSpecialCount={nonMedicalSpecialCount}
                />
 
-               <div className="bg-white rounded-md border border-slate-200 flex-1 flex flex-col overflow-hidden shadow-xs">
+               <div className="bg-[var(--app-surface)] rounded-2xl border border-[var(--app-border)] shadow-[var(--app-shadow-card)] flex-1 min-h-0 flex flex-col overflow-hidden">
                  {/* Segment 1: Filter Bar with Dedicated Ledger Actions */}
                  <EquipmentFilterBar
                    filterState={filterState}
@@ -2347,6 +2556,15 @@ export default function App() {
                    onOpenQrModal={() => handleOpenQrModal()}
                    onExportCsv={handleExportCsv}
                    onOpenAiDimensionModal={() => handleOpenAiDimensionModal()}
+                   onOpenLaminarModal={(tab) => {
+                     setLaminarModalTab(tab);
+                     setLaminarTargetDeviceId(null);
+                     setLaminarPreselectedStages(null);
+                     setIsLaminarModalOpen(true);
+                   }}
+                   onOpenLaminarHealth={() => setActiveTab('laminar_health')}
+                   onOpenNonMedicalLedger={() => setActiveTab('non_medical_ledger')}
+                   nonMedicalSpecialCount={nonMedicalSpecialCount}
                  />
 
                  {/* Segment 2: Data Table */}
@@ -2415,6 +2633,11 @@ export default function App() {
                    onPrintQrLabel={(device) => handleOpenQrModal([device])}
                    onOpenOverdueFiling={(device) => setOverdueFilingDevice(device)}
                    onOpenTroubleshootModal={handleOpenAiTroubleshoot}
+                   onOpenLaminarScan={(item) => {
+                     setLaminarTargetDeviceId(item.id);
+                     setLaminarModalTab('scan_replace');
+                     setIsLaminarModalOpen(true);
+                   }}
                    currentUser={currentUser}
                  />
 
@@ -2486,6 +2709,24 @@ export default function App() {
                  setFocusedVendorOrderId(vendorOrderId);
                  setActiveTab('vendor_collaboration');
                }}
+               onNavigateToContractInvoice={(projectId) => {
+                 setFocusedContractProjectId(projectId);
+                 setActiveTab('contract_invoice');
+               }}
+             />
+           )}
+
+           {activeTab === 'contract_invoice' && (
+             <ContractInvoiceManagementView
+               currentUser={currentUser}
+               focusedProjectId={focusedContractProjectId}
+               onClearFocusedProject={() => setFocusedContractProjectId(null)}
+               onNavigateToProjectLedger={(projectId) => {
+                 if (projectId) setFocusedProjectId(projectId);
+                 setActiveTab('project_ledger');
+               }}
+               onNavigateToApprovals={() => setActiveTab('approvals')}
+               showToast={showToast}
              />
            )}
 
@@ -2497,10 +2738,112 @@ export default function App() {
                  setRepairPreSelectedDevice(device);
                  setIsRepairModalOpen(true);
                }}
-                onUpdateEquipment={(updated) => {
-                  setEquipmentList(prev => prev.map(e => e.id === updated.id ? updated : e));
-                }}
-                onViewDeviceDetail={(device) => setDetailDevice(device)}
+               onUpdateEquipment={(updated) => {
+                 setEquipmentList(prev => prev.map(e => e.id === updated.id ? updated : e));
+               }}
+               onViewDeviceDetail={(device) => setDetailDevice(device)}
+               onOpenLaminarScan={(device, stages) => {
+                 setLaminarTargetDeviceId(device.id);
+                 setLaminarPreselectedStages(stages || null);
+                 setLaminarModalTab('scan_replace');
+                 setIsLaminarModalOpen(true);
+               }}
+               onOpenLaminarExport={() => {
+                 setLaminarTargetDeviceId(null);
+                 setLaminarPreselectedStages(null);
+                 setLaminarModalTab('caoliao_export');
+                 setIsLaminarModalOpen(true);
+               }}
+               includeNonMedicalSpecial={includeNonMedicalSpecial}
+               onToggleIncludeNonMedicalSpecial={setIncludeNonMedicalSpecial}
+             />
+           )}
+
+           {activeTab === 'non_medical_ledger' && (
+             <NonMedicalLedgerView
+               equipmentList={userAccessibleEquipment}
+               departmentOptions={departments.map(d => d.name)}
+               onAddNonMedicalEquipment={(newEq) => {
+                 setEquipmentList(prev => [newEq, ...prev]);
+               }}
+               onUpdateEquipment={(updatedEq) => {
+                 handleUpdateEquipmentDirectly(updatedEq);
+               }}
+               onSelectDeviceDetail={(device) => {
+                 setDetailDevice(device);
+                 setDetailInitialTab('basic');
+               }}
+               onOpenRepairModal={(device) => {
+                 setRepairPreSelectedDevice(device);
+                 setIsRepairModalOpen(true);
+               }}
+               onNavigateToTab={setActiveTab}
+               onShowToast={showToast}
+             />
+           )}
+
+           {activeTab === 'laminar_health' && (
+             <LaminarManagementView
+               equipmentList={userAccessibleEquipment}
+               laminarRooms={laminarRooms}
+               onOpenFilterScan={(device, stages) => {
+                 setLaminarTargetDeviceId(device.id);
+                 setLaminarPreselectedStages(stages || null);
+                 setLaminarModalTab('scan_replace');
+                 setIsLaminarModalOpen(true);
+               }}
+               onOpenExportQr={() => {
+                 setLaminarTargetDeviceId(null);
+                 setLaminarPreselectedStages(null);
+                 setLaminarModalTab('caoliao_export');
+                 setIsLaminarModalOpen(true);
+               }}
+               onSelectDeviceDetail={(device, initialTab) => {
+                 setDetailDevice(device);
+                 setDetailInitialTab(initialTab || 'laminar_filters');
+               }}
+               onNavigateToNonMedicalLedger={() => {
+                 setActiveTab('non_medical_ledger');
+               }}
+               onTopologySaved={(newRooms, updatedList, msg) => {
+                 setLaminarRooms(newRooms);
+                 setEquipmentList(updatedList);
+                 showToast(msg, 'success');
+               }}
+               onUnitCreated={(_unit, updatedList, updatedRooms, msg) => {
+                 setEquipmentList(updatedList);
+                 setLaminarRooms(updatedRooms);
+                 showToast(msg, 'success');
+               }}
+               onUnitEquipmentUpdated={(updatedUnit, msg) => {
+                 handleUpdateEquipmentDirectly(updatedUnit);
+                 showToast(msg, updatedUnit.status === '故障待修' ? 'warning' : 'success');
+                 window.dispatchEvent(new CustomEvent('work_orders_updated'));
+                 window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
+               }}
+               onShowToast={showToast}
+             />
+           )}
+
+           {activeTab === 'special_equipment' && (
+             <SpecialEquipmentView
+               equipmentList={userAccessibleEquipment}
+               onSelectDeviceDetail={(device) => {
+                 setDetailDevice(device);
+                 setDetailInitialTab('basic');
+               }}
+               onShowToast={showToast}
+             />
+           )}
+
+           {activeTab === 'radiation_safety' && (
+             <RadiationSafetyView
+               equipmentList={userAccessibleEquipment}
+               onSelectDeviceDetail={(device) => {
+                 setDetailDevice(device);
+                 setDetailInitialTab('basic');
+               }}
+               onShowToast={showToast}
              />
            )}
 
@@ -2542,6 +2885,32 @@ export default function App() {
                  if (vendorOrderId) setFocusedVendorOrderId(vendorOrderId);
                  setActiveTab('vendor_collaboration');
                }}
+               onNavigateToDutyRoster={() => setActiveTab('duty_roster')}
+             />
+           )}
+
+           {activeTab === 'duty_roster' && (
+             <DutyRosterView
+               currentUser={currentUser}
+               onNavigateToDispatchOrder={(orderId) => {
+                 if (orderId) setFocusedDispatchOrderId(orderId);
+                 setActiveTab('dispatch');
+               }}
+               onShowToast={(msg, type) => showToast(msg, type === 'warning' || type === 'error' ? 'warning' : type === 'info' ? 'info' : 'success')}
+             />
+           )}
+
+           {activeTab === 'department_timeline' && (
+             <DepartmentTimelineView
+               equipmentList={userAccessibleEquipment}
+               currentUser={currentUser}
+               onNavigateTab={(tab, orderId) => {
+                 if (tab === 'dispatch' && orderId) {
+                   setFocusedDispatchOrderId(orderId);
+                 }
+                 setActiveTab(tab);
+               }}
+               onShowToast={(msg, type) => showToast(msg, type === 'warning' || type === 'error' ? 'warning' : type === 'info' ? 'info' : 'success')}
              />
            )}
 
@@ -2727,6 +3096,13 @@ export default function App() {
             <RegulatoryPlatformsView />
           )}
 
+          {activeTab === 'personal_settings' && (
+            <PersonalSettingsView
+              currentUser={currentUser}
+              onShowToast={showToast}
+            />
+          )}
+
           {activeTab === 'regulations' && (
             <RegulationsView
               currentUser={currentUser}
@@ -2845,21 +3221,23 @@ export default function App() {
           )}
             </>
           )}
+          </Suspense>
         </main>
-
-        {/* 3. Bottom Status Bar */}
-        <StatusBar onOpenDiagnostics={canManageSystemOps(currentUser) ? () => setActiveTab('system_ops') : undefined} />
       </div>
 
+      <Suspense fallback={null}>
       {/* 移动端即时协同与消息推送抽屉 (企业微信 / 钉钉 / 移动护理PDA) */}
+      {isMobileNotificationDrawerOpen && (
       <MobileNotificationCenterDrawer
         isOpen={isMobileNotificationDrawerOpen}
         onClose={() => setIsMobileNotificationDrawerOpen(false)}
         onNavigateToMobileCollaboration={() => setActiveTab('mobile_collaboration')}
         currentUserName={currentUser?.name}
       />
+      )}
 
       {/* Modals */}
+      {Boolean(detailDevice) && (
       <EquipmentDetailModal
         equipment={detailDevice}
         allEquipment={userAccessibleEquipment}
@@ -2918,13 +3296,20 @@ export default function App() {
         }}
         onOpenOfficialReport={handleOpenOfficialReport}
         onOpenTroubleshootModal={handleOpenAiTroubleshoot}
+        onOpenLaminarScan={(item) => {
+          setLaminarTargetDeviceId(item.id);
+          setLaminarModalTab('scan_replace');
+          setIsLaminarModalOpen(true);
+        }}
         onNavigateToScrap={() => {
           setDetailDevice(null);
           setActiveTab('scrap_workflow');
         }}
       />
+      )}
 
       {/* Department Detail Dossier Modal */}
+      {Boolean(departmentModalName) && (
       <DepartmentDetailModal
         isOpen={!!departmentModalName}
         departmentName={departmentModalName}
@@ -2967,7 +3352,9 @@ export default function App() {
           setIsAddModalOpen(true);
         }}
       />
+      )}
 
+      {Boolean(agencyModalName) && (
       <CalibrationAgencyModal
         isOpen={!!agencyModalName}
         agencyName={agencyModalName}
@@ -2995,8 +3382,10 @@ export default function App() {
           setIsRepairModalOpen(true);
         }}
       />
+      )}
 
       {/* Partner Organization Detail Dossier Modal */}
+      {Boolean(selectedPartnerDetail) && (
       <PartnerDetailModal
         isOpen={!!selectedPartnerDetail}
         partner={selectedPartnerDetail}
@@ -3031,8 +3420,10 @@ export default function App() {
           setDetailDevice(eq);
         }}
       />
+      )}
 
       {/* Add / Edit Partner Modal */}
+      {isAddPartnerModalOpen && (
       <AddPartnerModal
         isOpen={isAddPartnerModalOpen}
         editingPartner={editingPartner}
@@ -3042,7 +3433,9 @@ export default function App() {
         }}
         onSubmit={handleSavePartner}
       />
+      )}
 
+      {isAddModalOpen && (
       <AddEquipmentModal
         isOpen={isAddModalOpen}
         editingEquipment={editingDevice}
@@ -3059,7 +3452,9 @@ export default function App() {
         }}
         onSubmit={handleSaveEquipment}
       />
+      )}
 
+      {isRepairModalOpen && (
       <AddRepairModal
         isOpen={isRepairModalOpen}
         equipmentList={equipmentList}
@@ -3072,13 +3467,17 @@ export default function App() {
         onSubmitRepair={handleSubmitRepair}
         onNavigateToApprovals={handleNavigateToApprovals}
       />
+      )}
 
+      {Boolean(statusChangeDevice) && (
       <StatusChangeModal
         equipment={statusChangeDevice}
         onClose={() => setStatusChangeDevice(null)}
         onSubmitStatusChange={handleSubmitStatusChange}
       />
+      )}
 
+      {isAiModalOpen && (
       <AiDiagnosticsModal
         isOpen={isAiModalOpen}
         equipmentList={equipmentList}
@@ -3093,7 +3492,9 @@ export default function App() {
         }}
         onOpenStatusChange={(device) => setStatusChangeDevice(device)}
       />
+      )}
 
+      {isAiDimensionModalOpen && (
       <AiDimensionAnalysisModal
         isOpen={isAiDimensionModalOpen}
         onClose={() => {
@@ -3130,14 +3531,18 @@ export default function App() {
           setDetailDevice(device);
         }}
       />
+      )}
 
+      {isImportModalOpen && (
       <ImportModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         onImport={handleBatchImport}
         existingEquipment={equipmentList}
       />
+      )}
 
+      {isExportModalOpen && (
       <ExportModal
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
@@ -3145,33 +3550,42 @@ export default function App() {
         filteredEquipment={filteredEquipment}
         selectedEquipment={userAccessibleEquipment.filter(e => selectedIds.includes(e.id))}
       />
+      )}
 
+      {isQrModalOpen && (
       <QrLabelModal
         isOpen={isQrModalOpen}
         onClose={() => setIsQrModalOpen(false)}
         equipmentList={qrModalEquipment}
       />
+      )}
 
-      {/* 全局智慧命令盘与设备/科室/SN全局速搜 (Ctrl+K) */}
-      <GlobalQuickSearchModal
-        isOpen={isQuickSearchOpen}
-        onClose={() => setIsQuickSearchOpen(false)}
+      {/* 手术室层流净化机组 初/中/高效滤网扫码换网存证 & 草料批量生码导出模态框 */}
+      {isLaminarModalOpen && (
+      <LaminarFilterModal
+        isOpen={isLaminarModalOpen}
+        onClose={() => {
+          setIsLaminarModalOpen(false);
+          setLaminarTargetDeviceId(null);
+          setLaminarPreselectedStages(null);
+        }}
+        initialTab={laminarModalTab}
         equipmentList={userAccessibleEquipment}
-        onSelectEquipment={(eq) => {
-          setIsQuickSearchOpen(false);
-          setDetailDevice(eq);
+        rooms={laminarRooms}
+        preselectedEquipmentId={laminarTargetDeviceId}
+        preselectedStages={laminarPreselectedStages}
+        onFilterReplaced={(updatedEquipment, message) => {
+          handleUpdateEquipmentDirectly(updatedEquipment);
+          showToast(message, 'success');
+          window.dispatchEvent(new CustomEvent('work_orders_updated'));
+          window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
         }}
-        onNavigateTab={(tab) => {
-          setIsQuickSearchOpen(false);
-          setActiveTab(tab);
-        }}
-        onSelectRegulation={(regId) => {
-          setIsQuickSearchOpen(false);
-          handleOpenRegulation(regId);
-        }}
+        onNotice={(msg, type) => showToast(msg, type === 'error' ? 'warning' : (type || 'info'))}
       />
+      )}
 
       {/* 超期服役稳定性检测与准用备案档案申报办理模态框 */}
+      {Boolean(overdueFilingDevice) && (
       <OverdueEquipmentFilingModal
         equipment={overdueFilingDevice}
         currentUserName={currentUser?.name}
@@ -3182,7 +3596,9 @@ export default function App() {
           handleOpenQrModal([eq]);
         }}
       />
+      )}
 
+      {isTransferModalOpen && (
       <BatchTransferModal
         isOpen={isTransferModalOpen}
         onClose={() => setIsTransferModalOpen(false)}
@@ -3194,8 +3610,10 @@ export default function App() {
         rooms={rooms}
         onConfirmTransfer={handleConfirmTransfer}
       />
+      )}
 
       {/* 跨科室借用/调配出借登记弹窗 (主数据科室与人员调用、动态配件匹配) */}
+      {Boolean(borrowModalEquipment) && (
       <BorrowEquipmentModal
         isOpen={!!borrowModalEquipment}
         equipment={borrowModalEquipment}
@@ -3205,8 +3623,10 @@ export default function App() {
         currentUser={currentUser}
         onConfirm={handleConfirmBorrow}
       />
+      )}
 
       {/* 借用设备归还验收交接弹窗 (主数据人员核验、配件清点) */}
+      {Boolean(returnModalEquipment) && (
       <ReturnEquipmentModal
         isOpen={!!returnModalEquipment}
         equipment={returnModalEquipment}
@@ -3216,8 +3636,10 @@ export default function App() {
         currentUser={currentUser}
         onConfirm={handleConfirmReturn}
       />
+      )}
 
       {/* 纸质借还交接单据打印预览弹窗 (双联签字、归档留底) */}
+      {Boolean(printVoucherModalData) && (
       <LoanVoucherPrintModal
         isOpen={!!printVoucherModalData}
         equipment={printVoucherModalData?.equipment || null}
@@ -3225,6 +3647,7 @@ export default function App() {
         mode={printVoucherModalData?.mode || 'loan'}
         onClose={() => setPrintVoucherModalData(null)}
       />
+      )}
 
       {/* 全局操作交互反馈 (Toast Banner) */}
       {toastMessage && (
@@ -3245,7 +3668,7 @@ export default function App() {
       )}
 
       {/* 全局草料报修实时弹出消息浮窗 (当非大盘视图时展示) */}
-      {activeTab !== 'dashboard' && (
+      {activeTab !== 'dashboard' && Boolean(globalRepairAlert) && (
         <RepairAlertPopupModal
           alert={globalRepairAlert}
           currentUser={currentUser}
@@ -3292,6 +3715,7 @@ export default function App() {
       )}
 
       {/* 全局报修详情模态框 */}
+      {Boolean(selectedGlobalRepairDetail) && (
       <RepairReportDetailModal
         isOpen={!!selectedGlobalRepairDetail}
         onClose={() => setSelectedGlobalRepairDetail(null)}
@@ -3307,8 +3731,10 @@ export default function App() {
           setDetailDevice(device);
         }}
       />
+      )}
 
       {/* 国家 UDI 编码解析与专机专耗闭环工作台 */}
+      {isUdiModalOpen && (
       <UdiConsumableManagementModal
         isOpen={isUdiModalOpen}
         onClose={() => setIsUdiModalOpen(false)}
@@ -3319,8 +3745,10 @@ export default function App() {
           setIsBatchRecallRadarOpen(true);
         }}
       />
+      )}
 
       {/* 国家药监局 UDI 批次不良召回排查雷达 */}
+      {isBatchRecallRadarOpen && (
       <BatchRecallRadarModal
         isOpen={isBatchRecallRadarOpen}
         onClose={() => setIsBatchRecallRadarOpen(false)}
@@ -3347,8 +3775,10 @@ export default function App() {
           }).catch(e => console.warn(e));
         }}
       />
+      )}
 
       {/* 设备全生命周期综合健康指数与多维扣分诊断模态框 */}
+      {Boolean(healthScoreDevice) && (
       <HealthScoreDetailModal
         isOpen={!!healthScoreDevice}
         equipment={healthScoreDevice}
@@ -3368,15 +3798,19 @@ export default function App() {
           setDetailDevice(device);
         }}
       />
+      )}
 
       {/* 国家法定计量检定 / 校准证书全景防伪预览模态框 */}
+      {Boolean(metrologyCertDevice) && (
       <MetrologyCertificateViewModal
         isOpen={!!metrologyCertDevice}
         equipment={metrologyCertDevice}
         onClose={() => setMetrologyCertDevice(null)}
       />
+      )}
 
       {/* 五莲县人民医院请示报告单 (A4 高保真打印与自动生成模态框) */}
+      {isOfficialReportModalOpen && (
       <HospitalOfficialReportModal
         isOpen={isOfficialReportModalOpen}
         onClose={() => setIsOfficialReportModalOpen(false)}
@@ -3386,8 +3820,10 @@ export default function App() {
         }}
         onOpenRegulation={handleOpenRegulation}
       />
+      )}
 
       {/* Gemini 3.8 Flash 医工专家大模型排查与维保建议模态框 */}
+      {isAiTroubleshootModalOpen && (
       <AiTroubleshootModal
         isOpen={isAiTroubleshootModalOpen}
         onClose={() => setIsAiTroubleshootModalOpen(false)}
@@ -3403,8 +3839,10 @@ export default function App() {
           }
         }}
       />
+      )}
 
       {/* 全局直通现场智能派工指派单模态框 (支持在任意页面进行预派工拟定、内部讨论确认与正式下发派工) */}
+      {Boolean(globalDirectAssignOrder) && (
       <DispatchAssignModal
         isOpen={Boolean(globalDirectAssignOrder)}
         workOrder={globalDirectAssignOrder}
@@ -3432,6 +3870,8 @@ export default function App() {
           setActiveTab('project_ledger');
         }}
       />
+      )}
+      </Suspense>
     </div>
   );
 }

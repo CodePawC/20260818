@@ -169,7 +169,7 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
     const updated: VendorCollaborationOrder = {
       ...selectedOrder,
       messages: [
-        ...selectedOrder.messages,
+        ...(selectedOrder.messages || []),
         {
           id: `msg-${Date.now()}`,
           senderType: 'HOSPITAL',
@@ -196,20 +196,21 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
       AUDIT_PROCUREMENT: '采招办 / 审计监察室',
     };
 
+    const baseQuoteTotal = selectedOrder.quoteGrandTotal ?? 0;
     const newOpinion: DepartmentNegotiationOpinion = {
       deptKey: editingDept,
       deptName: deptMap[editingDept],
       reviewerName: editingDept === 'BIOMEDICAL' ? '张主任 (高级工程师)' : editingDept === 'CLINICAL' ? `${selectedOrder.equipmentDept || '使用科室'}护士长 / 科主任` : '财务审核员',
       reviewerTitle: '科室负责人',
       suggestedDiscountAmount: Number(deptDiscount),
-      targetPrice: Math.max(0, selectedOrder.quoteGrandTotal - Number(deptDiscount)),
+      targetPrice: Math.max(0, baseQuoteTotal - Number(deptDiscount)),
       decision: deptDecision,
       comments: deptComment || '经会审，同意按照此建议核减价格发起联合议价。',
       reviewDate: new Date().toLocaleString(),
       status: 'SUBMITTED',
     };
 
-    const existingOpinions = selectedOrder.multiDeptOpinions.filter(o => o.deptKey !== editingDept);
+    const existingOpinions = (selectedOrder.multiDeptOpinions || []).filter(o => o.deptKey !== editingDept);
     const updatedOpinions = [...existingOpinions, newOpinion];
 
     const updated: VendorCollaborationOrder = {
@@ -245,7 +246,7 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
       status: 'MULTI_DEPT_NEGOTIATING',
       negotiationRounds: [...(selectedOrder.negotiationRounds || []), newRound],
       messages: [
-        ...selectedOrder.messages,
+        ...(selectedOrder.messages || []),
         {
           id: `msg-${Date.now()}`,
           senderType: 'HOSPITAL',
@@ -265,9 +266,10 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
   // 院方同意并定标（结束议价，进入维修实施）
   const handleApproveFinalPrice = () => {
     if (!selectedOrder) return;
-    const finalPrice = selectedOrder.finalNegotiatedPrice || selectedOrder.quoteGrandTotal;
-    const savings = Math.max(0, selectedOrder.quoteGrandTotal - finalPrice);
-    const rate = selectedOrder.quoteGrandTotal > 0 ? parseFloat(((savings / selectedOrder.quoteGrandTotal) * 100).toFixed(2)) : 0;
+    const baseQuoteTotal = selectedOrder.quoteGrandTotal ?? 0;
+    const finalPrice = selectedOrder.finalNegotiatedPrice || baseQuoteTotal;
+    const savings = Math.max(0, baseQuoteTotal - finalPrice);
+    const rate = baseQuoteTotal > 0 ? parseFloat(((savings / baseQuoteTotal) * 100).toFixed(2)) : 0;
 
     const updated: VendorCollaborationOrder = {
       ...selectedOrder,
@@ -278,7 +280,7 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
       approvedAt: new Date().toLocaleString(),
       approvedBy: '张主任 (医学工程科主任)',
       messages: [
-        ...selectedOrder.messages,
+        ...(selectedOrder.messages || []),
         {
           id: `msg-${Date.now()}`,
           senderType: 'HOSPITAL',
@@ -313,10 +315,10 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
       invoiceRecord: {
         ...selectedOrder.invoiceRecord,
         verificationStatus: 'VERIFIED',
-        verificationNote: `发票三单核验一致（报价审定价 ¥${selectedOrder.finalNegotiatedPrice} = 发票金额 ¥${selectedOrder.invoiceRecord.invoiceAmount} = 验收单合格），已由财务科登账归档。`,
+        verificationNote: `发票三单核验一致（报价审定价 ¥${selectedOrder.finalNegotiatedPrice ?? selectedOrder.quoteGrandTotal ?? 0} = 发票金额 ¥${selectedOrder.invoiceRecord.invoiceAmount ?? 0} = 验收单合格），已由财务科登账归档。`,
       },
       messages: [
-        ...selectedOrder.messages,
+        ...(selectedOrder.messages || []),
         {
           id: `msg-${Date.now()}`,
           senderType: 'HOSPITAL',
@@ -709,16 +711,16 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
                   <div className="text-xs text-slate-500 space-y-0.5 mb-2">
                     <div>合作单位：<strong className="text-slate-700 font-medium">{order.vendorName}</strong></div>
                     <div>
-                      报价：<span className="font-mono text-slate-800 font-semibold">¥{order.quoteGrandTotal.toLocaleString()}</span>
-                      {order.finalNegotiatedPrice && order.finalNegotiatedPrice !== order.quoteGrandTotal && (
-                        <span className="text-emerald-700 font-medium ml-1.5">➔ 审定: ¥{order.finalNegotiatedPrice.toLocaleString()}</span>
+                      报价：<span className="font-mono text-slate-800 font-semibold">¥{(order.quoteGrandTotal ?? 0).toLocaleString()}</span>
+                      {order.finalNegotiatedPrice !== undefined && order.finalNegotiatedPrice !== (order.quoteGrandTotal ?? 0) && (
+                        <span className="text-emerald-700 font-medium ml-1.5">➔ 审定: ¥{(order.finalNegotiatedPrice ?? 0).toLocaleString()}</span>
                       )}
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-100 pt-2">
                     <span>科室: {order.equipmentDept}</span>
-                    <span>{order.createdAt.split(' ')[0]}</span>
+                    <span>{(order.createdAt || '').split(' ')[0]}</span>
                   </div>
                 </div>
               );
@@ -811,7 +813,7 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
                 }`}
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                4. 在线即时沟通 ({selectedOrder.messages.length})
+                4. 在线即时沟通 ({(selectedOrder.messages || []).length})
               </button>
             </div>
 
@@ -847,30 +849,30 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
                       </tr>
                     </thead>
                     <tbody>
-                      {selectedOrder.quoteParts.map(part => (
+                      {(selectedOrder.quoteParts || []).map(part => (
                         <tr key={part.id}>
                           <td className="p-2 border border-slate-200 font-medium text-slate-800">{part.name}</td>
                           <td className="p-2 border border-slate-200 text-slate-600 font-mono">{part.spec}</td>
-                          <td className="p-2 border border-slate-200 text-center">{part.quantity}</td>
-                          <td className="p-2 border border-slate-200 text-right font-mono">¥{part.unitPrice.toLocaleString()}</td>
-                          <td className="p-2 border border-slate-200 text-right font-mono font-semibold">¥{part.totalPrice.toLocaleString()}</td>
-                          <td className="p-2 border border-slate-200 text-center text-slate-600">{part.warrantyPeriodMonths}个月</td>
+                          <td className="p-2 border border-slate-200 text-center">{part.quantity ?? 1}</td>
+                          <td className="p-2 border border-slate-200 text-right font-mono">¥{(part.unitPrice ?? 0).toLocaleString()}</td>
+                          <td className="p-2 border border-slate-200 text-right font-mono font-semibold">¥{(part.totalPrice ?? 0).toLocaleString()}</td>
+                          <td className="p-2 border border-slate-200 text-center text-slate-600">{part.warrantyPeriodMonths ?? 0}个月</td>
                         </tr>
                       ))}
                       <tr className="bg-slate-50">
                         <td colSpan={4} className="p-2 border border-slate-200 text-right text-slate-600">工时费：</td>
-                        <td className="p-2 border border-slate-200 text-right font-mono">¥{selectedOrder.quoteLaborCost.toLocaleString()}</td>
+                        <td className="p-2 border border-slate-200 text-right font-mono">¥{(selectedOrder.quoteLaborCost ?? 0).toLocaleString()}</td>
                         <td className="p-2 border border-slate-200"></td>
                       </tr>
                       <tr className="bg-slate-50">
                         <td colSpan={4} className="p-2 border border-slate-200 text-right text-slate-600">差旅检测费：</td>
-                        <td className="p-2 border border-slate-200 text-right font-mono">¥{selectedOrder.quoteTravelCost.toLocaleString()}</td>
+                        <td className="p-2 border border-slate-200 text-right font-mono">¥{(selectedOrder.quoteTravelCost ?? 0).toLocaleString()}</td>
                         <td className="p-2 border border-slate-200"></td>
                       </tr>
                       <tr className="bg-slate-100/70 font-bold">
                         <td colSpan={4} className="p-2 border border-slate-200 text-right text-slate-900">供应商报价合计：</td>
-                        <td className="p-2 border border-slate-200 text-right text-slate-900 font-mono text-sm">¥{selectedOrder.quoteGrandTotal.toLocaleString()}</td>
-                        <td className="p-2 border border-slate-200 text-center text-slate-500">有效期至 {selectedOrder.quoteValidUntil}</td>
+                        <td className="p-2 border border-slate-200 text-right text-slate-900 font-mono text-sm">¥{(selectedOrder.quoteGrandTotal ?? 0).toLocaleString()}</td>
+                        <td className="p-2 border border-slate-200 text-center text-slate-500">有效期至 {selectedOrder.quoteValidUntil || '30天'}</td>
                       </tr>
                     </tbody>
                   </table>
@@ -897,16 +899,16 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <div className="text-slate-500 font-medium">初始供应商报价</div>
-                    <div className="text-base font-bold text-slate-800 font-mono">¥{selectedOrder.quoteGrandTotal.toLocaleString()}</div>
+                    <div className="text-base font-bold text-slate-800 font-mono">¥{(selectedOrder.quoteGrandTotal ?? 0).toLocaleString()}</div>
                   </div>
                   <div>
                     <div className="text-slate-700 font-medium">当前议价审定价</div>
-                    <div className="text-base font-bold text-slate-900 font-mono">¥{selectedOrder.finalNegotiatedPrice?.toLocaleString() || selectedOrder.quoteGrandTotal.toLocaleString()}</div>
+                    <div className="text-base font-bold text-slate-900 font-mono">¥{(selectedOrder.finalNegotiatedPrice ?? selectedOrder.quoteGrandTotal ?? 0).toLocaleString()}</div>
                   </div>
                   <div>
                     <div className="text-emerald-700 font-medium">预计审减资金</div>
                     <div className="text-base font-bold text-emerald-700 font-mono">
-                      ¥{((selectedOrder.quoteGrandTotal - (selectedOrder.finalNegotiatedPrice || selectedOrder.quoteGrandTotal))).toLocaleString()}
+                      ¥{Math.max(0, (selectedOrder.quoteGrandTotal ?? 0) - (selectedOrder.finalNegotiatedPrice ?? selectedOrder.quoteGrandTotal ?? 0)).toLocaleString()}
                     </div>
                   </div>
                   <div className="flex items-center space-x-2">
@@ -931,7 +933,7 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {selectedOrder.multiDeptOpinions.map((op, idx) => (
+                    {(selectedOrder.multiDeptOpinions || []).map((op, idx) => (
                       <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-slate-800">{op.deptName}</span>
@@ -1070,11 +1072,11 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
                           <span>{r.initiatedAt}</span>
                         </div>
                         <p className="text-slate-800 mb-1.5">
-                          <strong className="text-red-600">[要求目标价 ¥{r.demandedPrice.toLocaleString()}]</strong> {r.hospitalNote}
+                          <strong className="text-red-600">[要求目标价 ¥{(r.demandedPrice ?? 0).toLocaleString()}]</strong> {r.hospitalNote}
                         </p>
-                        {r.vendorResponsePrice && (
+                        {r.vendorResponsePrice !== undefined && (
                           <div className="p-2 bg-emerald-50 rounded border border-emerald-200 text-emerald-800 mt-1">
-                            <strong>供应商让利反馈：</strong>降至 ¥{r.vendorResponsePrice.toLocaleString()} ({r.vendorNote})
+                            <strong>供应商让利反馈：</strong>降至 ¥{(r.vendorResponsePrice ?? 0).toLocaleString()} ({r.vendorNote})
                           </div>
                         )}
                       </div>
@@ -1118,7 +1120,7 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
                         <div>
                           <span className="text-slate-500 text-[11px]">发票金额(价税合计)：</span>
                           <div className="font-mono font-bold text-slate-900 text-sm">
-                            ¥{selectedOrder.invoiceRecord.invoiceAmount.toLocaleString()}
+                            ¥{(selectedOrder.invoiceRecord.invoiceAmount ?? 0).toLocaleString()}
                           </div>
                         </div>
                       </div>
@@ -1136,13 +1138,13 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
                         <div className="p-2.5 bg-white rounded-lg border border-slate-200">
                           <div className="text-slate-500 text-[11px]">1. 多科室审定价</div>
                           <div className="font-bold font-mono text-slate-800 text-sm">
-                            ¥{(selectedOrder.finalNegotiatedPrice || selectedOrder.quoteGrandTotal).toLocaleString()}
+                            ¥{(selectedOrder.finalNegotiatedPrice || selectedOrder.quoteGrandTotal || 0).toLocaleString()}
                           </div>
                         </div>
                         <div className="p-2.5 bg-white rounded-lg border border-slate-200">
                           <div className="text-slate-500 text-[11px]">2. 增值税发票金额</div>
                           <div className="font-bold font-mono text-slate-900 text-sm">
-                            ¥{selectedOrder.invoiceRecord.invoiceAmount.toLocaleString()}
+                            ¥{(selectedOrder.invoiceRecord.invoiceAmount ?? 0).toLocaleString()}
                           </div>
                         </div>
                         <div className="p-2.5 bg-white rounded-lg border border-slate-200">
@@ -1222,7 +1224,7 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
             {activeTab === 'COMMUNICATION' && (
               <div className="flex flex-col h-[450px] bg-slate-50 rounded-xl border border-slate-200 p-4">
                 <div className="flex-1 overflow-y-auto space-y-3 pr-2 text-xs">
-                  {selectedOrder.messages.map(msg => {
+                  {(selectedOrder.messages || []).map(msg => {
                     const isHospital = msg.senderType === 'HOSPITAL';
                     return (
                       <div

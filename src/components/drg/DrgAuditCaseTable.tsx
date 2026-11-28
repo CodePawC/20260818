@@ -87,9 +87,9 @@ export const DrgAuditCaseTable: React.FC<DrgAuditCaseTableProps> = ({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="max-h-[calc(100vh-320px)] min-h-[260px] overflow-auto relative panoramic-scrollbar">
         <table className="w-full text-left text-xs border-collapse">
-          <thead>
+          <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 shadow-2xs">
             <tr className="bg-slate-50/80 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
               <th className="py-2.5 px-3 font-medium">DRG编码 / 病组名称</th>
               <th className="py-2.5 px-3 font-medium">主导科室 · 标化权重</th>

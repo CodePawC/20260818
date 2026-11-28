@@ -64,12 +64,15 @@ export const NewPlatformUnitModal: React.FC<NewPlatformUnitModalProps> = ({
     }
   }, [editingPlatform, existingPlatforms, isOpen]);
 
+  const [formError, setFormError] = useState<string | null>(null);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     if (!platformName.trim()) {
-      alert('请填写监管平台/档案单位名称');
+      setFormError('请填写监管平台/档案单位名称');
       return;
     }
 
@@ -130,6 +133,11 @@ export const NewPlatformUnitModal: React.FC<NewPlatformUnitModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-sm text-slate-700 max-h-[80vh] overflow-y-auto">
+          {formError && (
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+              {formError}
+            </div>
+          )}
           {/* Row 1: Platform Name */}
           <div>
             <label className="block font-semibold text-slate-800 mb-1 flex items-center space-x-1.5">

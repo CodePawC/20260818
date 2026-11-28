@@ -33,7 +33,9 @@ import {
   QrCode,
   Eye,
   BookOpen,
-  MessageSquare
+  MessageSquare,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { CaoliaoRepairIntegrationOverview } from './CaoliaoRepairIntegrationOverview';
 import { ActiveTab } from '../types';
@@ -60,7 +62,7 @@ import { RepairReportDetailModal, RepairReportDetailData } from './RepairReportD
 import { standardizeRepairRecordCode, StandardWorkOrderInfo } from '../utils/workOrderCodeGenerator';
 import { EngineeringWorkOrder, BiomedicalEngineerProfile, OutsourcedDispatchMeta } from '../types/dispatchTypes';
 import { DispatchAssignModal } from './DispatchAssignModal';
-import { WorkOrderStepBar } from './WorkOrderStepBar';
+import { getWorkOrderFlowStage } from './WorkOrderStepBar';
 import { DEFAULT_BIOMEDICAL_ENGINEERS, parseWorkOrderComparableTime, sortWorkOrdersNewestFirst, buildVendorOrderFromWorkOrder, upsertVendorCollaborationOrder } from '../utils/dispatchData';
 
 export interface UnifiedRepairLog {
@@ -69,6 +71,8 @@ export interface UnifiedRepairLog {
   standardWorkOrderCode: string; // 标准规范全码
   recordNo?: string; // 草料单号 (如 L12252)
   caoliaoRecordNo?: string;
+  followupRecordNos?: string[];
+  downtimeHours?: number;
   workOrderId?: string;
   faultTimestamp?: string; // 精确报修时间戳用于毫秒级倒序排序
   reporterName?: string;
@@ -154,6 +158,8 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
 
   // 现场报修单据完整详情模态框
   const [selectedRepairDetail, setSelectedRepairDetail] = useState<RepairReportDetailData | null>(null);
+  const [isDispatchBannerCollapsed, setIsDispatchBannerCollapsed] = useState<boolean>(false);
+  const [selectedBannerRecordId, setSelectedBannerRecordId] = useState<string | null>(null);
 
   // 加载月度零修框架结算批次数据
   const [frameworkBatches, setFrameworkBatches] = useState<MonthlyFrameworkBatch[]>(() => {
@@ -332,6 +338,8 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
           standardWorkOrderCode: standardCode,
           recordNo: recNo || matchedWo?.caoliaoRecordNo,
           caoliaoRecordNo: recNo || matchedWo?.caoliaoRecordNo,
+          followupRecordNos: (r as any).followupRecordNos || matchedWo?.followupCaoliaoRecordNos,
+          downtimeHours: (r as any).downtimeHours ?? matchedWo?.totalDowntimeHours,
           workOrderId: woId || matchedWo?.id,
           faultTimestamp: rawTs,
           reporterName: repName,
@@ -433,6 +441,7 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
     liveWorkOrders.forEach((wo) => {
       const isAlreadyIncluded = list.some(item =>
         (wo.caoliaoRecordNo && (item.recordNo === wo.caoliaoRecordNo || item.caoliaoRecordNo === wo.caoliaoRecordNo)) ||
+        (wo.caoliaoRecordNo && Array.isArray(item.followupRecordNos) && item.followupRecordNos.includes(wo.caoliaoRecordNo)) ||
         item.id === wo.id ||
         (wo.id && (item.workOrderId === wo.id || item.originalRawId === wo.id || item.originalRawId === `REP-${wo.id}`))
       );
@@ -453,6 +462,8 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
           standardWorkOrderCode: wo.id,
           recordNo: wo.caoliaoRecordNo,
           caoliaoRecordNo: wo.caoliaoRecordNo,
+          followupRecordNos: wo.followupCaoliaoRecordNos,
+          downtimeHours: wo.totalDowntimeHours,
           workOrderId: wo.id,
           faultTimestamp: wo.reportTime || '',
           reporterName: wo.reporterName,
@@ -686,6 +697,7 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
           (r.originalRawId || '').toLowerCase().includes(query) ||
           (r.recordNo || '').toLowerCase().includes(query) ||
           (r.caoliaoRecordNo || '').toLowerCase().includes(query) ||
+          (Array.isArray(r.followupRecordNos) && r.followupRecordNos.some(no => String(no || '').toLowerCase().includes(query))) ||
           (r.workOrderId || '').toLowerCase().includes(query) ||
           (r.reporterName || '').toLowerCase().includes(query) ||
           (r.reporterPhone || '').toLowerCase().includes(query) ||
@@ -770,47 +782,63 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
   return (
     <div className="bg-white rounded-md border border-slate-200 flex-1 min-h-0 flex flex-col overflow-hidden shadow-xs">
       {/* Header Bar */}
-      <div className="p-3 border-b border-slate-100 bg-white flex flex-col md:flex-row md:items-center justify-between flex-none gap-2.5">
+      <div className="px-3.5 py-2.5 border-b border-slate-200 bg-white flex flex-col lg:flex-row lg:items-center justify-between flex-none gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold shrink-0 shadow-2xs">
-            {isNurse ? <Stethoscope className="w-5 h-5 text-rose-600" /> : <History className="w-5 h-5" />}
+          <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 border border-amber-200/70 flex items-center justify-center font-bold shrink-0">
+            {isNurse ? <Stethoscope className="w-4 h-4 text-rose-600" /> : <History className="w-4 h-4" />}
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-bold text-slate-800 tracking-tight">
-                {isNurse ? `【${userDept || '本病区'}】临床设备报修与维保记录跟踪` : '全院设备维修与保养工单总台账'}
+              <h2 className="text-sm font-bold text-slate-900 tracking-tight whitespace-nowrap">
+                {isNurse ? `【${userDept || '本病区'}】临床设备报修与维保处置` : '全院设备维修与保养工单总台账'}
               </h2>
-              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                共 {filteredRepairs.length} 条记录
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100/70 text-amber-800 border border-amber-200 inline-flex items-center gap-1">
-                <Zap className="w-3 h-3 text-amber-600" />
-                含零修工单 {filteredRepairs.filter(r => r.category === 'framework_sporadic').length} 条
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-xs font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                金额合计 ¥{totalFilteredCost.toLocaleString()}
+              <span className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                共 <strong className="text-slate-800">{filteredRepairs.length}</strong> 条
+                <span className="mx-1.5 text-slate-300">·</span>
+                零修 <strong className="text-amber-700">{filteredRepairs.filter(r => r.category === 'framework_sporadic').length}</strong> 条
+                <span className="mx-1.5 text-slate-300">·</span>
+                合计 <strong className="text-slate-800">¥{totalFilteredCost.toLocaleString()}</strong>
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5 truncate">
-              {isNurse 
-                ? `支持本科室报修、设备故障处置与月度零星维保单（零修）全闭环验收签单跟踪`
-                : '全院设备大修、零星维保(零修)、关键零配件更换、重大维修转审批(>¥5,000)全生命周期审计'
-              }
-            </p>
+            <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+              <span className="truncate">
+                {isNurse
+                  ? `仅限查看【${userDept || '本科室'}】设备报修与维保记录，支持进度跟踪与复核签单`
+                  : '汇聚院内报修、草料扫码报修与月度框架零修，支持一码贯通调度与闭环审计'}
+              </span>
+              {(onOpenRegulation || onNavigateToTab) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOpenRegulation) {
+                      onOpenRegulation('REG-019');
+                    } else if (onNavigateToTab) {
+                      onNavigateToTab('regulations');
+                    }
+                  }}
+                  className="text-blue-700 hover:text-blue-800 hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
+                  title="依据院医工发〔2026〕19号《医疗设备维保工单唯一标识编码规范与公文追溯管理制度》"
+                >
+                  <BookOpen className="w-3 h-3" />
+                  <span>编码规范：院医工发〔2026〕19号</span>
+                  <ArrowUpRight className="w-2.5 h-2.5" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
           {!isNurse && (
             <button
               type="button"
               onClick={() => setIsFinanceModalOpen(true)}
-              className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition active:scale-95 cursor-pointer"
-              title="按月统计维修费用报表与财务科付款资金筹备请款单（如截至8月底结算）"
+              className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-semibold flex items-center gap-1 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              title="按月统计维修费用报表与财务科付款资金筹备请款单"
             >
               <Landmark className="w-3.5 h-3.5" />
-              <span>财务付款请款月报</span>
+              <span>财务请款月报</span>
             </button>
           )}
 
@@ -818,7 +846,7 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigateToApprovals({ type: 'part_replacement', title: '新建大额维修/配件更换审批申请' })}
-              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md text-xs font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
               title="发起重大维修/大额配件更换审批"
             >
               <FileCheck className="w-3.5 h-3.5 text-rose-600" />
@@ -829,22 +857,21 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
           <button
             type="button"
             onClick={() => setShowCaoliaoOverview(!showCaoliaoOverview)}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-2xs ${
+            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition cursor-pointer shadow-2xs whitespace-nowrap shrink-0 ${
               showCaoliaoOverview
                 ? 'bg-teal-700 text-white hover:bg-teal-800'
                 : 'bg-teal-50 text-teal-800 border border-teal-300 hover:bg-teal-100'
             }`}
             title="查看草料二维码扫码报修实时接入状态与智能预处理建议"
           >
-            <QrCode className="w-3.5 h-3.5 text-teal-300" />
+            <QrCode className={`w-3.5 h-3.5 ${showCaoliaoOverview ? 'text-teal-200' : 'text-teal-700'}`} />
             <span>草料维保集成概览</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
           </button>
 
           <button
             type="button"
             onClick={onOpenRepairModal}
-            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-md text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition active:scale-95 cursor-pointer"
+            className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-md text-xs font-semibold flex items-center gap-1 shadow-2xs transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>登记新报修工单</span>
@@ -852,48 +879,9 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
         </div>
       </div>
 
-      {/* 临床科室 / 护士长专属视角栏：仅限于查看本科室报修跟踪 */}
-      {isNurse && (
-        <div className="mx-3 my-2 px-3 py-1.5 bg-rose-50/80 border border-rose-200 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 text-rose-900 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <Stethoscope className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>
-              <strong>科室报修跟踪视角：</strong>当前仅限于查看 <strong>【{userDept || '本科室'}】</strong> 设备报修与维保记录。可在列表直接查看工单进度并完成复核验收签字。
-            </span>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="px-2.5 py-1 rounded text-xs font-bold bg-rose-600 text-white shadow-2xs">
-              本科室工单 ({filteredRepairs.length})
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* 财务科按月用款与请款快速指引栏（非护士模式） */}
-      {!isNurse && (
-        <div className="mx-3 my-2 px-3.5 py-2 bg-emerald-50/90 border border-emerald-200 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 text-emerald-900 shadow-2xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 font-bold">
-              <Landmark className="w-3.5 h-3.5" />
-            </div>
-            <span className="truncate">
-              <strong>财务备款月报提示：</strong>全院维修跟踪已自动汇聚台账设备故障报修与框架零修结算单，支持一键生成面向财务科的【付款资金筹备请款单与明细】。
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsFinanceModalOpen(true)}
-            className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded text-[11px] transition flex items-center gap-1 cursor-pointer shadow-2xs shrink-0"
-          >
-            <span>生成财务请款单</span>
-            <ArrowUpRight className="w-3 h-3" />
-          </button>
-        </div>
-      )}
-
-      {/* 草料二维码维保集成概览组件 (直接显示最近接入的草料报修实时状态与预处理建议) */}
+      {/* 草料二维码维保集成概览组件 (按需展开) */}
       {showCaoliaoOverview && (
-        <div className="mx-3 mt-2.5 mb-1.5">
+        <div className="mx-3 mt-2 mb-1">
           <CaoliaoRepairIntegrationOverview
             currentUser={currentUser}
             equipmentList={equipmentList}
@@ -907,222 +895,500 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
         </div>
       )}
 
-      {/* 制度性文件指引通知横幅（院医工发〔2026〕15号） */}
-      <div className="mx-3 my-1.5 px-3.5 py-2 bg-gradient-to-r from-blue-50/90 via-indigo-50/70 to-slate-50 border border-blue-200/90 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-6 h-6 rounded-md bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
-            <BookOpen className="w-3.5 h-3.5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-blue-950">
-                工单编码制度依据：院医工发〔2026〕19号《医疗设备维保工单唯一标识编码规范与公文追溯管理制度》
-              </span>
-              <span className="px-1.5 py-0.2 bg-blue-100 text-blue-800 text-[10.5px] rounded font-medium">已列入院级管理制度库</span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              全院各类型临床报修、精密器械返厂、高额配件置换、月度零修工单严格执行统一复合全码规范（如 WO-REP-2026-0546、WO-FAC-2026-0546、WO-SPO-2026-0128），实行请示报告公文与现场维保一码贯通。
-            </p>
-          </div>
-        </div>
-        {(onOpenRegulation || onNavigateToTab) && (
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenRegulation) {
-                onOpenRegulation('REG-019');
-              } else if (onNavigateToTab) {
-                onNavigateToTab('regulations');
-              }
-            }}
-            className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 hover:text-blue-800 border border-blue-300 font-semibold rounded text-[11px] transition flex items-center gap-1 cursor-pointer shadow-2xs shrink-0"
-          >
-            <span>查阅正式制度规章 (院医工发〔2026〕19号)</span>
-            <ArrowUpRight className="w-3 h-3" />
-          </button>
-        )}
-      </div>
-
-      {/* 最新报修与现场派工一体化实时贯通导引条 (动态展示权限范围内最新未闭环报修单据) */}
+      {/* 报修与现场派工一体化全宽详细 5 阶段进度面板 (支持点击下方列表任意记录实时切换) */}
       {(() => {
         const scopedOrders = isNurse && userDept
           ? liveWorkOrders.filter(o => matchesDepartment(o.department, userDept))
           : liveWorkOrders;
-        const bannerOrder =
+        const selectedRecord = selectedBannerRecordId
+          ? allRepairs.find(r => r.id === selectedBannerRecordId) || null
+          : null;
+
+        const defaultBannerOrder =
           scopedOrders.find(o => o.status !== 'closed' && (o.source === 'caoliao' || Boolean(o.caoliaoRecordNo))) ||
           scopedOrders.find(o => o.status !== 'closed') ||
           scopedOrders[0];
+
+        const matchedOrderForSelected = selectedRecord
+          ? scopedOrders.find(o =>
+              (selectedRecord.workOrderId && o.id === selectedRecord.workOrderId) ||
+              o.id === selectedRecord.id ||
+              (selectedRecord.originalRawId && o.id === selectedRecord.originalRawId) ||
+              (selectedRecord.recordNo && o.caoliaoRecordNo === selectedRecord.recordNo) ||
+              (Array.isArray(selectedRecord.followupRecordNos) &&
+                selectedRecord.followupRecordNos.some(
+                  fn => o.caoliaoRecordNo === fn || (Array.isArray(o.followupCaoliaoRecordNos) && o.followupCaoliaoRecordNos.includes(fn))
+                ))
+            )
+          : undefined;
+
+        const inferSelectedStatus = (rec: UnifiedRepairLog): EngineeringWorkOrder['status'] => {
+          if (rec.category === 'framework_sporadic') {
+            if (rec.clinicalReceiveStatus === 'SIGNED') return 'closed';
+            if (rec.clinicalReceiveStatus === 'RECEIVED' || rec.status === '已完成') return 'repaired_pending_acceptance';
+            return 'arrived_inspecting';
+          }
+          if (rec.status === '已完成') return 'closed';
+          if (rec.status === '待配件') return 'waiting_parts';
+          const tech = (rec.technician || '').trim();
+          const hasAssignedTech =
+            Boolean(tech) &&
+            !tech.includes('待调度') &&
+            !tech.includes('待指派') &&
+            !tech.includes('待医工') &&
+            !tech.includes('待定');
+          return hasAssignedTech ? 'arrived_inspecting' : 'pending_dispatch';
+        };
+
+        const bannerOrder: EngineeringWorkOrder | undefined = selectedRecord
+          ? matchedOrderForSelected || {
+              id: selectedRecord.workOrderId || selectedRecord.standardWorkOrderCode || selectedRecord.id,
+              equipmentId: selectedRecord.equipmentId || '',
+              equipmentName: selectedRecord.equipmentName,
+              equipmentModel: selectedRecord.equipmentModel || selectedRecord.equipmentOriginal?.model || '',
+              equipmentSn: selectedRecord.equipmentSn,
+              category: selectedRecord.equipmentOriginal?.category || '医疗设备',
+              department: selectedRecord.department,
+              location: selectedRecord.equipmentOriginal?.location || `${selectedRecord.department} 诊疗区`,
+              reporterName: selectedRecord.reporterName || (selectedRecord.category === 'framework_sporadic' ? selectedRecord.frameworkItem?.clinicalSignee || '临床科室' : '临床医护'),
+              reporterPhone: selectedRecord.reporterPhone || '',
+              reportTime: selectedRecord.faultTimestamp || selectedRecord.faultDate || '',
+              priority: (selectedRecord.repairType?.includes('急') ? 'P1_CRITICAL' : 'P2_URGENT') as EngineeringWorkOrder['priority'],
+              workOrderType: selectedRecord.category === 'framework_sporadic' ? 'pm_maintenance' : 'emergency_breakdown',
+              faultDescription: selectedRecord.faultDescription,
+              status: inferSelectedStatus(selectedRecord),
+              biomedicalGroup: '超声与综合诊疗组',
+              assignedEngineerName:
+                selectedRecord.technician && !selectedRecord.technician.includes('待调度') && !selectedRecord.technician.includes('待指派')
+                  ? selectedRecord.technician
+                  : undefined,
+              source: selectedRecord.source === 'caoliao' ? 'caoliao' : 'manual',
+              caoliaoRecordNo: selectedRecord.recordNo,
+              caoliaoCodeId: selectedRecord.codeId || selectedRecord.equipmentOriginal?.codeId,
+              followupCaoliaoRecordNos: selectedRecord.followupRecordNos,
+              photoUrl: selectedRecord.photoUrl,
+              repairAction: selectedRecord.resolution,
+              partsReplaced: [],
+              totalRepairCost: selectedRecord.cost || 0,
+              totalDowntimeHours: selectedRecord.downtimeHours || 0,
+              acceptanceTime: selectedRecord.clinicalSignatureTime || selectedRecord.completionDate,
+              acceptanceStaffName: selectedRecord.clinicalSignee,
+              slaResponseLimitMinutes: 30,
+              slaRepairLimitHours: 4,
+              isSlaResponseMet: true,
+              isSlaRepairMet: true
+            }
+          : defaultBannerOrder;
+
         if (!bannerOrder) return null;
 
+        const isManualSelection = Boolean(selectedRecord);
+        const isSelectedSporadic = selectedRecord?.category === 'framework_sporadic';
         const bStatus = bannerOrder.status || 'pending_dispatch';
+        const stageInfo = getWorkOrderFlowStage(bStatus);
+        const currentStep = stageInfo.stepIndex; // 0..4
+        const progressPercent = Math.round((currentStep / 4) * 100);
         const isBannerPre = bStatus === 'pre_dispatched';
         const isBannerPending = bStatus === 'pending_dispatch';
         const bDiscCount = bannerOrder.internalDiscussions?.length || 0;
+        const latestDiscussion = bDiscCount > 0 ? bannerOrder.internalDiscussions![bDiscCount - 1] : null;
         const isCaoliao = bannerOrder.source === 'caoliao' || Boolean(bannerOrder.caoliaoRecordNo);
         const bannerCode = bannerOrder.caoliaoRecordNo || bannerOrder.id;
+        const followups = Array.isArray(bannerOrder.followupCaoliaoRecordNos)
+          ? bannerOrder.followupCaoliaoRecordNos
+          : [];
+        const latestFollowupMeta =
+          Array.isArray(bannerOrder.mergedFollowupRecords) && bannerOrder.mergedFollowupRecords.length > 0
+            ? bannerOrder.mergedFollowupRecords[bannerOrder.mergedFollowupRecords.length - 1]
+            : null;
+        const statusSummaryText = isBannerPre
+          ? `预派工 · ${bannerOrder.proposedEngineerName || '待定'}`
+          : isBannerPending
+          ? '待分配调度'
+          : bStatus === 'closed'
+          ? (isSelectedSporadic ? '已完成验签闭环' : '已完成闭环')
+          : bStatus === 'repaired_pending_acceptance'
+          ? (isSelectedSporadic ? '待科室验签' : '完工待科室验收')
+          : bStatus === 'waiting_parts'
+          ? '待配件挂起'
+          : `处理中 · ${bannerOrder.assignedEngineerName || '工程师'}`;
+
+        const openBannerDetail = () => {
+          setSelectedRepairDetail({
+            id: bannerOrder.id,
+            workOrderId: bannerOrder.id,
+            recordNo: bannerCode,
+            recordId: String(bannerOrder.caoliaoRecordId || bannerOrder.id),
+            timestamp: bannerOrder.reportTime,
+            faultDate: String(bannerOrder.reportTime || '').slice(0, 10),
+            equipmentId: bannerOrder.equipmentId,
+            codeId: bannerOrder.caoliaoCodeId,
+            equipmentName: bannerOrder.equipmentName,
+            equipmentSn: bannerOrder.equipmentSn,
+            model: bannerOrder.equipmentModel,
+            category: bannerOrder.category,
+            department: bannerOrder.department,
+            location: bannerOrder.location,
+            reporterName: bannerOrder.reporterName,
+            reporterPhone: bannerOrder.reporterPhone,
+            faultDescription: bannerOrder.faultDescription,
+            photoUrl: bannerOrder.photoUrl,
+            videoUrl: bannerOrder.videoUrl,
+            urgency: bannerOrder.priority === 'P1_CRITICAL' ? 'P1' : 'P2',
+            source: bannerOrder.source || 'caoliao',
+            status: bStatus === 'closed' ? '已完成' : bStatus === 'waiting_parts' ? '待配件' : '处理中',
+            technician: bannerOrder.assignedEngineerName || (bannerOrder.proposedEngineerName ? `拟定: ${bannerOrder.proposedEngineerName}` : '待调度指派工程师'),
+            cost: bannerOrder.totalRepairCost || 0,
+            partsReplaced: selectedRecord?.partsReplaced || (bannerOrder.partsReplaced?.length ? bannerOrder.partsReplaced.map(p => `${p.partName}×${p.quantity}`).join('、') : undefined),
+            resolution: bannerOrder.repairAction || bannerOrder.solutionDescription || '已接入全院现场派工指挥中心，待工程师进场核查处置'
+          });
+        };
+
+        const openBannerTracking = () => {
+          const target = selectedRecord || allRepairs.find(r => r.workOrderId === bannerOrder.id || (bannerOrder.caoliaoRecordNo && r.recordNo === bannerOrder.caoliaoRecordNo) || r.id === bannerOrder.id);
+          if (target) {
+            setSelectedTrackingRecord(target);
+          } else {
+            setSelectedTrackingRecord({
+              id: bannerOrder.id,
+              standardWorkOrderCode: bannerOrder.id,
+              recordNo: bannerOrder.caoliaoRecordNo,
+              followupRecordNos: followups.length > 0 ? followups : undefined,
+              downtimeHours: bannerOrder.totalDowntimeHours,
+              workOrderId: bannerOrder.id,
+              category: 'standard',
+              equipmentId: bannerOrder.equipmentId,
+              equipmentName: bannerOrder.equipmentName,
+              equipmentSn: bannerOrder.equipmentSn,
+              department: bannerOrder.department,
+              repairType: isCaoliao ? '草料扫码急修' : '临床报修',
+              faultDate: String(bannerOrder.reportTime || '').slice(0, 10),
+              faultTimestamp: bannerOrder.reportTime,
+              faultDescription: bannerOrder.faultDescription,
+              technician: bannerOrder.assignedEngineerName || (bannerOrder.proposedEngineerName ? `拟定: ${bannerOrder.proposedEngineerName}` : '调度指派中'),
+              cost: bannerOrder.totalRepairCost || 0,
+              status: bStatus === 'closed' ? '已完成' : bStatus === 'waiting_parts' ? '待配件' : '处理中'
+            });
+          }
+        };
+
+        const openBannerDispatch = () => {
+          if (isSelectedSporadic && selectedRecord?.frameworkItem) {
+            setSelectedSignItem({
+              ...selectedRecord.frameworkItem,
+              batchId: selectedRecord.frameworkBatch?.id || '',
+              batchYearMonth: selectedRecord.frameworkBatch?.yearMonth || '',
+              batchTitle: selectedRecord.frameworkBatch?.batchTitle || '',
+              vendorName: selectedRecord.frameworkBatch?.vendorName || '国药器械医工技术服务 (中国) 有限公司'
+            });
+            return;
+          }
+          if (allowDispatch || allowDiscuss) {
+            if (onDirectDispatch) {
+              onDirectDispatch(bannerOrder);
+            } else {
+              setDirectAssignOrder(bannerOrder);
+            }
+          } else {
+            openBannerTracking();
+          }
+        };
+
+        const partsSummary =
+          bannerOrder.partsReplaced && bannerOrder.partsReplaced.length > 0
+            ? `配件: ${bannerOrder.partsReplaced.map(p => `${p.partName}×${p.quantity}`).join('、')}`
+            : selectedRecord?.partsReplaced && selectedRecord.partsReplaced !== '无' && selectedRecord.partsReplaced !== '待检' && selectedRecord.partsReplaced !== '-'
+            ? `配件: ${selectedRecord.partsReplaced}`
+            : '';
+
+        const detailedSteps = [
+          {
+            index: 0,
+            code: '01',
+            title: '报修登记受理',
+            time: bannerOrder.reportTime || '—',
+            actor: `${bannerOrder.reporterName || '临床医护'}${bannerOrder.reporterPhone ? ` · ${bannerOrder.reporterPhone}` : ''}`,
+            meta: isSelectedSporadic
+              ? `月度零修 · ${selectedRecord?.frameworkBatch?.yearMonth || '框架结算'}`
+              : isCaoliao
+              ? `草料扫码 ${bannerOrder.caoliaoRecordNo || ''} · ${bannerOrder.department}`
+              : `院内建单 · ${bannerOrder.department}`,
+            detail: bannerOrder.faultDescription || '已登记临床设备故障报修，等待调度受理。',
+            actionHint: '查看报修详情',
+            onClick: openBannerDetail
+          },
+          {
+            index: 1,
+            code: '02',
+            title: '预派工与研判',
+            time:
+              bannerOrder.preDispatchTime ||
+              bannerOrder.dispatchTime ||
+              (currentStep > 1 ? '已直接进入维修处置' : '待调度拟定'),
+            actor: bannerOrder.proposedEngineerName
+              ? `拟定工程师: ${bannerOrder.proposedEngineerName}`
+              : bannerOrder.assignedEngineerName && currentStep > 1
+              ? `执行工程师: ${bannerOrder.assignedEngineerName}`
+              : bannerOrder.externalPartner
+              ? `协同单位: ${bannerOrder.externalVendorShortName || bannerOrder.externalPartner}`
+              : '调度台待拟定人选',
+            meta:
+              bannerOrder.dispatchChannel === 'outsourced'
+                ? `外协协同${bannerOrder.externalVendorShortName ? ` · ${bannerOrder.externalVendorShortName}` : ''}`
+                : bDiscCount > 0
+                ? `${bDiscCount} 条内部研判讨论`
+                : `归口组别: ${bannerOrder.biomedicalGroup || '医学工程科'}`,
+            detail: latestDiscussion
+              ? `${latestDiscussion.authorName}: ${latestDiscussion.content}`
+              : bannerOrder.preDispatchNotes ||
+                bannerOrder.dispatchNotes ||
+                (currentStep > 1
+                  ? (latestFollowupMeta ? '草料现场维保已自动关联闭环，免重复派工。' : '已完成派工评估并正式下发执行。')
+                  : '待医工调度确认自修或外协方案并开展派前讨论。'),
+            actionHint: allowDispatch ? '进入派工调度' : '查看研判进度',
+            onClick: openBannerDispatch
+          },
+          {
+            index: 2,
+            code: '03',
+            title: '现场排查与维修',
+            time:
+              bannerOrder.arrivedTime ||
+              latestFollowupMeta?.maintenanceTime ||
+              bannerOrder.acceptedTime ||
+              bannerOrder.dispatchTime ||
+              (currentStep > 2 ? (bannerOrder.repairFinishedTime || '已完成现场处置') : '待工程师进场'),
+            actor: bannerOrder.assignedEngineerName
+              ? `主修: ${bannerOrder.assignedEngineerName}${bannerOrder.assignedEngineerPhone ? ` · ${bannerOrder.assignedEngineerPhone}` : ''}`
+              : bannerOrder.externalPartner
+              ? `外协: ${bannerOrder.externalVendorShortName || bannerOrder.externalPartner}`
+              : '待分配主修工程师',
+            meta: followups.length > 0
+              ? `关联维保单 ${followups.join(' / ')}${latestFollowupMeta?.maintenanceProject ? ` · ${latestFollowupMeta.maintenanceProject}` : ''}`
+              : partsSummary || (bannerOrder.totalRepairCost > 0 ? `维修费用 ¥${bannerOrder.totalRepairCost.toLocaleString()}` : currentStep === 2 ? stageInfo.subStatusLabel : '现场检测 / 备件更换'),
+            detail:
+              bannerOrder.repairAction ||
+              bannerOrder.solutionDescription ||
+              latestFollowupMeta?.solutionDescription ||
+              bannerOrder.faultAnalysis ||
+              (bStatus === 'waiting_parts'
+                ? '已定位故障件，当前挂起等待备件调拨或原厂供货。'
+                : currentStep >= 2
+                ? '工程师正在现场排查故障点并开展修复与功能验证。'
+                : '派工确认后由工程师到场打卡、定位故障并登记换件。'),
+            actionHint: '查看处置过程',
+            onClick: openBannerDispatch
+          },
+          {
+            index: 3,
+            code: '04',
+            title: '完工试机与验收',
+            time:
+              bannerOrder.acceptanceTime ||
+              bannerOrder.repairFinishedTime ||
+              selectedRecord?.clinicalSignatureTime ||
+              (currentStep >= 4 ? '已验收签字' : '待完工试机'),
+            actor: bannerOrder.acceptanceStaffName
+              ? `验收人: ${bannerOrder.acceptanceStaffName}${bannerOrder.acceptanceStaffRole ? ` (${bannerOrder.acceptanceStaffRole})` : ''}`
+              : selectedRecord?.clinicalSignee
+              ? `签收人: ${selectedRecord.clinicalSignee}`
+              : bannerOrder.acceptanceSignature
+              ? '已采集科室电子签字存证'
+              : '待使用科室试机签字',
+            meta: isSelectedSporadic
+              ? selectedRecord?.clinicalReceiveStatus === 'SIGNED'
+                ? `电子签章已生效${selectedRecord.oldPartsReturned ? ' · 旧件已退库' : ''}`
+                : '待临床护士长验签确认'
+              : bannerOrder.ratingScore
+              ? `临床评分 ${bannerOrder.ratingScore}.0★ · 试机合格`
+              : bannerOrder.electricalSafetyPassed || bannerOrder.performanceCalibrationPassed
+              ? '安规与性能自检通过'
+              : currentStep >= 4
+              ? '试机合格 · 恢复临床启用'
+              : '需临床科室确认设备恢复正常',
+            detail:
+              bannerOrder.clinicalFeedback ||
+              (latestFollowupMeta?.maintenanceResult ? `维保结果：${latestFollowupMeta.maintenanceResult}` : '') ||
+              (currentStep >= 4
+                ? '设备试机运行正常，临床验收确认通过。'
+                : currentStep === 3
+                ? '现场维修已完成，请临床科室核验试机效果并签署验收意见。'
+                : '维修完工后推送至临床使用科室进行试机验收。'),
+            actionHint: isSelectedSporadic ? '查看验签单' : '查看验收流转',
+            onClick: isSelectedSporadic ? openBannerDispatch : openBannerTracking
+          },
+          {
+            index: 4,
+            code: '05',
+            title: '闭环归档与考核',
+            time:
+              bStatus === 'closed'
+                ? (bannerOrder.acceptanceTime || bannerOrder.repairFinishedTime || selectedRecord?.completionDate || '已闭环归档')
+                : `SLA限 ${bannerOrder.slaResponseLimitMinutes || 30}分 / ${bannerOrder.slaRepairLimitHours || 4}h`,
+            actor: bStatus === 'closed'
+              ? `停机 ${bannerOrder.totalDowntimeHours > 0 ? `${bannerOrder.totalDowntimeHours}h` : '<0.5h'} · 费用 ¥${(bannerOrder.totalRepairCost || 0).toLocaleString()}`
+              : `费用预估 ¥${(bannerOrder.totalRepairCost || bannerOrder.estimatedCost || 0).toLocaleString()}`,
+            meta: bStatus === 'closed'
+              ? (followups.length > 0
+                  ? `草料双单闭环 (${bannerOrder.caoliaoRecordNo} → ${followups.join('/')})`
+                  : bannerOrder.linkedProjectId
+                  ? `关联项目 ${bannerOrder.linkedProjectId}`
+                  : '台账与设备状态已同步')
+              : bannerOrder.linkedProjectId
+              ? `已关联项目 ${bannerOrder.linkedProjectId}`
+              : '结案后自动计入 MTTR 与履历',
+            detail: bStatus === 'closed'
+              ? '工单已闭环归档，设备维修次数已去重校准并恢复「正常运行」状态。'
+              : '待临床验收通过后自动回写设备台账、统计真实停机时长并生成审计档案。',
+            actionHint: '查看完整追踪',
+            onClick: openBannerTracking
+          }
+        ];
+
         return (
-          <div className="mx-3 my-2 p-3 bg-gradient-to-r from-emerald-50 via-teal-50/70 to-blue-50/60 border border-emerald-300/90 rounded-lg shadow-2xs flex flex-col gap-2.5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
-                  <QrCode className="w-4 h-4" />
+          <div className={`w-full px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-col gap-3 flex-none transition-colors ${
+            isManualSelection
+              ? 'bg-indigo-50/45'
+              : 'bg-slate-50/75'
+          }`}>
+            {/* Top Header Row: Selected/Latest Order Identity + Actions */}
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2 flex-wrap text-xs">
+                  <span className={`font-bold tracking-tight whitespace-nowrap ${
+                    isManualSelection ? 'text-indigo-700' : 'text-emerald-700'
+                  }`}>
+                    {isManualSelection
+                      ? (isSelectedSporadic ? '当前选中零修进度' : '当前选中工单进度')
+                      : (isCaoliao ? '最新草料报修进度' : '最新临床报修进度')}
+                  </span>
+                  <span className="text-slate-300">/</span>
+                  <span className="font-mono font-bold text-slate-900 text-[13px] tabular-nums whitespace-nowrap">
+                    {bannerOrder.id}
+                  </span>
+                  {bannerOrder.caoliaoRecordNo && (
+                    <>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono font-semibold text-emerald-800 tabular-nums whitespace-nowrap">
+                        草料 {bannerOrder.caoliaoRecordNo}
+                        {followups.length > 0 ? ` → 维保 ${followups.join('/')}` : ''}
+                      </span>
+                    </>
+                  )}
+                  <span className="text-slate-300">·</span>
+                  <span className={`font-semibold whitespace-nowrap ${
+                    isBannerPre
+                      ? 'text-violet-700'
+                      : isBannerPending
+                      ? 'text-amber-700'
+                      : bStatus === 'closed'
+                      ? 'text-emerald-700'
+                      : bStatus === 'waiting_parts'
+                      ? 'text-rose-700'
+                      : 'text-indigo-700'
+                  }`}>
+                    {statusSummaryText}
+                  </span>
+                  <span className="text-slate-300">·</span>
+                  <span className="font-mono text-slate-500 tabular-nums whitespace-nowrap">
+                    阶段 {currentStep + 1}/5 ({progressPercent}%)
+                  </span>
+                  {bannerOrder.totalDowntimeHours > 0 && bStatus === 'closed' && (
+                    <>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono font-semibold text-slate-700 tabular-nums whitespace-nowrap">
+                        真实历时 {bannerOrder.totalDowntimeHours}h
+                      </span>
+                    </>
+                  )}
+                  {!isManualSelection && (
+                    <span className="text-[11px] text-slate-500 hidden 2xl:inline whitespace-nowrap">
+                      · 点击下方任意工单行可切换查看详细 5 阶段进度
+                    </span>
+                  )}
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-1.5 py-0.2 bg-emerald-700 text-white text-[11px] font-bold rounded">
-                      {isCaoliao ? '最新草料报修·派工直通' : '最新临床报修·派工直通'}
-                    </span>
-                    {bannerOrder.caoliaoRecordNo && (
-                      <>
-                        <span className="font-mono text-xs font-bold text-emerald-950">
-                          草料单号: {bannerOrder.caoliaoRecordNo}
-                        </span>
-                        <span className="text-slate-400 text-xs">➔</span>
-                      </>
-                    )}
-                    <span className="font-mono text-xs font-bold text-blue-900 bg-blue-100/80 px-2 py-0.5 rounded border border-blue-200">
-                      派工单号: {bannerOrder.id}
-                    </span>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                      {bannerOrder.reportTime}
-                    </span>
-                    {isBannerPre ? (
-                      <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-violet-100 text-violet-800 border border-violet-300 flex items-center gap-1">
-                        <MessageSquare className="w-3 h-3 text-violet-600" />
-                        预派工 · 拟定 {bannerOrder.proposedEngineerName || '工程师'} (内部确认中)
+
+                <div className="flex items-center gap-2 flex-wrap text-xs text-slate-600">
+                  <strong className="text-slate-900 font-semibold whitespace-nowrap">
+                    {bannerOrder.equipmentName}
+                    {bannerOrder.equipmentModel ? ` (${bannerOrder.equipmentModel})` : ''}
+                  </strong>
+                  <span className="text-slate-300">·</span>
+                  <span className="whitespace-nowrap">{bannerOrder.department}</span>
+                  {bannerOrder.equipmentSn && (
+                    <>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                        SN {bannerOrder.equipmentSn}
                       </span>
-                    ) : isBannerPending ? (
-                      <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-amber-600" />
-                        状态: 待分配调度 (已入派工调度池)
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-300 flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3 text-blue-600" />
-                        {bStatus === 'closed' ? '已完成闭环' : `已正式派工 · ${bannerOrder.assignedEngineerName || '工程师'}`}
-                      </span>
-                    )}
-                    {bDiscCount > 0 && (
-                      <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-200 flex items-center gap-1">
-                        <MessageSquare className="w-3 h-3" />
-                        {bDiscCount}条内部讨论
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-600 mt-1 flex items-center gap-2 flex-wrap">
-                    <span>
-                      <strong>设备：</strong>
-                      {bannerOrder.equipmentName}
-                      {bannerOrder.equipmentModel ? ` (${bannerOrder.equipmentModel})` : ''}
-                      {bannerOrder.internalNo ? ` · ${bannerOrder.internalNo}` : ''}
-                    </span>
-                    <span className="text-slate-300">|</span>
-                    <span><strong>科室：</strong>{bannerOrder.department}</span>
-                    <span className="text-slate-300">|</span>
-                    <span>
-                      <strong>报修人：</strong>{bannerOrder.reporterName || '临床医护'}
-                      {bannerOrder.reporterPhone ? ` (${bannerOrder.reporterPhone})` : ''}
-                    </span>
-                    <span className="text-slate-300">|</span>
-                    <span className="text-rose-700 font-medium"><strong>故障现象：</strong>{bannerOrder.faultDescription}</span>
-                  </p>
+                    </>
+                  )}
+                  <span className="text-slate-300">·</span>
+                  <span className="text-rose-700 font-medium truncate max-w-2xl" title={bannerOrder.faultDescription}>
+                    {bannerOrder.faultDescription}
+                  </span>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedRepairDetail({
-                      id: bannerOrder.id,
-                      workOrderId: bannerOrder.id,
-                      recordNo: bannerCode,
-                      recordId: String(bannerOrder.caoliaoRecordId || bannerOrder.id),
-                      timestamp: bannerOrder.reportTime,
-                      faultDate: String(bannerOrder.reportTime || '').slice(0, 10),
-                      equipmentId: bannerOrder.equipmentId,
-                      codeId: bannerOrder.caoliaoCodeId,
-                      equipmentName: bannerOrder.equipmentName,
-                      equipmentSn: bannerOrder.equipmentSn,
-                      model: bannerOrder.equipmentModel,
-                      category: bannerOrder.category,
-                      department: bannerOrder.department,
-                      location: bannerOrder.location,
-                      reporterName: bannerOrder.reporterName,
-                      reporterPhone: bannerOrder.reporterPhone,
-                      faultDescription: bannerOrder.faultDescription,
-                      photoUrl: bannerOrder.photoUrl,
-                      videoUrl: bannerOrder.videoUrl,
-                      urgency: bannerOrder.priority === 'P1_CRITICAL' ? 'P1' : 'P2',
-                      source: bannerOrder.source || 'caoliao',
-                      status: bStatus === 'closed' ? '已完成' : '处理中',
-                      technician: bannerOrder.assignedEngineerName || (bannerOrder.proposedEngineerName ? `拟定: ${bannerOrder.proposedEngineerName}` : '待调度指派工程师'),
-                      cost: bannerOrder.totalRepairCost || 0,
-                      resolution: bannerOrder.repairAction || '已接入全院现场派工指挥中心，待工程师进场核查处置'
-                    });
-                  }}
-                  className="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded text-xs font-semibold flex items-center gap-1 shadow-2xs transition cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>查看报修凭证详情</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = allRepairs.find(r => r.workOrderId === bannerOrder.id || (bannerOrder.caoliaoRecordNo && r.recordNo === bannerOrder.caoliaoRecordNo) || r.id === bannerOrder.id);
-                    if (target) {
-                      setSelectedTrackingRecord(target);
-                    } else {
-                      setSelectedTrackingRecord({
-                        id: bannerOrder.id,
-                        standardWorkOrderCode: bannerOrder.id,
-                        recordNo: bannerOrder.caoliaoRecordNo,
-                        workOrderId: bannerOrder.id,
-                        category: 'standard',
-                        equipmentId: bannerOrder.equipmentId,
-                        equipmentName: bannerOrder.equipmentName,
-                        equipmentSn: bannerOrder.equipmentSn,
-                        department: bannerOrder.department,
-                        repairType: isCaoliao ? '草料扫码急修' : '临床报修',
-                        faultDate: String(bannerOrder.reportTime || '').slice(0, 10),
-                        faultTimestamp: bannerOrder.reportTime,
-                        faultDescription: bannerOrder.faultDescription,
-                        technician: bannerOrder.assignedEngineerName || (bannerOrder.proposedEngineerName ? `拟定: ${bannerOrder.proposedEngineerName}` : '调度指派中'),
-                        cost: bannerOrder.totalRepairCost || 0,
-                        status: bStatus === 'closed' ? '已完成' : '处理中'
-                      });
-                    }
-                  }}
-                  className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-semibold flex items-center gap-1 shadow-2xs transition cursor-pointer"
-                >
-                  <Clock className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>5阶段流转跟踪</span>
-                </button>
-
-                {(allowDispatch || allowDiscuss) && (
+                {isManualSelection && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (onDirectDispatch) {
-                        onDirectDispatch(bannerOrder);
-                      } else {
-                        setDirectAssignOrder(bannerOrder);
-                      }
-                    }}
-                    className={`px-3 py-1.5 text-white rounded text-xs font-bold flex items-center gap-1 shadow-md transition cursor-pointer active:scale-95 ${
+                    onClick={() => setSelectedBannerRecordId(null)}
+                    className="px-2.5 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md text-xs font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                    title="取消当前行锁定，恢复显示最新待办报修进度"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>返回最新</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={openBannerDetail}
+                  className="px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-md text-xs font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Eye className="w-3.5 h-3.5 text-slate-600" />
+                  <span>报修详情</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openBannerTracking}
+                  className="px-2.5 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md text-xs font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>流转跟踪</span>
+                </button>
+
+                {(allowDispatch || allowDiscuss) && !isSelectedSporadic && (
+                  <button
+                    type="button"
+                    onClick={openBannerDispatch}
+                    className={`px-3 py-1.5 text-white rounded-md text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer active:scale-95 whitespace-nowrap shrink-0 ${
                       isBannerPre
-                        ? 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500'
-                        : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500'
+                        ? 'bg-violet-600 hover:bg-violet-700'
+                        : 'bg-emerald-600 hover:bg-emerald-700'
                     }`}
-                    title={allowDispatch ? (isBannerPre ? "打开预派工讨论与正式确认派工弹窗" : "打开预派工拟定与正式派工确认弹窗（可内部讨论暂存）") : "参与派前内部技术讨论与协同"}
+                    title={allowDispatch ? (isBannerPre ? '打开预派工讨论与正式确认派工弹窗' : '打开预派工拟定与正式派工确认弹窗') : '参与派前内部技术讨论与协同'}
                   >
                     <Wrench className="w-3.5 h-3.5 text-white" />
                     <span>
                       {allowDispatch
-                        ? (isBannerPre ? '讨论/确认派工' : isBannerPending ? '预派/派工' : '派工详情')
+                        ? (isBannerPre ? '确认派工' : isBannerPending ? '立即派工' : '派工详情')
                         : (isBannerPre || isBannerPending ? '技术讨论' : '工单详情')}
                     </span>
+                  </button>
+                )}
+
+                {isSelectedSporadic && selectedRecord?.frameworkItem && (
+                  <button
+                    type="button"
+                    onClick={openBannerDispatch}
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-md text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <FileSignature className="w-3.5 h-3.5" />
+                    <span>{selectedRecord.clinicalReceiveStatus === 'SIGNED' ? '查看签单' : '立即验签'}</span>
                   </button>
                 )}
 
@@ -1130,82 +1396,226 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onNavigateToTab('dispatch')}
-                    className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded text-xs font-semibold flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-md text-xs font-semibold flex items-center gap-0.5 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <span>前往调度台</span>
-                    <ChevronRight className="w-3 h-3" />
+                    <span>调度台</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setIsDispatchBannerCollapsed(v => !v)}
+                  className="px-2 py-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-md text-xs font-medium flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                  title={isDispatchBannerCollapsed ? '展开 5 阶段详细进度面板' : '收起进度详情，腾出更多列表空间'}
+                >
+                  {isDispatchBannerCollapsed ? (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      <span>展开进度</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span>收起</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
-            {/* 5阶段状态流转进度条 */}
-            <div className="bg-white/95 rounded-lg px-2.5 py-2 border border-emerald-200/80">
-              <WorkOrderStepBar
-                status={bStatus}
-                size="sm"
-                showSubStatus={true}
-                proposedEngineerName={bannerOrder.proposedEngineerName}
-                assignedEngineerName={bannerOrder.assignedEngineerName}
-                discussionCount={bDiscCount}
-              />
-            </div>
+            {/* Expanded Full-Width 5-Column Detailed Progress Track */}
+            {!isDispatchBannerCollapsed && (
+              <div className="w-full bg-white rounded-lg border border-slate-200 overflow-hidden">
+                {/* Continuous Top Progress Rail */}
+                <div className="w-full h-1 bg-slate-100">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      bStatus === 'closed'
+                        ? 'bg-emerald-600'
+                        : isBannerPre
+                        ? 'bg-violet-600'
+                        : 'bg-indigo-600'
+                    }`}
+                    style={{ width: `${Math.max(progressPercent, 10)}%` }}
+                  />
+                </div>
+
+                {/* 5 Spacious Equal-Width Stage Columns */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 lg:divide-x divide-slate-200/80">
+                  {detailedSteps.map((step) => {
+                    const isCompleted = currentStep > step.index || (bStatus === 'closed' && step.index === 4);
+                    const isCurrent = currentStep === step.index && bStatus !== 'closed';
+
+                    return (
+                      <button
+                        key={step.code}
+                        type="button"
+                        onClick={step.onClick}
+                        className={`text-left p-3.5 transition-colors flex flex-col justify-between gap-2 min-h-[126px] cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
+                          isCurrent
+                            ? isBannerPre
+                              ? 'bg-violet-50/55 hover:bg-violet-50/85'
+                              : 'bg-indigo-50/55 hover:bg-indigo-50/85'
+                            : isCompleted
+                            ? 'bg-white hover:bg-emerald-50/35'
+                            : 'bg-slate-50/45 hover:bg-slate-50/90'
+                        }`}
+                        title={`${step.title} — 点击${step.actionHint}`}
+                      >
+                        {/* Step Header: Index + Title + Explicit State Text */}
+                        <div className="space-y-1.5 w-full">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-mono font-bold tabular-nums shrink-0 ${
+                                  isCompleted
+                                    ? 'bg-emerald-600 text-white'
+                                    : isCurrent
+                                    ? isBannerPre
+                                      ? 'bg-violet-600 text-white'
+                                      : 'bg-indigo-600 text-white'
+                                    : 'bg-slate-200/90 text-slate-500'
+                                }`}
+                              >
+                                {isCompleted ? <Check className="w-3.5 h-3.5 stroke-[2.75]" /> : step.code}
+                              </span>
+                              <span
+                                className={`text-[13px] font-bold truncate ${
+                                  isCurrent
+                                    ? isBannerPre
+                                      ? 'text-violet-950'
+                                      : 'text-indigo-950'
+                                    : isCompleted
+                                    ? 'text-slate-900'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {step.title}
+                              </span>
+                            </div>
+
+                            <span
+                              className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                isCompleted
+                                  ? 'text-emerald-700'
+                                  : isCurrent
+                                  ? isBannerPre
+                                    ? 'text-violet-700'
+                                    : 'text-indigo-700'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {isCompleted ? '已完成' : isCurrent ? '进行中' : '待进入'}
+                            </span>
+                          </div>
+
+                          {/* Timestamp */}
+                          <div
+                            className={`text-[11px] font-mono tabular-nums truncate ${
+                              isCompleted || isCurrent ? 'text-slate-500' : 'text-slate-400'
+                            }`}
+                          >
+                            {step.time}
+                          </div>
+
+                          {/* Primary Owner / Channel */}
+                          <div
+                            className={`text-xs font-semibold truncate ${
+                              isCompleted || isCurrent ? 'text-slate-800' : 'text-slate-500'
+                            }`}
+                            title={step.actor}
+                          >
+                            {step.actor}
+                          </div>
+
+                          {/* Secondary Metadata */}
+                          <div
+                            className={`text-[11px] truncate ${
+                              isCurrent
+                                ? isBannerPre
+                                  ? 'text-violet-700 font-medium'
+                                  : 'text-indigo-700 font-medium'
+                                : isCompleted
+                                ? 'text-emerald-700 font-medium'
+                                : 'text-slate-400'
+                            }`}
+                            title={step.meta}
+                          >
+                            {step.meta}
+                          </div>
+                        </div>
+
+                        {/* Detailed Narrative / Result Summary */}
+                        <p
+                          className={`text-[11.5px] leading-relaxed line-clamp-2 pt-1.5 border-t border-slate-100 w-full ${
+                            isCompleted || isCurrent ? 'text-slate-600' : 'text-slate-400'
+                          }`}
+                          title={step.detail}
+                        >
+                          {step.detail}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}
 
       {/* Filter Ribbon */}
-      <div className="p-2.5 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs flex-none">
-        {/* Left: 工单大类切换卡（全部 / ⚡ 零修工单 / 🏥 院内设备报修）与 状态切换 */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* 大类分流 Tab */}
-          <div className="flex items-center gap-1 bg-white p-1 rounded-md border border-slate-200 shadow-2xs">
+      <div className="px-3 py-2 bg-slate-50/80 border-y border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs flex-none">
+        {/* Left: 工单大类切换卡与状态切换 */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-md border border-slate-200">
             <button
               type="button"
               onClick={() => setSelectedCategory('ALL')}
-              className={`px-2.5 py-1 rounded text-xs font-medium transition cursor-pointer ${
+              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer whitespace-nowrap ${
                 selectedCategory === 'ALL'
-                  ? 'bg-slate-800 text-white font-bold shadow-2xs'
+                  ? 'bg-slate-800 text-white font-semibold'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              全部工单 ({allRepairs.length})
+              全部 ({allRepairs.length})
             </button>
             <button
               type="button"
               onClick={() => setSelectedCategory('framework_sporadic')}
-              className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                 selectedCategory === 'framework_sporadic'
-                  ? 'bg-amber-600 text-white font-bold shadow-2xs'
-                  : 'text-amber-800 bg-amber-50/80 border border-amber-200/80 hover:bg-amber-100'
+                  ? 'bg-amber-600 text-white font-semibold'
+                  : 'text-amber-800 hover:bg-amber-50'
               }`}
               title="仅筛选零星维保单（含月度框架常规小修、外协配件换新、小额直报、抢修与验收签字）"
             >
-              <Zap className={`w-3.5 h-3.5 ${selectedCategory === 'framework_sporadic' ? 'text-white' : 'text-amber-600'}`} />
-              <span>⚡ 外协零修工单 ({statusCounts.sporadicCount})</span>
+              <Zap className={`w-3 h-3 ${selectedCategory === 'framework_sporadic' ? 'text-white' : 'text-amber-600'}`} />
+              <span>外协零修 ({statusCounts.sporadicCount})</span>
             </button>
             <button
               type="button"
               onClick={() => setSelectedCategory('standard')}
-              className={`px-2.5 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                 selectedCategory === 'standard'
-                  ? 'bg-indigo-600 text-white font-bold shadow-2xs'
+                  ? 'bg-indigo-600 text-white font-semibold'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>院内设备报修 ({statusCounts.standardCount})</span>
+              <Wrench className="w-3 h-3" />
+              <span>院内报修 ({statusCounts.standardCount})</span>
             </button>
           </div>
 
           {/* 状态过滤 Tab */}
-          <div className="flex items-center gap-1 bg-white p-1 rounded-md border border-slate-200 shadow-2xs">
+          <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-md border border-slate-200">
             <button
               type="button"
               onClick={() => setSelectedStatus('ALL')}
-              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer ${
+              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer whitespace-nowrap ${
                 selectedStatus === 'ALL'
-                  ? 'bg-slate-700 text-white font-bold shadow-2xs'
+                  ? 'bg-slate-700 text-white font-semibold'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
@@ -1214,67 +1624,66 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
             <button
               type="button"
               onClick={() => setSelectedStatus('处理中')}
-              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1 ${
+              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                 selectedStatus === '处理中'
-                  ? 'bg-amber-500 text-white font-bold shadow-2xs'
+                  ? 'bg-amber-500 text-white font-semibold'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
-              处理中 ({statusCounts['处理中']})
+              <span>处理中 ({statusCounts['处理中']})</span>
             </button>
             <button
               type="button"
               onClick={() => setSelectedStatus('待配件')}
-              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1 ${
+              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                 selectedStatus === '待配件'
-                  ? 'bg-rose-600 text-white font-bold shadow-2xs'
+                  ? 'bg-rose-600 text-white font-semibold'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-              待配件 ({statusCounts['待配件']})
+              <span>待配件 ({statusCounts['待配件']})</span>
             </button>
             <button
               type="button"
               onClick={() => setSelectedStatus('已完成')}
-              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1 ${
+              className={`px-2 py-1 rounded text-xs font-medium transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                 selectedStatus === '已完成'
-                  ? 'bg-emerald-600 text-white font-bold shadow-2xs'
+                  ? 'bg-emerald-600 text-white font-semibold'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              已完成 ({statusCounts['已完成']})
+              <span>已完成 ({statusCounts['已完成']})</span>
             </button>
             {statusCounts.pendingSignCount > 0 && (
               <button
                 type="button"
                 onClick={() => setSelectedStatus('PENDING_SIGN')}
-                className={`px-2 py-1 rounded text-xs font-semibold transition cursor-pointer flex items-center gap-1 ${
+                className={`px-2 py-1 rounded text-xs font-semibold transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
                   selectedStatus === 'PENDING_SIGN'
-                    ? 'bg-rose-700 text-white font-bold shadow-2xs'
-                    : 'text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100'
+                    ? 'bg-rose-700 text-white'
+                    : 'text-rose-700 bg-rose-50 hover:bg-rose-100'
                 }`}
                 title="外协零修完工但临床科室尚未复核验签的单据"
               >
-                <FileSignature className="w-3 h-3 text-rose-500" />
-                <span>待验收签字 ({statusCounts.pendingSignCount})</span>
+                <FileSignature className="w-3 h-3" />
+                <span>待验签 ({statusCounts.pendingSignCount})</span>
               </button>
             )}
           </div>
         </div>
 
         {/* Center / Right: 下拉分类筛选与关键词速搜 */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Repair Type Filter */}
+        <div className="flex items-center gap-1.5 flex-wrap">
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
-            className="px-2.5 py-1 bg-white border border-slate-200 rounded-md text-xs text-slate-700 focus:outline-hidden focus:border-amber-500"
+            className="px-2 py-1 bg-white border border-slate-200 rounded-md text-xs text-slate-700 focus:outline-hidden focus:border-amber-500 max-w-[130px] truncate"
           >
             <option value="ALL">全部维保类型</option>
-            <option value="SPORADIC_ALL">⚡ 全部零修工单 (框架零星)</option>
+            <option value="SPORADIC_ALL">全部零修工单</option>
             <option value="零修·常规零星维修">零修·常规零星维修</option>
             <option value="零修·小额直接报销">零修·小额直接报销 (&lt;1000元)</option>
             <option value="零修·多台合并维保">零修·多台合并维保</option>
@@ -1290,12 +1699,11 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
               ))}
           </select>
 
-          {/* Department Filter (Only for management / non-clinical staff) */}
           {!isNurse && (
             <select
               value={selectedDept}
               onChange={(e) => setSelectedDept(e.target.value)}
-              className="px-2.5 py-1 bg-white border border-slate-200 rounded-md text-xs text-slate-700 focus:outline-hidden focus:border-amber-500 max-w-[140px] truncate"
+              className="px-2 py-1 bg-white border border-slate-200 rounded-md text-xs text-slate-700 focus:outline-hidden focus:border-amber-500 max-w-[120px] truncate"
             >
               <option value="ALL">全院科室</option>
               {departments.map(d => (
@@ -1304,34 +1712,31 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
             </select>
           )}
 
-          {/* Over Threshold Toggle */}
           <button
             type="button"
             onClick={() => setOverThresholdOnly(!overThresholdOnly)}
-            className={`px-2.5 py-1 rounded-md border text-xs font-medium transition cursor-pointer flex items-center gap-1 ${
+            className={`px-2 py-1 rounded-md border text-xs font-medium transition cursor-pointer flex items-center gap-0.5 whitespace-nowrap ${
               overThresholdOnly
-                ? 'bg-rose-50 border-rose-300 text-rose-700 font-bold shadow-2xs'
+                ? 'bg-rose-50 border-rose-300 text-rose-700 font-bold'
                 : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
             title="筛选预估/实际维修金额超过5,000元的重大维修记录"
           >
             <DollarSign className="w-3 h-3 text-rose-500" />
-            <span>&gt;¥5,000审批项</span>
+            <span>&gt;¥5,000</span>
           </button>
 
-          {/* Search Box */}
-          <div className="relative min-w-[200px]">
+          <div className="relative w-44 sm:w-52">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="搜索工单/零修/设备/SN/工程师/配件..."
+              placeholder="搜单号/设备/SN/工程师..."
               value={searchKey}
               onChange={(e) => setSearchKey(e.target.value)}
-              className="w-full pl-8 pr-3 py-1 bg-white border border-slate-200 rounded-md text-xs text-slate-700 focus:outline-hidden focus:border-amber-500"
+              className="w-full pl-7 pr-2.5 py-1 bg-white border border-slate-200 rounded-md text-xs text-slate-700 focus:outline-hidden focus:border-amber-500"
             />
           </div>
 
-          {/* Reset Filters */}
           {hasActiveFilters && (
             <button
               type="button"
@@ -1389,41 +1794,248 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
             </div>
           </div>
         ) : (
-          <table className="w-full text-left border-collapse text-xs">
-            <thead className="sticky top-0 bg-slate-50 z-10 shadow-2xs border-b border-slate-200 text-slate-600 font-semibold">
+          <table className="w-full min-w-[920px] table-fixed text-left border-collapse text-xs">
+            <thead className="sticky top-0 bg-slate-50 z-10 border-b border-slate-200 text-slate-600 font-semibold">
               <tr>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">工单编号</th>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">设备名称 / 零修项目</th>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">科室</th>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">工单类别 / 报修类型</th>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">服务发生日期</th>
-                <th className="px-3.5 py-2.5 min-w-[340px] max-w-[480px]">故障现象与处理方案</th>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">更换配件 / 旧件退库</th>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">维修工程师 / 单位</th>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">金额 (元)</th>
-                <th className="px-3.5 py-2.5 whitespace-nowrap">工单状态</th>
-                <th className="px-3.5 py-2.5 text-right whitespace-nowrap">操作</th>
+                <th className="w-[16%] px-3 py-2 whitespace-nowrap">工单 / 报修日期</th>
+                <th className="w-[20%] px-3 py-2 whitespace-nowrap">设备名称 / 科室</th>
+                <th className="w-[24%] px-3 py-2 whitespace-nowrap">故障现象与处置摘要</th>
+                <th className="w-[10%] px-2.5 py-2 whitespace-nowrap">工程师 / 单位</th>
+                <th className="w-[8%] px-2.5 py-2 text-right whitespace-nowrap">金额 (元)</th>
+                <th className="w-[8%] px-2.5 py-2 whitespace-nowrap">状态</th>
+                <th className="w-[14%] px-3 py-2 text-right whitespace-nowrap">快捷处置</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {paginatedRepairs.map((record) => {
                 const isOverThreshold = (record.cost || 0) >= 5000;
                 const isSporadic = record.category === 'framework_sporadic';
+                const canDispatchRow = !isSporadic && (record.workOrderId || record.source === 'caoliao' || record.repairType?.includes('草料') || record.status !== '已完成') && (allowDispatch || allowDiscuss);
+                const canRepairRow = !isSporadic && Boolean(onOpenStatusChange && record.equipmentOriginal && (record.status !== '已完成' || record.equipmentOriginal.status === '故障待修'));
+                const canAiRow = Boolean(onOpenAiDiagnose && record.equipmentOriginal);
+                const canApprovalRow = Boolean(onNavigateToApprovals && (isOverThreshold || !isSporadic));
+
+                const deviceMetaParts = isSporadic
+                  ? [
+                      record.department || '临床科室',
+                      `批次 ${record.frameworkBatch?.yearMonth || '月度零修'}`,
+                      record.frameworkItem?.clinicalSignee ? `签收: ${record.frameworkItem.clinicalSignee}` : ''
+                    ].filter(Boolean)
+                  : [
+                      record.department || '临床科室',
+                      record.equipmentOriginal?.model || record.equipmentModel || '',
+                      record.equipmentSn ? `SN:${record.equipmentSn}` : '',
+                      record.reporterName ? `报修:${record.reporterName}` : ''
+                    ].filter(Boolean);
+
+                const faultSubParts = [
+                  record.repairType || (isSporadic ? '零星维保' : '应急维修'),
+                  record.resolution ? `结论: ${record.resolution}` : '',
+                  record.partsReplaced ? `配件: ${record.partsReplaced}` : '',
+                  record.oldPartsReturned ? '旧件已退库' : ''
+                ].filter(Boolean);
+
+                const isBannerSelected = selectedBannerRecordId === record.id;
 
                 return (
-                  <tr key={record.id} className="hover:bg-slate-50/80 transition group">
-                    {/* 工单编号 */}
-                    <td className="px-3.5 py-2.5 font-mono font-medium text-slate-600 whitespace-nowrap">
-                      <div className="flex flex-col gap-0.5">
-                        <div className="flex items-center gap-1.5">
+                  <tr
+                    key={record.id}
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+                      setSelectedBannerRecordId(record.id);
+                      setIsDispatchBannerCollapsed(false);
+                    }}
+                    className={`transition group align-top cursor-pointer ${
+                      isBannerSelected
+                        ? 'bg-indigo-50/75 hover:bg-indigo-50 ring-1 ring-inset ring-indigo-200'
+                        : 'hover:bg-slate-50/80'
+                    }`}
+                    title="点击该行可在顶部实时查看此工单的 5 阶段流转进度"
+                  >
+                    {/* 1. 工单编号 + 草料单号 + 日期 */}
+                    <td className="px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedRepairDetail({
+                            id: record.standardWorkOrderCode || record.id,
+                            workOrderId: record.standardWorkOrderCode || record.id,
+                            recordNo: record.originalRawId || record.id,
+                            recordId: record.originalRawId || record.id,
+                            timestamp: record.faultDate,
+                            faultDate: record.faultDate,
+                            equipmentId: record.equipmentId,
+                            codeId: record.codeId || record.equipmentOriginal?.codeId,
+                            equipmentName: record.equipmentName,
+                            equipmentSn: record.equipmentSn,
+                            model: record.equipmentModel || record.equipmentOriginal?.model,
+                            category: record.equipmentOriginal?.category,
+                            department: record.department,
+                            location: record.equipmentOriginal?.location,
+                            reporterName: (record as any).reporterName || (isSporadic ? record.frameworkItem?.clinicalSignee : '临床医护'),
+                            reporterPhone: (record as any).reporterPhone,
+                            faultDescription: record.faultDescription,
+                            photoUrl: (record as any).photoUrl,
+                            videoUrl: (record as any).videoUrl,
+                            urgency: (record.repairType?.includes('急') || record.faultDescription?.includes('紧急') || record.faultDescription?.includes('报警')) ? 'P1' : 'P2',
+                            source: (record as any).source || 'caoliao',
+                            status: record.status,
+                            technician: record.technician,
+                            cost: record.cost,
+                            partsReplaced: record.partsReplaced,
+                            resolution: record.resolution
+                          });
+                        }}
+                        className={`font-mono text-[11.5px] font-bold cursor-pointer hover:underline inline-flex items-center gap-1 max-w-full ${
+                          isSporadic ? 'text-amber-800' : 'text-blue-800 hover:text-blue-600'
+                        }`}
+                        title={`查看单据详情：${record.standardWorkOrderCode || record.id}${record.originalRawId && record.originalRawId !== record.standardWorkOrderCode ? ` (原码: ${record.originalRawId})` : ''}`}
+                      >
+                        <span className="truncate">{record.standardWorkOrderCode || record.id}</span>
+                        <Eye className="w-3 h-3 opacity-60 shrink-0" />
+                      </button>
+                      <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5 truncate" title={`${record.recordNo ? `草料 ${record.recordNo}${record.followupRecordNos?.length ? ` → 维保 ${record.followupRecordNos.join('/')}` : ''} · ` : ''}${record.faultDate || '--'}${record.originalRawId && record.originalRawId !== record.standardWorkOrderCode ? ` · 原码 ${record.originalRawId}` : ''}`}>
+                        {record.recordNo && (
+                          <span className="text-emerald-700 font-semibold mr-1">
+                            {record.recordNo}
+                            {Array.isArray(record.followupRecordNos) && record.followupRecordNos.length > 0 && (
+                              <> → {record.followupRecordNos.join('/')}</>
+                            )}
+                          </span>
+                        )}
+                        {isSporadic && (
+                          <span className="text-amber-700 font-sans font-semibold mr-1">
+                            ⚡零修
+                          </span>
+                        )}
+                        {(record.recordNo || isSporadic) && <span className="text-slate-300 mr-1">·</span>}
+                        <span>{record.faultDate || '--'}</span>
+                      </div>
+                    </td>
+
+                    {/* 2. 设备名称 + 科室/型号/SN/报修人 */}
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-slate-900 truncate" title={record.equipmentName}>
+                        {record.equipmentName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={deviceMetaParts.join(' · ')}>
+                        <span className={`font-medium ${record.department === '麻醉手术科' ? 'text-indigo-700' : 'text-blue-700'}`}>
+                          {record.department || '临床科室'}
+                        </span>
+                        {deviceMetaParts.slice(1).map((part, idx) => (
+                          <React.Fragment key={idx}>
+                            <span className="mx-1 text-slate-300">·</span>
+                            <span className={part.startsWith('报修:') || part.startsWith('签收:') ? 'text-emerald-700 font-medium' : 'font-mono'}>
+                              {part}
+                            </span>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </td>
+
+                    {/* 3. 故障现象 + 报修类型/处理结论/更换配件 */}
+                    <td className="px-3 py-2">
+                      <div className="text-slate-800 font-medium truncate" title={record.faultDescription}>
+                        {record.faultDescription}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={faultSubParts.join(' · ')}>
+                        <span className={`font-medium ${
+                          isSporadic
+                            ? 'text-amber-700'
+                            : record.repairType?.includes('急') || record.repairType?.includes('故障')
+                            ? 'text-rose-700'
+                            : 'text-teal-700'
+                        }`}>
+                          {faultSubParts[0]}
+                        </span>
+                        {faultSubParts.slice(1).map((part, idx) => (
+                          <React.Fragment key={idx}>
+                            <span className="mx-1 text-slate-300">·</span>
+                            <span className={part.startsWith('配件:') ? 'text-amber-800 font-mono' : part === '旧件已退库' ? 'text-emerald-700 font-medium' : ''}>
+                              {part}
+                            </span>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </td>
+
+                    {/* 4. 维修工程师 / 单位 */}
+                    <td className="px-2.5 py-2 text-slate-700">
+                      {onViewPartner && canViewPartners && record.technician ? (
+                        <button
+                          type="button"
+                          onClick={() => onViewPartner(record.technician)}
+                          className="text-blue-700 hover:text-blue-900 hover:underline font-medium cursor-pointer text-left truncate block w-full"
+                          title={`查看服务商/维保单位【${record.technician}】档案`}
+                        >
+                          {record.technician}
+                        </button>
+                      ) : (
+                        <span className="truncate block text-slate-700 font-medium" title={record.technician || '待调度指派'}>
+                          {record.technician || '待调度指派'}
+                        </span>
+                      )}
+                    </td>
+
+                    {/* 5. 金额 */}
+                    <td className="px-2.5 py-2 text-right font-mono tabular-nums notranslate" translate="no">
+                      <div className="font-bold text-slate-800 whitespace-nowrap">
+                        ¥{(record.cost || 0).toLocaleString()}
+                      </div>
+                      {isOverThreshold && (
+                        <div className="text-[10px] font-semibold text-rose-600 whitespace-nowrap" title="预估费用超5,000元，符合重大维修审批标准">
+                          &gt;5000需批
+                        </div>
+                      )}
+                    </td>
+
+                    {/* 6. 工单状态 */}
+                    <td className="px-2.5 py-2 whitespace-nowrap">
+                      {isSporadic ? (
+                        record.clinicalReceiveStatus === 'SIGNED' ? (
+                          <span className="text-[11px] font-semibold inline-flex items-center gap-1 text-emerald-700">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                            <span>已验签</span>
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-semibold inline-flex items-center gap-1 text-amber-700">
+                            <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                            <span>待验签</span>
+                          </span>
+                        )
+                      ) : (
+                        <span className={`text-[11px] font-semibold inline-flex items-center gap-1.5 ${
+                          record.status === '已完成'
+                            ? 'text-emerald-700'
+                            : record.status === '故障待修' || record.status === '待配件'
+                            ? 'text-rose-700'
+                            : 'text-amber-700'
+                        }`}>
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            record.status === '已完成'
+                              ? 'bg-emerald-500'
+                              : record.status === '故障待修' || record.status === '待配件'
+                              ? 'bg-rose-500'
+                              : 'bg-amber-500'
+                          }`} />
+                          <span>{record.status}</span>
+                        </span>
+                      )}
+                    </td>
+
+                    {/* 7. 快捷处置操作（双行紧凑排版，全部1键直达且不撑宽表格） */}
+                    <td className="px-3 py-2 text-right">
+                      <div className="flex flex-col items-end gap-1">
+                        {/* 第一行：核心高频处置 */}
+                        <div className="inline-flex items-center gap-1 justify-end">
                           <button
                             type="button"
                             onClick={() => {
                               setSelectedRepairDetail({
-                                id: record.standardWorkOrderCode || record.id,
-                                workOrderId: record.standardWorkOrderCode || record.id,
-                                recordNo: record.originalRawId || record.id,
-                                recordId: record.originalRawId || record.id,
+                                id: record.id,
+                                workOrderId: record.id,
+                                recordNo: (record as any).recordNo || `REC-${record.id}`,
+                                recordId: (record as any).recordNo || record.id,
                                 timestamp: record.faultDate,
                                 faultDate: record.faultDate,
                                 equipmentId: record.equipmentId,
@@ -1448,343 +2060,117 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
                                 resolution: record.resolution
                               });
                             }}
-                            className={`px-2 py-0.5 rounded text-[11px] font-mono cursor-pointer hover:underline flex items-center gap-1 font-bold ${
-                              isSporadic 
-                                ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300'
-                                : 'bg-slate-100 hover:bg-blue-50 text-blue-900 hover:text-blue-700 border border-slate-300'
-                            }`}
-                            title={`查看单据详情：${record.standardWorkOrderCode}${record.originalRawId ? ` (原单号: ${record.originalRawId})` : ''}`}
+                            className="px-1.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-0.5 whitespace-nowrap"
+                            title="查看完整报修详情、临床诉求、现场图片与排查建议"
                           >
-                            <span>{record.standardWorkOrderCode || record.id}</span>
-                            <Eye className="w-2.5 h-2.5 opacity-60" />
+                            <FileText className="w-2.5 h-2.5 text-blue-600" />
+                            <span>详情</span>
                           </button>
-                          {record.recordNo && (
-                            <span className="px-1.5 py-0.2 rounded text-[10.5px] font-mono font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-0.5 shrink-0" title={`草料二维码单号: ${record.recordNo}`}>
-                              <QrCode className="w-2.5 h-2.5 text-emerald-700" />
-                              草料: {record.recordNo}
-                            </span>
+
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTrackingRecord(record)}
+                            className="px-1.5 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-0.5 whitespace-nowrap"
+                            title="查看报修受理、外协派工、维修处理中、待科室确认、归档验收五个阶段流程与外协协同详情"
+                          >
+                            <Clock className="w-2.5 h-2.5 text-indigo-600" />
+                            <span>跟踪</span>
+                          </button>
+
+                          {canDispatchRow && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const found = liveWorkOrders.find(o => o.id === record.workOrderId || (record.recordNo && o.caoliaoRecordNo === record.recordNo) || o.id === record.id) || {
+                                  id: record.workOrderId || record.standardWorkOrderCode,
+                                  equipmentId: record.equipmentId || '',
+                                  equipmentName: record.equipmentName,
+                                  equipmentModel: record.equipmentModel || record.equipmentOriginal?.model || '',
+                                  equipmentSn: record.equipmentSn,
+                                  department: record.department,
+                                  location: record.equipmentOriginal?.location || `${record.department} 诊疗区`,
+                                  reporterName: record.reporterName || '临床医护',
+                                  reporterPhone: record.reporterPhone || '',
+                                  reportTime: record.faultTimestamp || record.faultDate || '',
+                                  priority: (record.repairType?.includes('急') ? 'P1_CRITICAL' : 'P2_URGENT') as any,
+                                  workOrderType: 'emergency_breakdown' as const,
+                                  faultDescription: record.faultDescription,
+                                  status: (record.status === '已完成' ? 'closed' : 'pending_dispatch') as any,
+                                  biomedicalGroup: '超声与综合诊疗组' as const,
+                                  source: (record.source === 'caoliao' ? 'caoliao' : 'hospital') as any,
+                                  caoliaoRecordNo: record.recordNo,
+                                  photoUrl: record.photoUrl,
+                                  partsReplaced: [],
+                                  totalRepairCost: record.cost || 0,
+                                  totalDowntimeHours: 0.2,
+                                  slaResponseLimitMinutes: 30,
+                                  slaRepairLimitHours: 4,
+                                  isSlaResponseMet: false,
+                                  isSlaRepairMet: false
+                                };
+                                if (onDirectDispatch) {
+                                  onDirectDispatch(found);
+                                } else {
+                                  setDirectAssignOrder(found as any);
+                                }
+                              }}
+                              className="px-1.5 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-0.5 whitespace-nowrap"
+                              title={allowDispatch ? '立即弹出指派单指派负责工程师并启动SLA计时' : '参与派前内部技术讨论与协同'}
+                            >
+                              <Wrench className="w-2.5 h-2.5" />
+                              <span>{allowDispatch ? '派工' : '讨论'}</span>
+                            </button>
                           )}
-                          {isSporadic && (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">
-                              ⚡ 零修
-                            </span>
+
+                          {isSporadic && record.frameworkItem && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedSignItem({
+                                  ...record.frameworkItem!,
+                                  batchId: record.frameworkBatch?.id || '',
+                                  batchYearMonth: record.frameworkBatch?.yearMonth || '',
+                                  batchTitle: record.frameworkBatch?.batchTitle || '',
+                                  vendorName: record.frameworkBatch?.vendorName || '国药器械医工技术服务 (中国) 有限公司'
+                                });
+                              }}
+                              className="px-1.5 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-0.5 whitespace-nowrap"
+                              title="查阅零修服务单、旧件退库凭证与临床护士长电子签章"
+                            >
+                              <FileSignature className="w-2.5 h-2.5 text-amber-600" />
+                              <span>{record.clinicalReceiveStatus === 'SIGNED' ? '签单' : '验签'}</span>
+                            </button>
                           )}
                         </div>
-                        {record.originalRawId && record.originalRawId !== record.standardWorkOrderCode && (
-                          <div className="flex items-center gap-1 text-[10px] text-slate-400 pl-0.5">
-                            <span className="text-slate-400">原码:</span>
-                            <span className="font-mono text-slate-500">{record.originalRawId}</span>
-                          </div>
-                        )}
-                      </div>
-                    </td>
 
-                    {/* 设备名称 / 零修项目 */}
-                    <td className="px-3.5 py-2.5 whitespace-nowrap">
-                      <div className="font-semibold text-slate-800 flex items-center gap-1.5">
-                        <span className="truncate max-w-[280px]" title={record.equipmentName}>
-                          {record.equipmentName}
-                        </span>
-                      </div>
-                      <div className="text-slate-400 font-mono text-[10.5px] mt-0.5 flex items-center gap-1.5 flex-wrap">
-                        {isSporadic ? (
-                          <>
-                            <span className="text-amber-700 font-medium">
-                              批次: {record.frameworkBatch?.yearMonth || '月度零修'}
-                            </span>
-                            {record.frameworkItem?.clinicalSignee && (
-                              <span className="text-emerald-700 flex items-center gap-0.5 font-sans">
-                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                签收: {record.frameworkItem.clinicalSignee}
-                              </span>
+                        {/* 第二行：修复、AI诊断与审批转办 */}
+                        {(canRepairRow || canAiRow || canApprovalRow) && (
+                          <div className="inline-flex items-center gap-1 justify-end">
+                            {canRepairRow && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenStatusChange!(record.equipmentOriginal!)}
+                                className="px-1.5 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-0.5 whitespace-nowrap"
+                                title="工单排查检修合格，点击修复故障并恢复设备正常运行"
+                              >
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                                <span>修复</span>
+                              </button>
                             )}
-                          </>
-                        ) : (
-                          <>
-                            <span>SN: {record.equipmentSn || '--'}</span>
-                            {record.equipmentOriginal?.model && (
-                              <span className="text-slate-500">| 型号: {record.equipmentOriginal.model}</span>
+
+                            {canAiRow && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenAiDiagnose!(record.equipmentOriginal!)}
+                                className="px-1.5 py-0.5 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-0.5 whitespace-nowrap"
+                                title="针对此故障记录调用 AI 进行深度失效树复盘"
+                              >
+                                <Sparkles className="w-2.5 h-2.5 text-cyan-600" />
+                                <span>AI</span>
+                              </button>
                             )}
-                            {record.reporterName && (
-                              <span className="text-emerald-700 font-sans font-medium">
-                                | 报修人: {record.reporterName}
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </td>
 
-                    {/* 科室 */}
-                    <td className="px-3.5 py-2.5 whitespace-nowrap">
-                      <span className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
-                        record.department === '麻醉手术科'
-                          ? 'bg-indigo-50 text-indigo-700 border border-indigo-100'
-                          : 'bg-blue-50 text-blue-700 border border-blue-100'
-                      }`}>
-                        {record.department || '临床科室'}
-                      </span>
-                    </td>
-
-                    {/* 工单类别 / 报修类型 */}
-                    <td className="px-3.5 py-2.5 whitespace-nowrap">
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-medium inline-flex items-center gap-1 ${
-                        isSporadic
-                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                          : record.repairType?.includes('急') || record.repairType?.includes('故障')
-                          ? 'bg-rose-50 text-rose-700 border border-rose-100'
-                          : record.repairType?.includes('强检') || record.repairType?.includes('计量')
-                          ? 'bg-purple-50 text-purple-700 border border-purple-100'
-                          : 'bg-teal-50 text-teal-700 border border-teal-100'
-                      }`}>
-                        {isSporadic && <Zap className="w-3 h-3 text-amber-600" />}
-                        {record.repairType || '应急维修'}
-                      </span>
-                    </td>
-
-                    {/* 服务发生日期 */}
-                    <td className="px-3.5 py-2.5 text-slate-500 font-mono text-[11px] whitespace-nowrap">
-                      {record.faultDate || '--'}
-                    </td>
-
-                    {/* 故障现象与处理方案 */}
-                    <td className="px-3.5 py-2.5 min-w-[340px] max-w-[480px]">
-                      <div className="text-slate-700 truncate font-medium" title={record.faultDescription}>
-                        {record.faultDescription}
-                      </div>
-                      {record.resolution && (
-                        <div className="text-slate-400 text-[11px] truncate mt-0.5" title={`处理结论: ${record.resolution}`}>
-                          结论: {record.resolution}
-                        </div>
-                      )}
-                    </td>
-
-                    {/* 更换配件 / 旧件退库 */}
-                    <td className="px-3.5 py-2.5 text-slate-600 whitespace-nowrap">
-                      <div className="flex items-center gap-1 flex-wrap">
-                        {record.partsReplaced ? (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-mono truncate max-w-[130px]" title={record.partsReplaced}>
-                            {record.partsReplaced}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 text-[11px]">无</span>
-                        )}
-                        {record.oldPartsReturned && (
-                          <span className="px-1 py-0.2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-2xs font-bold" title="旧件已退库核销">
-                            旧件退库
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* 维修工程师 / 单位 */}
-                    <td className="px-3.5 py-2.5 font-medium text-slate-700 whitespace-nowrap">
-                      {onViewPartner && canViewPartners && record.technician ? (
-                        <button
-                          type="button"
-                          onClick={() => onViewPartner(record.technician)}
-                          className="text-blue-700 hover:text-blue-900 hover:underline font-semibold cursor-pointer text-left truncate max-w-[140px] inline-block"
-                          title={`查看服务商/维保单位【${record.technician}】档案`}
-                        >
-                          {record.technician}
-                        </button>
-                      ) : (
-                        <span className="truncate max-w-[140px] inline-block" title={record.technician}>
-                          {record.technician || '--'}
-                        </span>
-                      )}
-                    </td>
-
-                    {/* 金额 */}
-                    <td className="px-3.5 py-2.5 font-mono font-bold text-slate-800 notranslate whitespace-nowrap" translate="no">
-                      <div className="flex items-center gap-1">
-                        <span>￥{(record.cost || 0).toLocaleString()}</span>
-                        {isOverThreshold && (
-                          <span className="px-1.5 py-0.2 rounded text-2xs font-bold bg-rose-100 text-rose-700 border border-rose-200" title="预估费用超5,000元，符合重大维修审批标准">
-                            &gt;5000
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* 工单状态 */}
-                    <td className="px-3.5 py-2.5 whitespace-nowrap">
-                      {isSporadic ? (
-                        record.clinicalReceiveStatus === 'SIGNED' ? (
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 border border-emerald-200">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            <span>已验收签单</span>
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 bg-amber-100 text-amber-800 border border-amber-200">
-                            <Clock className="w-3 h-3 text-amber-600" />
-                            <span>待科室验签</span>
-                          </span>
-                        )
-                      ) : (
-                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 ${
-                          record.status === '已完成' 
-                            ? 'bg-emerald-100 text-emerald-700' 
-                            : record.status === '故障待修'
-                            ? 'bg-rose-100 text-rose-700'
-                            : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {record.status}
-                        </span>
-                      )}
-                    </td>
-
-                    {/* 操作 */}
-                    <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1 justify-end">
-                        {/* 现场报修单据完整详情 */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedRepairDetail({
-                              id: record.id,
-                              workOrderId: record.id,
-                              recordNo: (record as any).recordNo || `REC-${record.id}`,
-                              recordId: (record as any).recordNo || record.id,
-                              timestamp: record.faultDate,
-                              faultDate: record.faultDate,
-                              equipmentId: record.equipmentId,
-                              codeId: record.codeId || record.equipmentOriginal?.codeId,
-                              equipmentName: record.equipmentName,
-                              equipmentSn: record.equipmentSn,
-                              model: record.equipmentModel || record.equipmentOriginal?.model,
-                              category: record.equipmentOriginal?.category,
-                              department: record.department,
-                              location: record.equipmentOriginal?.location,
-                              reporterName: (record as any).reporterName || (isSporadic ? record.frameworkItem?.clinicalSignee : '临床医护'),
-                              reporterPhone: (record as any).reporterPhone,
-                              faultDescription: record.faultDescription,
-                              photoUrl: (record as any).photoUrl,
-                              videoUrl: (record as any).videoUrl,
-                              urgency: (record.repairType?.includes('急') || record.faultDescription?.includes('紧急') || record.faultDescription?.includes('报警')) ? 'P1' : 'P2',
-                              source: (record as any).source || 'caoliao',
-                              status: record.status,
-                              technician: record.technician,
-                              cost: record.cost,
-                              partsReplaced: record.partsReplaced,
-                              resolution: record.resolution
-                            });
-                          }}
-                          className="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs"
-                          title="查看完整报修详情、临床诉求、现场图片与排查建议"
-                        >
-                          <FileText className="w-3 h-3 text-blue-600" />
-                          <span>报修详情</span>
-                        </button>
-
-                        {/* 报修跟踪与外协协同流程 (5阶段横向时序) */}
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTrackingRecord(record)}
-                          className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs"
-                          title="查看报修受理、外协派工、维修处理中、待科室确认、归档验收五个阶段流程与外协协同详情"
-                        >
-                          <Clock className="w-3 h-3 text-indigo-600" />
-                          <span>报修跟踪</span>
-                        </button>
-
-                        {/* 立即派工指派 / 技术讨论 (无需来回跳转) */}
-                        {!isSporadic && (record.workOrderId || record.source === 'caoliao' || record.repairType?.includes('草料') || record.status !== '已完成') && (allowDispatch || allowDiscuss) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const found = liveWorkOrders.find(o => o.id === record.workOrderId || (record.recordNo && o.caoliaoRecordNo === record.recordNo) || o.id === record.id) || {
-                                id: record.workOrderId || record.standardWorkOrderCode,
-                                equipmentId: record.equipmentId || '',
-                                equipmentName: record.equipmentName,
-                                equipmentModel: record.equipmentModel || record.equipmentOriginal?.model || '',
-                                equipmentSn: record.equipmentSn,
-                                department: record.department,
-                                location: record.equipmentOriginal?.location || `${record.department} 诊疗区`,
-                                reporterName: record.reporterName || '临床医护',
-                                reporterPhone: record.reporterPhone || '',
-                                reportTime: record.faultTimestamp || record.faultDate || '',
-                                priority: (record.repairType?.includes('急') ? 'P1_CRITICAL' : 'P2_URGENT') as any,
-                                workOrderType: 'emergency_breakdown' as const,
-                                faultDescription: record.faultDescription,
-                                status: (record.status === '已完成' ? 'closed' : 'pending_dispatch') as any,
-                                biomedicalGroup: '超声与综合诊疗组' as const,
-                                source: (record.source === 'caoliao' ? 'caoliao' : 'hospital') as any,
-                                caoliaoRecordNo: record.recordNo,
-                                photoUrl: record.photoUrl,
-                                partsReplaced: [],
-                                totalRepairCost: record.cost || 0,
-                                totalDowntimeHours: 0.2,
-                                slaResponseLimitMinutes: 30,
-                                slaRepairLimitHours: 4,
-                                isSlaResponseMet: false,
-                                isSlaRepairMet: false
-                              };
-                              if (onDirectDispatch) {
-                                onDirectDispatch(found);
-                              } else {
-                                setDirectAssignOrder(found as any);
-                              }
-                            }}
-                            className="px-2 py-0.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs active:scale-95"
-                            title={allowDispatch ? "立即弹出指派单指派负责工程师并启动SLA计时" : "参与派前内部技术讨论与协同"}
-                          >
-                            <Wrench className="w-3 h-3" />
-                            <span>{allowDispatch ? '立即派工' : '技术讨论'}</span>
-                          </button>
-                        )}
-
-                        {/* 零修工单专属操作：验签凭证 / 电子签章 */}
-                        {isSporadic && record.frameworkItem && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedSignItem({
-                                ...record.frameworkItem!,
-                                batchId: record.frameworkBatch?.id || '',
-                                batchYearMonth: record.frameworkBatch?.yearMonth || '',
-                                batchTitle: record.frameworkBatch?.batchTitle || '',
-                                vendorName: record.frameworkBatch?.vendorName || '国药器械医工技术服务 (中国) 有限公司'
-                              });
-                            }}
-                            className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs"
-                            title="查阅零修服务单、旧件退库凭证与临床护士长电子签章"
-                          >
-                            <FileSignature className="w-3 h-3 text-amber-600" />
-                            <span>{record.clinicalReceiveStatus === 'SIGNED' ? '查看签单' : '验签闭环'}</span>
-                          </button>
-                        )}
-
-                        {/* 设备修复故障快捷流转 */}
-                        {!isSporadic && onOpenStatusChange && record.equipmentOriginal && (record.status !== '已完成' || record.equipmentOriginal.status === '故障待修') && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenStatusChange(record.equipmentOriginal!)}
-                            className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs"
-                            title="工单排查检修合格，点击修复故障并恢复设备正常运行"
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>修复故障</span>
-                          </button>
-                        )}
-
-                        {/* AI 诊断分析 */}
-                        {onOpenAiDiagnose && record.equipmentOriginal && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenAiDiagnose(record.equipmentOriginal!)}
-                            className="px-2 py-0.5 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border border-cyan-200 rounded text-[11px] font-semibold transition cursor-pointer flex items-center gap-0.5"
-                            title="针对此故障记录调用 AI 进行深度失效树复盘"
-                          >
-                            <Sparkles className="w-3 h-3 text-cyan-600" />
-                            <span>AI诊断</span>
-                          </button>
-                        )}
-
-                        {/* 转审批流 */}
-                        {onNavigateToApprovals && (
-                          <>
-                            {isOverThreshold ? (
+                            {onNavigateToApprovals && isOverThreshold && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1806,13 +2192,15 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
                                     title: `【${record.department || '临床科室'}】${record.equipmentName} 大额配件更换/重大维修审批 (¥${(record.cost || 0).toLocaleString()})`
                                   });
                                 }}
-                                className="px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded text-[11px] font-bold transition cursor-pointer flex items-center gap-1 shadow-2xs"
+                                className="px-1.5 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-0.5 whitespace-nowrap"
                                 title="费用超5000元，立即转入大额维修审批流"
                               >
-                                <FileCheck className="w-3 h-3 text-rose-600" />
+                                <FileCheck className="w-2.5 h-2.5 text-rose-600" />
                                 <span>转审批</span>
                               </button>
-                            ) : !isSporadic ? (
+                            )}
+
+                            {onNavigateToApprovals && !isOverThreshold && !isSporadic && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1832,13 +2220,13 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
                                     title: `【${record.department || '临床科室'}】${record.equipmentName} 报废技术鉴定申请`
                                   });
                                 }}
-                                className="px-2 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded text-[11px] font-semibold transition cursor-pointer"
+                                className="px-1.5 py-0.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
                                 title="经维修判断无价值，转入报废鉴定审批流"
                               >
-                                报废申请
+                                报废
                               </button>
-                            ) : null}
-                          </>
+                            )}
+                          </div>
                         )}
                       </div>
                     </td>

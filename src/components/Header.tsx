@@ -1,25 +1,14 @@
 import { VendorUserAccount } from "../types/vendorCollaborationTypes";
 import { VENDOR_ACCOUNTS } from "../utils/vendorCollaborationData";
-import React, { useState } from 'react';
+import React from 'react';
 import { ActiveTab } from './Sidebar';
 import { AuthUser, StaffPersonMaster } from '../types';
 import { UserNavMenu } from './UserNavMenu';
 import { isHeadNurse, isDepartmentRestricted, getUserDepartment } from '../utils/authUtils';
-import { resolveRoleArchetype, ROLE_ARCHETYPE_LABELS } from '../utils/rbacPolicy';
-import { FontScale, FONT_SCALE_OPTIONS, getStoredFontScale, applyFontScale } from '../utils/fontSizeScale';
+import { resolveRoleArchetype } from '../utils/rbacPolicy';
 import { 
-  Search, 
-  Wrench, 
-  Boxes, 
   Bell, 
-  RefreshCw, 
-  Building2, 
-  ShieldCheck, 
-  Command,
-  ChevronRight,
-  Activity,
-  Type,
-  Check,
+  Home,
   Zap,
   Barcode,
   AlertTriangle,
@@ -28,12 +17,12 @@ import {
 
 interface HeaderProps {
   activeTab: ActiveTab;
+  onGoHome?: () => void;
   onOpenAiModal?: () => void;
   currentUser: AuthUser;
   onLogout: () => void;
   onSwitchUser: (newUser: AuthUser) => void;
   masterStaff: StaffPersonMaster[];
-  onOpenQuickSearch?: () => void;
   onQuickRepair?: () => void;
   onQuickEmergency?: () => void;
   onQuickApprovals?: () => void;
@@ -41,7 +30,6 @@ interface HeaderProps {
   onSwitchToVendorPortal?: (vendor: VendorUserAccount) => void;
   pendingAlertsCount?: number;
   faultCount?: number;
-  onRefreshData?: () => void;
   isClinicalQuickMode?: boolean;
   onToggleDualTrackMode?: () => void;
   onOpenUdiModal?: () => void;
@@ -50,12 +38,12 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
+  onGoHome,
   onOpenAiModal,
   currentUser,
   onLogout,
   onSwitchUser,
   masterStaff,
-  onOpenQuickSearch,
   onQuickRepair,
   onQuickEmergency,
   onQuickApprovals,
@@ -63,7 +51,6 @@ export const Header: React.FC<HeaderProps> = ({
   onSwitchToVendorPortal,
   pendingAlertsCount = 0,
   faultCount = 0,
-  onRefreshData,
   isClinicalQuickMode = false,
   onToggleDualTrackMode,
   onOpenUdiModal,
@@ -72,40 +59,44 @@ export const Header: React.FC<HeaderProps> = ({
   const userDept = getUserDepartment(currentUser);
   const isDeptScoped = (isHeadNurse(currentUser) || isDepartmentRestricted(currentUser)) && Boolean(userDept);
   const roleArchetype = resolveRoleArchetype(currentUser);
-  const roleArchetypeLabel = ROLE_ARCHETYPE_LABELS[roleArchetype];
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [fontScale, setFontScale] = useState<FontScale>(() => getStoredFontScale());
-  const [showFontMenu, setShowFontMenu] = useState(false);
-
-  const handleSelectFontScale = (scale: FontScale) => {
-    setFontScale(scale);
-    applyFontScale(scale);
-    setShowFontMenu(false);
-  };
-
-  const handleRefresh = () => {
-    if (onRefreshData) {
-      setIsRefreshing(true);
-      onRefreshData();
-      setTimeout(() => setIsRefreshing(false), 800);
-    }
-  };
+  const isHomeActive = (activeTab === 'dashboard' || activeTab === 'welcome') && !isClinicalQuickMode;
 
   const getTitleInfo = () => {
     if (isDeptScoped && userDept) {
       switch (activeTab) {
         case 'dashboard':
-          return { title: `【${userDept}】科室工作台`, badge: `${userDept} 运行监测与晨间点检`, category: '工作台概览' };
+        case 'welcome':
+          return {
+            title: `${userDept} · 装备概览`,
+            badge: '',
+            category: '概览'
+          };
+        case 'department_timeline':
+          return {
+            title: '科室主线日程',
+            badge: '全业务日期主线 · 未来14天必做红线 · 节假休班冲突前置预警',
+            category: '主线日程'
+          };
         case 'ledger':
-          return { title: `【${userDept}】科室设备技术台账`, badge: `${userDept} 在册技术档案与生命周期动态`, category: '科室资产与库房' };
+          return { title: `【${userDept}】科室医疗器械台账`, badge: `${userDept} 医疗器械在册技术档案与生命周期动态`, category: '资产与库房' };
         case 'mobile_inspection':
-          return { title: `【${userDept}】移动巡检盘点`, badge: 'PDA现场扫码在位核实与点检', category: '科室资产与库房' };
+          return { title: `【${userDept}】移动巡检盘点`, badge: 'PDA现场扫码在位核实与点检', category: '资产与库房' };
         case 'emergency_reserve':
-          return { title: '应急调配中心', badge: '全院急救与生命支持机具借调共享', category: '科室资产与库房' };
+          return { title: '应急调配中心', badge: '全院急救与生命支持机具借调共享', category: '资产与库房' };
         case 'repairs':
-          return { title: `【${userDept}】科室报修跟踪`, badge: '报修发起与技术维修进度追踪', category: '运维调度与质控' };
+          return { title: `【${userDept}】科室报修跟踪`, badge: '报修发起与技术维修进度追踪', category: '运维与质控' };
         case 'maintenance':
-          return { title: `【${userDept}】维保强检计划`, badge: `${userDept} 预防性维护与计量强检计划`, category: '运维调度与质控' };
+          return { title: `【${userDept}】维保强检计划`, badge: `${userDept} 预防性维护与计量强检计划`, category: '运维与质控' };
+        case 'duty_roster':
+          return { title: '医工值班排班管理', badge: '24H 应急值班通讯录 · 各技术组当班工程师 · 定期维保排班', category: '运维与质控' };
+        case 'non_medical_ledger':
+          return { title: `【${userDept}】科室非医台账`, badge: '无医疗器械注册证资产隔离台账（气水/冷链/卫消证字）', category: '专项与非医' };
+        case 'laminar_health':
+          return { title: '层流净化管理', badge: '洁净手术间台账 · 滤网更换存证 · 压差与洁净度检测', category: '专项与非医' };
+        case 'special_equipment':
+          return { title: `【${userDept}】特种设备监管`, badge: '承压灭菌器/电梯/压力容器定检与安全附件校验', category: '专项与非医' };
+        case 'radiation_safety':
+          return { title: `【${userDept}】射线场所监管`, badge: '射线装置稳定性检测 · 机房防护 · 个人剂量监测', category: '专项与非医' };
         case 'adverse_events':
           return { title: '不良事件监测', badge: '医疗器械警戒直报与临床初报', category: '运维调度与质控' };
         case 'approvals':
@@ -132,6 +123,12 @@ export const Header: React.FC<HeaderProps> = ({
             badge: `${userDept} 涉及的辐射安全、特种设备、计量强检等国家系统账号与公文`, 
             category: '决策与档案' 
           };
+        case 'personal_settings':
+          return {
+            title: '个人偏好设置',
+            badge: '字体大小 · 交互音效 · 护眼底色与排版偏好',
+            category: '系统设置'
+          };
         default:
           return { title: `【${userDept}】资产管理`, badge: '科室专属运维协同', category: '工作台概览' };
       }
@@ -139,23 +136,52 @@ export const Header: React.FC<HeaderProps> = ({
 
     switch (activeTab) {
       case 'dashboard':
-        return { title: '全院设备运营总览看板', badge: '全院资产运营大盘与预警调度中心', category: '工作台概览' };
+      case 'welcome': {
+        const homeByRole: Record<string, { title: string; badge: string }> = {
+          engineering_supervisor: { title: '运维调度', badge: '' },
+          engineer: { title: '维保作业', badge: '' },
+          financial: { title: '资产结算', badge: '' },
+          executive: { title: '院级概览', badge: '' },
+          vendor: { title: '服务协同', badge: '' },
+          admin: { title: '装备总览', badge: '' }
+        };
+        const matched = homeByRole[roleArchetype] || { title: '装备总览', badge: '' };
+        return { ...matched, category: '概览' };
+      }
+      case 'department_timeline':
+        return {
+          title: '科室主线日程',
+          badge: '全业务日期主线 · 未来14天必做红线 · 节假休班冲突前置预警',
+          category: '主线日程'
+        };
       case 'ledger':
-        return { title: '设备全景技术资产台账', badge: '国家药监22大类 · 全生命周期技术主数据', category: '技术资产与库房' };
+        return { title: '医疗器械技术台账', badge: '国家药监22大类 · 全生命周期技术主数据', category: '资产与库房' };
       case 'project_ledger':
-        return { title: '全院设备项目全生命周期总台账', badge: '443项立项报批 · 询价议价 · 经办服务商资质 · 增值税发票查验 · 费用预批单', category: '技术资产与库房' };
+        return { title: '全院设备项目全生命周期总台账', badge: '443项立项报批 · 询价议价 · 经办服务商资质 · 增值税发票查验 · 费用预批单', category: '资产与库房' };
+      case 'contract_invoice':
+        return { title: '合同与发票全链条闭环管理中心', badge: '前置申请与预批强绑定 · 1合同多发票核销 · 全电PDF智能识别防重', category: '资产与库房' };
       case 'mobile_inspection':
-        return { title: '移动巡检与PDA实物盘点', badge: '现场扫码打卡 / 在位核实纠偏 / 现场即时报修', category: '技术资产与库房' };
+        return { title: '移动巡检与PDA实物盘点', badge: '现场扫码打卡 / 在位核实纠偏 / 现场即时报修', category: '资产与库房' };
       case 'emergency_reserve':
-        return { title: '急救生命支持应急调配中心', badge: '全院重症急救设备24H应急借调与跨科周转', category: '技术资产与库房' };
+        return { title: '急救生命支持应急调配中心', badge: '全院重症急救设备24H应急借调与跨科周转', category: '资产与库房' };
       case 'parts_inventory':
-        return { title: '医学工程备品配件仓库', badge: '核心配件出入库核销 / 安全库存动态警戒', category: '技术资产与库房' };
+        return { title: '医学工程备品配件仓库', badge: '核心配件出入库核销 / 安全库存动态警戒', category: '资产与库房' };
       case 'repairs':
-        return { title: '全院临床报修与处置记录', badge: '全流程维修工单跟踪与故障处置复盘', category: '运维调度与质控' };
+        return { title: '全院临床报修与处置记录', badge: '全流程维修工单跟踪与故障处置复盘', category: '运维与质控' };
       case 'dispatch':
-        return { title: '医工智能派工与SLA履约调度', badge: '工单调度大厅 / 响应时效SLA / 维修工单全闭环', category: '运维调度与质控' };
+        return { title: '医工智能派工与SLA履约调度', badge: '工单调度大厅 / 响应时效SLA / 维修工单全闭环', category: '运维与质控' };
+      case 'duty_roster':
+        return { title: '值班排班管理', badge: '团队与工程师个人排班视角 · 定期维保周期班次 · 派工单智能联动', category: '运维与质控' };
       case 'maintenance':
-        return { title: '预防性维护(PM)与法定计量强检', badge: '计量强检检定排程 / PM计划与超期防范', category: '运维调度与质控' };
+        return { title: '预防性维护(PM)与法定计量强检', badge: '计量强检检定排程 / PM计划与超期防范', category: '运维与质控' };
+      case 'non_medical_ledger':
+        return { title: '非医设备台账', badge: '无医疗器械注册证资产隔离管理 · 医用气水 / 冷链辅助 / 卫消证字感控', category: '专项与非医' };
+      case 'laminar_health':
+        return { title: '层流净化管理', badge: '洁净手术间台账 · 初/中/高效滤网更换存证 · 压差与沉降菌年度检测', category: '专项与非医' };
+      case 'special_equipment':
+        return { title: '特种设备监管', badge: '灭菌器双轨联动 · 液氧储罐/电梯/压力管道 · 安全阀与作业人员持证', category: '专项与非医' };
+      case 'radiation_safety':
+        return { title: '射线装置与辐射场所监管', badge: 'II/III类射线装置双轨联动 · 机房屏蔽防护 · 辐射与放射双证 · 个人剂量', category: '专项与非医' };
       case 'adverse_events':
         return { title: '医疗器械不良事件警戒直报 (MDR)', badge: '不良事件(MDR)初报直报 / 国家直报协同', category: '运维调度与质控' };
       case 'approvals':
@@ -200,101 +226,63 @@ export const Header: React.FC<HeaderProps> = ({
         return { title: '草料二维码官方数据库联动接口', badge: '阿里云 RDS · 1602个活码 · 现场扫码与医院工单实时联动', category: '档案与系统' };
       case 'caoliao_sync_settings':
         return { title: '草料二维码同步设置', badge: 'OpenAPI 凭据 · API Key · 分类目录映射规则 · 双向闭环', category: '档案与系统' };
+      case 'personal_settings':
+        return { title: '个人偏好设置', badge: '字体大小 · 交互音效 · 护眼底色与排版偏好', category: '系统设置' };
       default:
         return { title: '设备资产台账', badge: '全院设备资产全息管理', category: '技术资产与库房' };
     }
   };
 
-  const { title, badge, category } = getTitleInfo();
+  const { title } = getTitleInfo();
 
   return (
-    <header className="h-16 flex-none bg-white/95 backdrop-blur-xs border-b border-slate-200/90 px-4 sm:px-6 flex items-center justify-between z-30 shrink-0 gap-3 min-w-0 relative shadow-2xs">
-      {/* 顶部微细分割质感线 */}
-      <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-slate-200 to-transparent pointer-events-none" />
-      
-      {/* 1. 左侧：三甲医院机构名与当前页面导航定位 (层次分明、设计感强) */}
-      <div className="flex items-center gap-3 min-w-0 flex-1">
-        <div className="hidden lg:flex flex-col justify-center">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 tracking-tight">
-            <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            <span className="font-bold text-slate-700">五莲县人民医院</span>
-            <span className="text-slate-300">/</span>
-            <span>{isDeptScoped && userDept ? userDept : '医学工程保障中心'}</span>
-            <span className="text-slate-300">/</span>
-            <span className="text-blue-600 font-mono text-[11px] font-bold">MED-TECH OS</span>
-          </div>
-          <div className="flex items-center gap-2 mt-0.5">
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate whitespace-nowrap">
-              {title}
-            </h1>
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/70 shrink-0 whitespace-nowrap">
-              {category}
-            </span>
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 shrink-0 whitespace-nowrap" title="当前生效的岗位权限视角">
-              视角：{roleArchetypeLabel}
-            </span>
-            {badge && (
-              <span className="text-xs text-slate-400 truncate hidden xl:inline max-w-sm font-normal">
-                · {badge}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* 移动端/小屏模式标题 */}
-        <div className="lg:hidden flex items-center gap-2 min-w-0">
-          <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
-          <h1 className="text-base font-bold text-slate-900 truncate">
-            {title}
-          </h1>
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 shrink-0">
-            {category}
-          </span>
-        </div>
+    <header className="h-14 flex-none bg-[var(--app-header-bg)] backdrop-blur-md border-b border-[var(--app-border)] px-4 sm:px-6 flex items-center justify-between z-30 shrink-0 gap-3 min-w-0 relative transition-colors duration-200">
+      {/* 1. 左侧：返回主页纯图标 + 当前页面主标题 */}
+      <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+        {onGoHome && (
+          <button
+            type="button"
+            onClick={onGoHome}
+            title="返回主页"
+            aria-label="返回主页"
+            className={`w-7 h-7 -ml-1 flex items-center justify-center shrink-0 bg-transparent transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-accent)]/35 rounded-[6px] ${
+              isHomeActive
+                ? 'text-[var(--app-accent)]'
+                : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+            }`}
+          >
+            <Home className="w-[16px] h-[16px]" strokeWidth={1.8} />
+          </button>
+        )}
+        <h1 className="text-[1.0625rem] sm:text-[1.125rem] font-semibold text-[var(--app-text)] tracking-[-0.022em] truncate">
+          {title}
+        </h1>
       </div>
 
-      {/* 2. 中间：全局实用命令检索框 (Command Palette Trigger) */}
-      <div className="hidden md:flex items-center max-w-xs lg:max-w-sm w-full mx-2">
-        <button
-          type="button"
-          onClick={onOpenQuickSearch}
-          className="w-full h-9 px-3 bg-slate-50/90 hover:bg-white border border-slate-200/90 hover:border-blue-400/80 rounded-lg text-xs text-slate-500 flex items-center justify-between gap-2 transition cursor-pointer group shadow-2xs hover:shadow-xs"
-          title="全局搜索设备 / 工单 / 规章 / 科室 (Ctrl+K)"
-        >
-          <div className="flex items-center gap-2 truncate">
-            <Search className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition" />
-            <span className="truncate">全局搜索设备 / 工单 / 科室...</span>
-          </div>
-          <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-400 bg-white border border-slate-200 rounded shadow-2xs">
-            Ctrl+K
-          </kbd>
-        </button>
-      </div>
-
-      {/* 3. 右侧：标准系统工具栏与用户身份 */}
+      {/* 2. 右侧：克制工具栏 + 用户身份 */}
       <div className="flex items-center gap-2 shrink-0">
-        
+
         {/* 临床极简极速 vs 医工全能双轨模式切换器 */}
         {onToggleDualTrackMode && (
           <button
             type="button"
             onClick={onToggleDualTrackMode}
-            className={`h-9 px-3 rounded-lg flex items-center gap-1.5 text-xs font-bold transition cursor-pointer border shadow-2xs ${
-              isClinicalQuickMode 
-                ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100' 
-                : 'bg-cyan-50 border-cyan-300 text-cyan-900 hover:bg-cyan-100'
+            className={`h-8.5 px-3 rounded-[8px] flex items-center gap-1.5 text-[0.8125rem] font-medium transition-all duration-150 cursor-pointer border whitespace-nowrap ${
+              isClinicalQuickMode
+                ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+                : 'bg-[var(--app-surface)] border-[var(--app-border)] text-[var(--app-text-secondary)] hover:bg-[var(--app-surface-hover)] hover:text-[var(--app-text)] hover:border-[var(--app-border-strong)]'
             }`}
             title="切换【医工全能台账】与【临床极简极速】双轨交互模式"
           >
             {isClinicalQuickMode ? (
               <>
-                <Layers className="w-3.5 h-3.5 text-amber-700" />
-                <span className="hidden sm:inline">切至医工全能台账</span>
+                <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+                <span className="hidden sm:inline">医工全能台账</span>
               </>
             ) : (
               <>
-                <Zap className="w-3.5 h-3.5 text-cyan-700 animate-pulse" />
-                <span className="hidden sm:inline">临床10秒极速流</span>
+                <Zap className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" strokeWidth={1.85} />
+                <span className="hidden sm:inline">临床极速流</span>
               </>
             )}
           </button>
@@ -305,11 +293,11 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenUdiModal}
-            className="h-9 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 border border-slate-200 transition cursor-pointer shadow-2xs"
+            className="h-8.5 px-2.5 rounded-[8px] flex items-center gap-1.5 text-[0.8125rem] font-medium text-[var(--app-text-secondary)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-hover)] hover:text-[var(--app-text)] hover:border-[var(--app-border-strong)] border border-[var(--app-border)] transition-all duration-150 cursor-pointer whitespace-nowrap"
             title="打开国家 UDI 编码解析与专机专耗挂靠工作台"
           >
-            <Barcode className="w-3.5 h-3.5 text-blue-600" />
-            <span className="hidden xl:inline">UDI 专机专耗</span>
+            <Barcode className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" strokeWidth={1.85} />
+            <span className="hidden xl:inline">UDI 专耗</span>
           </button>
         )}
 
@@ -318,24 +306,11 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenBatchRecallRadar}
-            className="h-9 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition cursor-pointer shadow-2xs"
+            className="h-8.5 px-2.5 rounded-[8px] flex items-center gap-1.5 text-[0.8125rem] font-medium text-[#D70015] dark:text-[#FF6961] bg-[#FF3B30]/[0.07] hover:bg-[#FF3B30]/[0.13] border border-[#FF3B30]/20 transition-all duration-150 cursor-pointer whitespace-nowrap"
             title="国家药监局医疗器械 UDI 批次不良召回排查雷达"
           >
-            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 animate-pulse" />
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
             <span className="hidden xl:inline">召回雷达</span>
-          </button>
-        )}
-
-        {/* 数据即时同步刷新 */}
-        {onRefreshData && (
-          <button
-            type="button"
-            onClick={handleRefresh}
-            className="w-9 h-9 relative rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 active:scale-95 transition cursor-pointer border border-slate-200/90 bg-slate-50/80 shadow-2xs"
-            title="即时同步全院设备与工单数据"
-            aria-label="刷新数据"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-blue-600' : 'text-slate-500'}`} />
           </button>
         )}
 
@@ -344,90 +319,20 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenMobileNotifications || onQuickApprovals}
-            className="w-9 h-9 relative rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 active:scale-95 transition cursor-pointer border border-slate-200/90 bg-slate-50/80 shadow-2xs"
+            className="w-8.5 h-8.5 relative rounded-[8px] flex items-center justify-center text-[var(--app-text-secondary)] hover:text-[var(--app-text)] hover:bg-[var(--app-surface-hover)] active:scale-95 transition-all duration-150 cursor-pointer border border-[var(--app-border)] bg-[var(--app-surface)]"
             title={pendingAlertsCount > 0 ? `企业微信/钉钉/PDA即时协同通知 (${pendingAlertsCount}项)` : '全院移动协同通知中心'}
             aria-label="待办与移动协同通知"
           >
-            <Bell className="w-4 h-4 text-slate-600" />
+            <Bell className="w-3.5 h-3.5" strokeWidth={1.85} />
             {pendingAlertsCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-0.5 rounded-full bg-rose-500 text-white text-[10px] font-mono font-bold flex items-center justify-center shadow-xs">
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FF3B30] text-white text-[0.6875rem] font-mono tabular-nums font-semibold flex items-center justify-center leading-none">
                 {pendingAlertsCount > 99 ? '99+' : pendingAlertsCount}
               </span>
             )}
           </button>
         )}
 
-        {/* 系统字号随心调节 (解决字号过小无法正常浏览痛点，支持标准、大字号与特大关怀模式) */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setShowFontMenu(!showFontMenu)}
-            className={`h-9.5 px-3 rounded-xl flex items-center gap-1.5 text-sm font-bold transition cursor-pointer border shadow-2xs ${
-              fontScale !== 'standard' 
-                ? 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100' 
-                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-            }`}
-            title="调节系统字号：标准 (16.5px) / 大字号 (18px) / 特大号 (20px)"
-            aria-label="调节系统显示字号"
-          >
-            <Type className="w-4 h-4 text-indigo-600 shrink-0" />
-            <span className="hidden sm:inline">
-              {fontScale === 'extra_large' ? '特大号 (20px)' : fontScale === 'large' ? '大字号 (18px)' : '标准 (16.5px)'}
-            </span>
-          </button>
-
-          {showFontMenu && (
-            <>
-              <div 
-                className="fixed inset-0 z-40" 
-                onClick={() => setShowFontMenu(false)} 
-              />
-              <div className="absolute right-0 top-full mt-2 w-64 bg-white rounded-xl shadow-2xl border border-slate-200 p-2 z-50 animate-in fade-in zoom-in-95">
-                <div className="px-2 py-1.5 border-b border-slate-100 mb-1">
-                  <div className="font-bold text-xs text-slate-800 flex items-center justify-between">
-                    <span>系统显示字号调节</span>
-                    <span className="text-xs text-indigo-600 font-semibold bg-indigo-50 px-1.5 py-0.5 rounded">即时生效</span>
-                  </div>
-                  <p className="text-xs text-slate-400 mt-0.5">全站字号等比缩放，告别眯眼阅读</p>
-                </div>
-                <div className="space-y-1">
-                  {FONT_SCALE_OPTIONS.map((opt) => {
-                    const isSelected = fontScale === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => handleSelectFontScale(opt.id)}
-                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between transition cursor-pointer ${
-                          isSelected
-                            ? 'bg-indigo-600 text-white font-bold shadow-xs'
-                            : 'hover:bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span>{opt.label}</span>
-                            {opt.id === 'large' && (
-                              <span className={`text-xs px-1 rounded ${isSelected ? 'bg-indigo-500 text-white' : 'bg-emerald-100 text-emerald-800'}`}>
-                                推荐
-                              </span>
-                            )}
-                          </div>
-                          <div className={`text-xs mt-0.5 ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`}>
-                            {opt.desc}
-                          </div>
-                        </div>
-                        {isSelected && <Check className="w-4 h-4 text-white shrink-0 ml-2" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="h-6 w-px bg-slate-200 hidden sm:block mx-1"></div>
+        <div className="h-5 w-px bg-[var(--app-border)] hidden sm:block mx-0.5" />
 
         {/* 4. 用户登录身份与多角色切换 */}
         <UserNavMenu

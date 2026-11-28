@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { SystemStats, MedicalEquipment } from '../types';
-import { ShieldCheck, Wrench, AlertTriangle, Coins, Layers, ExternalLink, ArrowUpRight, CheckCircle2, Landmark } from 'lucide-react';
+import { ShieldCheck, Wrench, AlertTriangle, Coins, Layers, ExternalLink, ArrowUpRight, CheckCircle2, Landmark, Wind } from 'lucide-react';
 import { RepairExpenseDetailModal } from './RepairExpenseDetailModal';
 import { MonthlyFinanceReportModal } from './MonthlyFinanceReportModal';
 
@@ -9,6 +9,9 @@ interface StatsOverviewProps {
   equipmentList?: MedicalEquipment[];
   onFilterByStatus?: (status: string) => void;
   activeStatusFilter?: string;
+  includeNonMedicalSpecial?: boolean;
+  onToggleIncludeNonMedicalSpecial?: (checked: boolean) => void;
+  nonMedicalSpecialCount?: number;
 }
 
 export const StatsOverview: React.FC<StatsOverviewProps> = ({
@@ -16,6 +19,9 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
   equipmentList = [],
   onFilterByStatus,
   activeStatusFilter,
+  includeNonMedicalSpecial = false,
+  onToggleIncludeNonMedicalSpecial,
+  nonMedicalSpecialCount = 0,
 }) => {
   const [timeScope, setTimeScope] = useState<'all' | 'year' | 'month' | 'day'>('all');
   const [selectedYear, setSelectedYear] = useState<string>('2026');
@@ -84,82 +90,87 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
 
   return (
     <>
+      {onToggleIncludeNonMedicalSpecial && nonMedicalSpecialCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl bg-[var(--app-surface)] border border-[var(--app-border)] shadow-[var(--app-shadow-card)] text-[0.78rem] shrink-0">
+          <div className="flex items-center gap-2 text-[var(--app-text-secondary)]">
+            <Wind className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" />
+            <span>
+              资产口径：{includeNonMedicalSpecial ? '医疗器械 + 非医特殊设备' : '仅统计医疗器械（已自动剔除非医特殊设备）'}
+            </span>
+          </div>
+          <label className="inline-flex items-center gap-2 font-medium text-[var(--app-text)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeNonMedicalSpecial}
+              onChange={(e) => onToggleIncludeNonMedicalSpecial(e.target.checked)}
+              className="rounded border-[var(--app-border-strong)] accent-[var(--app-accent)] cursor-pointer"
+            />
+            <span>包含非医特殊设备</span>
+            <span className="font-mono tabular-nums text-[var(--app-text-muted)]">({nonMedicalSpecialCount}台)</span>
+          </label>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-3.5 shrink-0">
         
         {/* 1. 全院在册资产总数 */}
         <div 
           onClick={() => onFilterByStatus?.('')}
-          className={`relative bg-white p-3.5 sm:p-4 rounded-xl border transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden group min-h-[96px] sm:min-h-[102px] ${
+          className={`relative bg-[var(--app-surface)] p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden group min-h-[104px] shadow-[var(--app-shadow-card)] ${
             activeStatusFilter === '' 
-              ? 'border-blue-500 ring-2 ring-blue-500/20 shadow-sm bg-blue-50/10' 
-              : 'border-slate-200/90 hover:border-blue-400 hover:shadow-xs'
+              ? 'border-[var(--app-accent)] ring-2 ring-[var(--app-accent-soft)]' 
+              : 'border-[var(--app-border)] hover:border-[var(--app-border-strong)]'
           }`}
         >
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 whitespace-nowrap">在册设备资产总数</span>
-              {activeStatusFilter === '' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0"></span>
-              )}
-            </div>
-            <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold shrink-0 border border-blue-200/50">
-              <Layers className="w-4 h-4" />
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[0.8rem] font-medium text-[var(--app-text-muted)] whitespace-nowrap">在册资产总数</span>
+            <Layers className="w-4 h-4 text-[var(--app-accent)] opacity-80 shrink-0" />
           </div>
 
           <div className="mt-2 flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-1 font-mono">
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{stats.totalCount}</span>
-              <span className="text-xs text-slate-500 font-medium">台</span>
+            <div className="flex items-baseline gap-1 font-mono tabular-nums">
+              <span className="text-[1.75rem] leading-none font-semibold text-[var(--app-text)] tracking-tight">{stats.totalCount}</span>
+              <span className="text-[0.75rem] text-[var(--app-text-muted)] font-normal">台</span>
             </div>
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200/80 shrink-0 font-mono">
+            <span className="text-[0.74rem] text-[var(--app-text-secondary)] font-mono tabular-nums shrink-0">
               原值 ￥{(stats.totalValue / 10000).toFixed(1)}万
             </span>
           </div>
 
-          {/* 底部微型全院占比条 */}
-          <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-500">
-            <span className="text-slate-400">点击切换全院台账</span>
-            <span className="font-mono text-blue-600 font-semibold">100% 覆盖</span>
+          <div className="mt-2.5 flex items-center justify-between text-[0.72rem] text-[var(--app-text-muted)]">
+            <span>全部在册台账</span>
+            <span className="font-mono tabular-nums text-[var(--app-accent)] font-medium">100%</span>
           </div>
         </div>
 
         {/* 2. 正常在位运行中 */}
         <div 
           onClick={() => onFilterByStatus?.('正常运行')}
-          className={`relative bg-white p-3.5 sm:p-4 rounded-xl border transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden group min-h-[96px] sm:min-h-[102px] ${
+          className={`relative bg-[var(--app-surface)] p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden group min-h-[104px] shadow-[var(--app-shadow-card)] ${
             activeStatusFilter === '正常运行' 
-              ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-sm bg-emerald-50/10' 
-              : 'border-slate-200/90 hover:border-emerald-400 hover:shadow-xs'
+              ? 'border-emerald-500 ring-2 ring-emerald-500/15' 
+              : 'border-[var(--app-border)] hover:border-[var(--app-border-strong)]'
           }`}
         >
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 whitespace-nowrap">正常服役运行中</span>
-              {activeStatusFilter === '正常运行' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0"></span>
-              )}
-            </div>
-            <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-200/50">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[0.8rem] font-medium text-[var(--app-text-muted)] whitespace-nowrap">正常运行中</span>
+            <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
           </div>
 
           <div className="mt-2 flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-1 font-mono">
-              <span className="text-2xl sm:text-3xl font-bold text-emerald-700 tracking-tight">{stats.normalCount}</span>
-              <span className="text-xs text-emerald-600 font-medium">台</span>
+            <div className="flex items-baseline gap-1 font-mono tabular-nums">
+              <span className="text-[1.75rem] leading-none font-semibold text-emerald-600 dark:text-emerald-400 tracking-tight">{stats.normalCount}</span>
+              <span className="text-[0.75rem] text-[var(--app-text-muted)] font-normal">台</span>
             </div>
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/80 shrink-0 font-mono">
+            <span className="text-[0.74rem] font-medium text-emerald-600 dark:text-emerald-400 font-mono tabular-nums shrink-0">
               完好率 {normalRate}%
             </span>
           </div>
 
-          {/* 进度条指示器 */}
           <div className="mt-2.5">
-            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div className="w-full bg-[var(--app-surface-subtle)] rounded-full h-1 overflow-hidden">
               <div 
-                className="bg-emerald-500 h-1.5 rounded-full transition-all duration-500" 
+                className="bg-emerald-500 h-1 rounded-full transition-all duration-500" 
                 style={{ width: `${normalRate}%` }}
               />
             </div>
@@ -169,154 +180,109 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
         {/* 3. 预防维护/例行定标中 */}
         <div 
           onClick={() => onFilterByStatus?.('维护保养中')}
-          className={`relative bg-white p-3.5 sm:p-4 rounded-xl border transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden group min-h-[96px] sm:min-h-[102px] ${
+          className={`relative bg-[var(--app-surface)] p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden group min-h-[104px] shadow-[var(--app-shadow-card)] ${
             activeStatusFilter === '维护保养中' 
-              ? 'border-amber-500 ring-2 ring-amber-500/20 shadow-sm bg-amber-50/10' 
-              : 'border-slate-200/90 hover:border-amber-400 hover:shadow-xs'
+              ? 'border-amber-500 ring-2 ring-amber-500/15' 
+              : 'border-[var(--app-border)] hover:border-[var(--app-border-strong)]'
           }`}
         >
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 whitespace-nowrap">预防维护与定标</span>
-              {activeStatusFilter === '维护保养中' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-600 shrink-0"></span>
-              )}
-            </div>
-            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-200/50">
-              <Wrench className="w-4 h-4" />
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[0.8rem] font-medium text-[var(--app-text-muted)] whitespace-nowrap">维护与定标</span>
+            <Wrench className="w-4 h-4 text-amber-500 shrink-0" />
           </div>
 
           <div className="mt-2 flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-1 font-mono">
-              <span className="text-2xl sm:text-3xl font-bold text-amber-700 tracking-tight">{stats.maintenanceCount}</span>
-              <span className="text-xs text-slate-500 font-medium">台</span>
+            <div className="flex items-baseline gap-1 font-mono tabular-nums">
+              <span className="text-[1.75rem] leading-none font-semibold text-amber-600 dark:text-amber-400 tracking-tight">{stats.maintenanceCount}</span>
+              <span className="text-[0.75rem] text-[var(--app-text-muted)] font-normal">台</span>
             </div>
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80 shrink-0 font-mono">
-              质控占比 {maintRate}%
+            <span className="text-[0.74rem] font-medium text-amber-600 dark:text-amber-400 font-mono tabular-nums shrink-0">
+              占比 {maintRate}%
             </span>
           </div>
 
-          {/* 进度条指示器 */}
           <div className="mt-2.5">
-            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+            <div className="w-full bg-[var(--app-surface-subtle)] rounded-full h-1 overflow-hidden">
               <div 
-                className="bg-amber-500 h-1.5 rounded-full transition-all duration-500" 
+                className="bg-amber-500 h-1 rounded-full transition-all duration-500" 
                 style={{ width: `${Math.min(maintRate * 3, 100)}%` }}
               />
             </div>
           </div>
         </div>
 
-        {/* 4. 故障待修（急需派工） */}
+        {/* 4. 故障待修 */}
         <div 
           onClick={() => onFilterByStatus?.('故障待修')}
-          className={`relative bg-white p-3.5 sm:p-4 rounded-xl border transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden group min-h-[96px] sm:min-h-[102px] ${
+          className={`relative bg-[var(--app-surface)] p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden group min-h-[104px] shadow-[var(--app-shadow-card)] ${
             activeStatusFilter === '故障待修' 
-              ? 'border-rose-500 ring-2 ring-rose-500/20 shadow-sm bg-rose-50/10' 
-              : 'border-slate-200/90 hover:border-rose-400 hover:shadow-xs'
+              ? 'border-rose-500 ring-2 ring-rose-500/15' 
+              : 'border-[var(--app-border)] hover:border-[var(--app-border-strong)]'
           }`}
         >
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700 whitespace-nowrap">故障报修待闭环</span>
-              {activeStatusFilter === '故障待修' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0"></span>
-              )}
-            </div>
-            <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${
-              stats.faultCount > 0 
-                ? 'bg-rose-100 text-rose-600 border-rose-300 animate-pulse' 
-                : 'bg-slate-100 text-slate-500 border-slate-200'
-            }`}>
-              <AlertTriangle className="w-4 h-4" />
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[0.8rem] font-medium text-[var(--app-text-muted)] whitespace-nowrap">故障待闭环</span>
+            <AlertTriangle className={`w-4 h-4 shrink-0 ${stats.faultCount > 0 ? 'text-rose-500' : 'text-[var(--app-text-muted)]'}`} />
           </div>
 
           <div className="mt-2 flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-1 font-mono">
-              <span className={`text-2xl sm:text-3xl font-bold tracking-tight ${stats.faultCount > 0 ? 'text-rose-700' : 'text-slate-800'}`}>
+            <div className="flex items-baseline gap-1 font-mono tabular-nums">
+              <span className={`text-[1.75rem] leading-none font-semibold tracking-tight ${stats.faultCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-[var(--app-text)]'}`}>
                 {stats.faultCount}
               </span>
-              <span className="text-xs text-slate-500 font-medium">台</span>
+              <span className="text-[0.75rem] text-[var(--app-text-muted)] font-normal">台</span>
             </div>
-            <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold border shrink-0 font-mono ${
-              stats.faultCount > 0 
-                ? 'bg-rose-50 text-rose-800 border-rose-200 animate-pulse' 
-                : 'bg-slate-100 text-slate-600 border-slate-200'
-            }`}>
-              {stats.faultCount > 0 ? '急需维修派工' : '无未决故障'}
+            <span className={`text-[0.74rem] font-medium shrink-0 ${stats.faultCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-[var(--app-text-muted)]'}`}>
+              {stats.faultCount > 0 ? '急需派工' : '无未决故障'}
             </span>
           </div>
 
-          {/* 状态提醒 */}
-          <div className="mt-2.5 flex items-center justify-between text-[11px]">
-            <span className="text-slate-400">{stats.faultCount > 0 ? '已挂牌暂停使用' : '全部处于可用状态'}</span>
-            <span className={`font-mono font-semibold ${stats.faultCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+          <div className="mt-2.5 flex items-center justify-between text-[0.72rem]">
+            <span className="text-[var(--app-text-muted)]">{stats.faultCount > 0 ? '已暂停使用' : '全部可用'}</span>
+            <span className={`font-mono tabular-nums font-medium ${stats.faultCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
               故障率 {faultRate}%
             </span>
           </div>
         </div>
 
-        {/* 5. 维保费用与工单支出综合看板 */}
-        <div className="relative bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200/90 hover:border-indigo-400 hover:shadow-xs transition-all duration-200 flex flex-col justify-between overflow-hidden min-h-[96px] sm:min-h-[102px]">
+        {/* 5. 维保费用与工单支出 */}
+        <div className="relative bg-[var(--app-surface)] p-4 rounded-2xl border border-[var(--app-border)] hover:border-[var(--app-border-strong)] shadow-[var(--app-shadow-card)] transition-all duration-200 flex flex-col justify-between overflow-hidden min-h-[104px]">
           <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs sm:text-[13px] font-bold text-slate-700">维保费用总核算</span>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(true)}
-                className="text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer flex items-center gap-0.5 border border-indigo-200/60"
-                title="查看明细账单"
-              >
-                <span>明细</span>
-                <ArrowUpRight className="w-2.5 h-2.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsFinanceReportOpen(true)}
-                className="text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer flex items-center gap-0.5 border border-emerald-200/60"
-                title="生成提交财务科的付款资金准备月度请款单（如截至8月底结算）"
-              >
-                <span>财务请款</span>
-                <ArrowUpRight className="w-2.5 h-2.5" />
-              </button>
-            </div>
+            <span className="text-[0.8rem] font-medium text-[var(--app-text-muted)] whitespace-nowrap">维保费用核算</span>
 
-            {/* 时间维度切换小胶囊 */}
-            <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-[10.5px] font-semibold shrink-0">
+            {/* Apple 分段控制器 */}
+            <div className="flex items-center bg-[var(--app-surface-subtle)] p-0.5 rounded-lg text-[0.7rem] font-medium shrink-0 border border-[var(--app-border-subtle)]">
               <button
                 type="button"
                 onClick={() => setTimeScope('all')}
-                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${timeScope === 'all' ? 'bg-white text-slate-900 font-bold shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${timeScope === 'all' ? 'bg-[var(--app-surface)] text-[var(--app-text)] font-semibold shadow-2xs' : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'}`}
               >
                 全期
               </button>
               <button
                 type="button"
                 onClick={() => setTimeScope('year')}
-                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${timeScope === 'year' ? 'bg-white text-slate-900 font-bold shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${timeScope === 'year' ? 'bg-[var(--app-surface)] text-[var(--app-text)] font-semibold shadow-2xs' : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'}`}
               >
                 年
               </button>
               <button
                 type="button"
                 onClick={() => setTimeScope('month')}
-                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${timeScope === 'month' ? 'bg-white text-slate-900 font-bold shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}
+                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${timeScope === 'month' ? 'bg-[var(--app-surface)] text-[var(--app-text)] font-semibold shadow-2xs' : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'}`}
               >
                 月
               </button>
             </div>
           </div>
 
-          {/* 子级下拉筛选（年/月） */}
           {timeScope !== 'all' && (
-            <div className="mt-1 flex items-center gap-1">
+            <div className="mt-1.5 flex items-center gap-1">
               {timeScope === 'year' && (
                 <select
                   value={selectedYear}
                   onChange={(e) => setSelectedYear(e.target.value)}
-                  className="w-full text-[11px] font-semibold py-0.5 px-1.5 bg-indigo-50/80 border border-indigo-200 text-indigo-900 rounded-md focus:outline-hidden cursor-pointer"
+                  className="w-full text-[0.74rem] font-medium py-1 px-2 bg-[var(--app-surface-subtle)] border border-[var(--app-border)] text-[var(--app-text)] rounded-lg focus:outline-hidden cursor-pointer"
                 >
                   {years.map((y) => (
                     <option key={y} value={y}>{y}年度维保支出</option>
@@ -327,7 +293,7 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
                 <select
                   value={selectedMonth}
                   onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="w-full text-[11px] font-semibold py-0.5 px-1.5 bg-indigo-50/80 border border-indigo-200 text-indigo-900 rounded-md focus:outline-hidden cursor-pointer"
+                  className="w-full text-[0.74rem] font-medium py-1 px-2 bg-[var(--app-surface-subtle)] border border-[var(--app-border)] text-[var(--app-text)] rounded-lg focus:outline-hidden cursor-pointer"
                 >
                   {months.map((m) => (
                     <option key={m} value={m}>{m}月度维保支出</option>
@@ -337,29 +303,41 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
             </div>
           )}
 
-          {/* 金额数值展示与账单跳转 */}
           <div 
             className="mt-2 flex items-baseline justify-between gap-2 cursor-pointer group/exp"
             onClick={() => setIsModalOpen(true)}
             title="点击展开全院维保发票明细核算单"
           >
-            <div className="flex items-baseline gap-0.5 font-mono">
-              <span className="text-xs font-bold text-slate-500 notranslate" translate="no">￥</span>
-              <span className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight group-hover/exp:text-indigo-600 transition notranslate" translate="no">
+            <div className="flex items-baseline gap-0.5 font-mono tabular-nums min-w-0">
+              <span className="text-[0.75rem] font-medium text-[var(--app-text-muted)] notranslate" translate="no">￥</span>
+              <span className="text-[1.55rem] sm:text-[1.75rem] leading-none font-semibold text-[var(--app-text)] tracking-tight group-hover/exp:text-[var(--app-accent)] transition truncate notranslate" translate="no">
                 {currentExpense.toLocaleString()}
               </span>
             </div>
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200/80 shrink-0 font-mono">
-              共 {recordCount} 笔工单
+            <span className="text-[0.74rem] text-[var(--app-text-muted)] font-mono tabular-nums shrink-0">
+              {recordCount} 笔
             </span>
           </div>
 
-          <div className="mt-2.5 flex items-center justify-between text-[11px]">
-            <span className="text-slate-500 flex items-center gap-1 font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>实际发生与已报价结算金额</span>
-            </span>
-            <span className="text-indigo-600 font-medium">支出报表 ↗</span>
+          <div className="mt-2.5 flex items-center justify-between text-[0.72rem]">
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              className="text-[var(--app-accent)] hover:opacity-80 font-medium inline-flex items-center gap-0.5 cursor-pointer"
+              title="查看明细账单"
+            >
+              <span>费用明细</span>
+              <ArrowUpRight className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsFinanceReportOpen(true)}
+              className="text-[var(--app-text-secondary)] hover:text-[var(--app-text)] font-medium inline-flex items-center gap-0.5 cursor-pointer"
+              title="生成提交财务科的付款资金准备月度请款单"
+            >
+              <span>财务请款</span>
+              <ArrowUpRight className="w-3 h-3" />
+            </button>
           </div>
         </div>
 

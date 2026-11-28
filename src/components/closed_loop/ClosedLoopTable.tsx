@@ -276,7 +276,7 @@ export const ClosedLoopTable: React.FC<ClosedLoopTableProps> = ({
           </button>
         </div>
       ) : viewMode === 'table' ? (
-        <div className="flex-1 overflow-x-auto min-h-0 relative">
+        <div className="flex-1 overflow-auto min-h-0 relative panoramic-scrollbar">
           <table className="w-full text-left border-collapse">
             <thead className="bg-slate-100/95 sticky top-0 z-10 border-b border-slate-200 text-xs font-bold text-slate-700 select-none shadow-2xs">
               <tr>

@@ -50,18 +50,18 @@ export const Pagination: React.FC<PaginationProps> = ({
   };
 
   return (
-    <div className="px-4 py-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/80 shrink-0 text-sm text-slate-600">
+    <div className="px-4 py-2.5 border-t border-[var(--app-border)] flex flex-wrap items-center justify-between gap-3 bg-[var(--app-surface)] shrink-0 text-[0.8rem] text-[var(--app-text-secondary)]">
       {/* Left: Summary & Page Size Selection */}
       <div className="flex items-center gap-3">
-        <span className="font-medium text-slate-700">
-          显示 <strong className="text-slate-900 font-bold">{startEntry}</strong> - <strong className="text-slate-900 font-bold">{endEntry}</strong> / 共 <strong className="text-slate-900 font-bold">{totalCount}</strong> 条
+        <span className="font-normal text-[var(--app-text-secondary)] font-mono tabular-nums">
+          显示 <strong className="text-[var(--app-text)] font-semibold">{startEntry}</strong> - <strong className="text-[var(--app-text)] font-semibold">{endEntry}</strong> / 共 <strong className="text-[var(--app-text)] font-semibold">{totalCount}</strong> 条
         </span>
         <div className="flex items-center gap-1.5 ml-1">
-          <span className="text-slate-500 text-sm font-medium">每页:</span>
+          <span className="text-[var(--app-text-muted)] text-[0.78rem]">每页</span>
           <select
             value={pageSize}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="px-2.5 py-1 bg-white border border-slate-300 rounded-md text-sm font-semibold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 shadow-2xs cursor-pointer"
+            className="px-2.5 py-1 bg-[var(--app-surface-subtle)] border border-[var(--app-border)] rounded-lg text-[0.78rem] font-medium text-[var(--app-text)] focus:outline-hidden cursor-pointer"
           >
             <option value={10}>10 条/页</option>
             <option value={20}>20 条/页</option>
@@ -80,7 +80,7 @@ export const Pagination: React.FC<PaginationProps> = ({
               onPageChange(currentPage - 1);
               setJumpPageInput((currentPage - 1).toString());
             }}
-            className="px-3 py-1 border border-slate-300 rounded-md text-sm font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 transition cursor-pointer disabled:cursor-not-allowed shadow-2xs"
+            className="px-3 py-1 border border-[var(--app-border)] rounded-lg text-[0.78rem] font-medium text-[var(--app-text-secondary)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] hover:text-[var(--app-text)] disabled:opacity-40 transition cursor-pointer disabled:cursor-not-allowed"
           >
             上一页
           </button>
@@ -88,7 +88,7 @@ export const Pagination: React.FC<PaginationProps> = ({
           {getPageNumbers().map((p, idx) => {
             if (p === '...') {
               return (
-                <span key={`dots-${idx}`} className="px-2 py-1 text-slate-400 text-sm font-medium">
+                <span key={`dots-${idx}`} className="px-2 py-1 text-[var(--app-text-muted)] text-[0.78rem]">
                   ...
                 </span>
               );
@@ -101,10 +101,10 @@ export const Pagination: React.FC<PaginationProps> = ({
                   onPageChange(p as number);
                   setJumpPageInput((p as number).toString());
                 }}
-                className={`min-w-[32px] h-8 px-2.5 border rounded-md text-sm font-bold transition cursor-pointer flex items-center justify-center ${
+                className={`min-w-[32px] h-8 px-2.5 border rounded-lg text-[0.78rem] font-semibold font-mono tabular-nums transition cursor-pointer flex items-center justify-center ${
                   isCurrent
-                    ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
-                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    ? 'border-[var(--app-accent-solid)] bg-[var(--app-accent-solid)] text-white shadow-2xs'
+                    : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] hover:bg-[var(--app-surface-subtle)] hover:text-[var(--app-text)]'
                 }`}
               >
                 {p}
@@ -118,19 +118,19 @@ export const Pagination: React.FC<PaginationProps> = ({
               onPageChange(currentPage + 1);
               setJumpPageInput((currentPage + 1).toString());
             }}
-            className="px-3 py-1 border border-slate-300 rounded-md text-sm font-medium text-slate-700 bg-white hover:bg-slate-100 disabled:opacity-40 transition cursor-pointer disabled:cursor-not-allowed shadow-2xs"
+            className="px-3 py-1 border border-[var(--app-border)] rounded-lg text-[0.78rem] font-medium text-[var(--app-text-secondary)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] hover:text-[var(--app-text)] disabled:opacity-40 transition cursor-pointer disabled:cursor-not-allowed"
           >
             下一页
           </button>
         </div>
 
-        <form onSubmit={handleJumpPage} className="flex items-center gap-1.5 text-slate-600 text-sm font-medium">
+        <form onSubmit={handleJumpPage} className="flex items-center gap-1.5 text-[var(--app-text-muted)] text-[0.78rem]">
           <span>跳至</span>
           <input
             type="text"
             value={jumpPageInput}
             onChange={(e) => setJumpPageInput(e.target.value)}
-            className="w-11 px-1.5 py-1 text-center border border-slate-300 rounded-md bg-white text-sm font-bold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500 shadow-2xs font-mono"
+            className="w-11 px-1.5 py-1 text-center border border-[var(--app-border)] rounded-lg bg-[var(--app-surface-subtle)] text-[0.78rem] font-semibold text-[var(--app-text)] focus:outline-hidden font-mono tabular-nums"
           />
           <span>页</span>
         </form>

@@ -3,15 +3,14 @@ import {
   MedicalEquipment,
   SystemStats,
   AuthUser,
-  ActiveTab
+  ActiveTab,
+  HospitalNotice
 } from '../types';
 import {
-  Building2,
+  Bell,
   Calendar,
   CheckCircle2,
   CheckSquare,
-  FileCheck2,
-  FileText,
   Wrench,
   X
 } from 'lucide-react';
@@ -22,7 +21,8 @@ import { RepairReportDetailModal, RepairReportDetailData } from './RepairReportD
 import { DispatchAssignModal } from './DispatchAssignModal';
 import { FieldOperationModal } from './FieldOperationModal';
 import { ClinicalAcceptanceModal } from './ClinicalAcceptanceModal';
-import { RoleTodayFocusCard } from './RoleTodayFocusCard';
+import { DashboardFocusView } from './DashboardFocusView';
+import { RoleNoticeCenter } from './RoleNoticeCenter';
 import {
   DEFAULT_BIOMEDICAL_ENGINEERS,
   sortWorkOrdersNewestFirst,
@@ -36,7 +36,6 @@ import {
   loadScheduleItems,
   saveScheduleItems
 } from '../utils/scheduleData';
-import { getRoleBadgeStyle } from '../utils/staffRolesData';
 import {
   isHeadNurse,
   isClinicalStaff,
@@ -46,19 +45,17 @@ import {
   canAccessTab
 } from '../utils/authUtils';
 import { resolveRoleArchetype, RoleArchetype } from '../utils/rbacPolicy';
+import {
+  DEFAULT_SEED_NOTICES,
+  NOTICES_LOCAL_CACHE_KEY,
+  doesNoticeMatchUser,
+  hasUserReadNotice
+} from '../utils/noticeUtils';
 import { ApprovalApplication } from '../types/approvalTypes';
 import {
   BorrowedDeviceEntry,
   RoleHomepageCommonProps
 } from './homepages/RoleHomeSharedTypes';
-import { ClinicalNurseHomeView } from './homepages/ClinicalNurseHomeView';
-import { ClinicalDirectorHomeView } from './homepages/ClinicalDirectorHomeView';
-import { EngineeringSupervisorHomeView } from './homepages/EngineeringSupervisorHomeView';
-import { FieldEngineerHomeView } from './homepages/FieldEngineerHomeView';
-import { SystemAdminHomeView } from './homepages/SystemAdminHomeView';
-import { FinancialHomeView } from './homepages/FinancialHomeView';
-import { ExecutiveHomeView } from './homepages/ExecutiveHomeView';
-import { VendorHomeView } from './homepages/VendorHomeView';
 
 export interface DashboardViewProps {
   stats: SystemStats;
@@ -117,6 +114,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // 日程工作列表与持久化
   const [scheduleItems, setScheduleItems] = useState<WorkScheduleItem[]>(() => loadScheduleItems());
   const [handoverSuccessMessage, setHandoverSuccessMessage] = useState<string>('');
+  const [isNoticeDrawerOpen, setIsNoticeDrawerOpen] = useState(false);
+  const [unreadNoticeCount, setUnreadNoticeCount] = useState<number>(0);
+
+  // 静默同步未读通知数量（仅以顶栏小铃铛角标呈现，不在大盘正文铺设警示长文）
+  useEffect(() => {
+    const computeUnread = (list: HospitalNotice[]) => {
+      const count = list.filter(
+        n => doesNoticeMatchUser(n, currentUser) && !hasUserReadNotice(n, currentUser)
+      ).length;
+      setUnreadNoticeCount(count);
+    };
+
+    try {
+      const cached = localStorage.getItem(NOTICES_LOCAL_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          computeUnread(parsed);
+        } else {
+          computeUnread(DEFAULT_SEED_NOTICES);
+        }
+      } else {
+        computeUnread(DEFAULT_SEED_NOTICES);
+      }
+    } catch {
+      computeUnread(DEFAULT_SEED_NOTICES);
+    }
+
+    let active = true;
+    fetch('/api/notices')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!active || !data) return;
+        const list = Array.isArray(data) ? data : Array.isArray(data.notices) ? data.notices : null;
+        if (list) computeUnread(list);
+      })
+      .catch(() => {
+        // 保持本地缓存角标
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentUser, isNoticeDrawerOpen]);
 
   // 月度零星框架与结算批次数据源
   const [frameworkBatches] = useState<MonthlyFrameworkBatch[]>(() => {
@@ -734,80 +775,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     onItemReconciled: handleItemReconciled
   };
 
-  const renderRoleHomepage = () => {
-    switch (roleArch) {
-      case 'clinical_nurse':
-        return <ClinicalNurseHomeView {...commonHomeProps} />;
-      case 'clinical_director':
-        return <ClinicalDirectorHomeView {...commonHomeProps} />;
-      case 'engineering_supervisor':
-        return <EngineeringSupervisorHomeView {...commonHomeProps} />;
-      case 'engineer':
-        return <FieldEngineerHomeView {...commonHomeProps} />;
-      case 'financial':
-        return <FinancialHomeView {...commonHomeProps} />;
-      case 'executive':
-        return <ExecutiveHomeView {...commonHomeProps} />;
-      case 'vendor':
-        return <VendorHomeView {...commonHomeProps} />;
-      case 'admin':
-      default:
-        return <SystemAdminHomeView {...commonHomeProps} />;
-    }
-  };
-
   return (
     <div className="flex-1 flex flex-col gap-3.5 min-h-full pb-6">
-      {/* ==================== 1. 专属岗位工作台身份与高频快捷导览条 ==================== */}
-      <div className="bg-white rounded-xl px-4 py-3 text-slate-800 border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 flex-wrap min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-              {greetingText}，{currentUser ? currentUser.name : '医工主管'}
-            </span>
-            {currentUser && (
-              <span className={`px-2 py-0.5 rounded-md text-xs font-bold border ${getRoleBadgeStyle(currentUser.role)}`}>
-                {currentUser.role}
-              </span>
-            )}
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-900 text-white whitespace-nowrap">
-              {roleHomeBadge}
-            </span>
-            <span className="text-xs text-slate-400 font-mono hidden sm:inline">
-              {currentUser?.employeeNo ? `[${currentUser.employeeNo}]` : ''}
-            </span>
-          </div>
-
-          <div className="h-4 w-px bg-slate-200 hidden lg:block"></div>
-
-          <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
-            <span className="flex items-center gap-1 font-medium">
-              <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>{currentUser?.organization || '五莲县人民医院'} · {userDept || '医学工程保障中心'}</span>
-            </span>
-            <span className="text-slate-300 hidden md:inline">·</span>
-            <span className="text-[11px] text-slate-600 font-medium hidden md:inline">{roleFocusHint}</span>
-          </div>
+      {/* ==================== 1. 极简角色主页顶栏 ==================== */}
+      <div className="bg-white rounded-xl px-4 py-3 text-slate-800 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+          <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
+            {greetingText}，{currentUser ? currentUser.name : '医工主管'}
+          </span>
+          <span className="text-slate-300 hidden sm:inline">·</span>
+          <span className="text-xs text-slate-500 truncate">
+            {currentUser?.role || roleHomeBadge} · {userDept || '医学工程保障中心'}
+          </span>
         </div>
 
-        {/* 右侧：工作台核心高频响应动作（严格按岗位权限收敛显示） */}
+        {/* 右侧：高频主动作 + 静默通知铃铛 */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {handoverSuccessMessage && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
               <span>{handoverSuccessMessage}</span>
             </span>
           )}
 
-          {isDeptView && (userIsNurse || userIsClinical) && (
+          {isDeptView && (userIsNurse || userIsClinical) && !handoverCompletedToday && (
             <button
               type="button"
               onClick={handleCompleteHandoverCheck}
-              className="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-lg text-xs font-medium transition flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               title="完成今日急救生命支持设备晨间交接点检打卡"
             >
               <CheckSquare className="w-3.5 h-3.5" />
-              <span>晨间交接点检</span>
+              <span>晨间点检</span>
             </button>
           )}
 
@@ -815,7 +814,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenRepairModal()}
-              className="h-8 px-3 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-8 px-3 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               title="登记新设备故障报修工单"
             >
               <Wrench className="w-3.5 h-3.5" />
@@ -823,77 +822,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           )}
 
-          {roleArch !== 'vendor' && (
-            <button
-              type="button"
-              onClick={() => onOpenOfficialReport?.()}
-              className="h-8 px-2.5 bg-red-50 hover:bg-red-100 active:scale-95 text-red-700 border border-red-200 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-              title="生成或打印《五莲县人民医院请示报告单》"
-            >
-              <FileCheck2 className="w-3.5 h-3.5 text-red-600" />
-              <span>院请示单</span>
-            </button>
-          )}
-
-          {canAccessTab(currentUser, 'approvals') && (
-            <button
-              type="button"
-              onClick={() => onNavigateToApprovals?.()}
-              className="h-8 px-2.5 bg-white hover:bg-slate-50 active:scale-95 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-              title="查看业务审批流转事项"
-            >
-              <FileCheck2 className="w-3.5 h-3.5 text-indigo-600" />
-              <span>审批中心</span>
-              {pendingDeptSignoffs.length > 0 && (
-                <span className="w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center ml-0.5 font-mono tabular-nums">
-                  {pendingDeptSignoffs.length}
-                </span>
-              )}
-            </button>
-          )}
-
-          {roleArch !== 'vendor' && (
-            <button
-              type="button"
-              onClick={() => onNavigateToLedger('', isDeptView ? userDept : undefined)}
-              className="h-8 px-2.5 bg-white hover:bg-slate-50 active:scale-95 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-              title={isDeptView ? `查看${userDept}设备技术台账` : '查看全院设备技术台账'}
-            >
-              <FileText className="w-3.5 h-3.5 text-slate-500" />
-              <span>{isDeptView ? `${userDept}台账` : '设备台账'}</span>
-            </button>
-          )}
+          {/* 静默通知铃铛入口：点击按需展开通知中心 */}
+          <button
+            type="button"
+            onClick={() => setIsNoticeDrawerOpen(true)}
+            className="relative h-8 w-8 bg-white hover:bg-slate-50 active:scale-95 text-slate-600 border border-slate-200 rounded-lg transition flex items-center justify-center cursor-pointer shrink-0"
+            title={unreadNoticeCount > 0 ? `院内通知中心（${unreadNoticeCount} 条未读）` : '院内通知中心'}
+            aria-label="打开院内通知中心"
+          >
+            <Bell className="w-4 h-4 text-slate-600" />
+            {unreadNoticeCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold font-mono tabular-nums flex items-center justify-center leading-none">
+                {unreadNoticeCount > 9 ? '9+' : unreadNoticeCount}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
-      {/* ==================== 2. 岗位今日重点关注智能摘要卡 (3项高频待办点击直达) ==================== */}
-      <RoleTodayFocusCard
-        currentUser={currentUser}
+      {/* ==================== 2. 角色个性化极简主页 ==================== */}
+      <DashboardFocusView
+        {...commonHomeProps}
         roleArch={roleArch}
-        userDept={userDept}
-        scopedEquipmentList={scopedEquipmentList}
-        allEquipmentList={fullEquipmentList}
-        liveWorkOrders={liveWorkOrders}
-        approvalApplications={approvalApplications}
-        borrowedEmergencyDevices={borrowedEmergencyDevices}
-        upcomingPmAndCalibrations={upcomingPmAndCalibrations}
-        frameworkBatches={frameworkBatches}
-        scheduleItems={scheduleItems}
-        urgentReconcileCount={urgentReconcileCount}
-        totalDiffAmount={totalDiffAmount}
-        handoverCompletedToday={handoverCompletedToday}
-        onNavigateToTab={onNavigateToTab}
-        onNavigateToLedger={onNavigateToLedger}
-        onNavigateToApprovals={onNavigateToApprovals}
-        onDirectDispatch={commonHomeProps.onDirectDispatch}
-        onOpenFieldOperation={commonHomeProps.onOpenFieldOperation}
-        onOpenClinicalAcceptance={commonHomeProps.onOpenClinicalAcceptance}
-        onCompleteHandoverCheck={handleCompleteHandoverCheck}
-        onReturnEquipment={onReturnEquipment}
       />
 
-      {/* ==================== 3. 8 大岗位置顶/核心专属主页面路由渲染 ==================== */}
-      {renderRoleHomepage()}
+      {/* ==================== 2.5 院内通知中心弹窗（从重点概览底部单行条按需展开） ==================== */}
+      {isNoticeDrawerOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-50 rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="bg-white border-b border-slate-200 px-5 py-3.5 flex items-center justify-between shrink-0">
+              <h3 className="text-sm font-semibold text-slate-900">院内通知与消息中心</h3>
+              <button
+                type="button"
+                onClick={() => setIsNoticeDrawerOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg transition cursor-pointer"
+                aria-label="关闭通知中心"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto flex-1">
+              <RoleNoticeCenter
+                currentUser={currentUser}
+                departmentOptions={departmentOptions}
+                onNavigateToTab={tab => {
+                  setIsNoticeDrawerOpen(false);
+                  onNavigateToTab?.(tab);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ==================== 3. 新增 / 编辑工作日程模态框 ==================== */}
       {isAddScheduleModalOpen && (

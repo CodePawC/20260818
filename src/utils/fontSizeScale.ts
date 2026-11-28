@@ -1,12 +1,12 @@
-// 系统字号调节工具：支持标准、大字号清晰浏览、特大号关怀模式
+// 系统字号调节工具：遵循 Apple HIG 阶梯规范（紧凑标准 / 苹果标准 / 大号护眼）
 export type FontScale = 'standard' | 'large' | 'extra_large';
 
 const STORAGE_KEY = 'medtech_font_scale';
 
 export const FONT_SCALE_OPTIONS: { id: FontScale; label: string; desc: string; basePx: number }[] = [
-  { id: 'standard', label: '标准 (16.5px)', desc: '舒适排版，适中信息密度', basePx: 16.5 },
-  { id: 'large', label: '大字号 (18px)', desc: '清晰醒目，医护无忧浏览（推荐）', basePx: 18 },
-  { id: 'extra_large', label: '特大号 (20px)', desc: '高亮大字，大屏/远视首选', basePx: 20 },
+  { id: 'standard', label: '紧凑标准 (15px)', desc: '更高信息密度，适配多列宽表台账', basePx: 15 },
+  { id: 'large', label: '苹果标准 (16px)', desc: 'Apple 排版比例，层级清晰均衡（推荐）', basePx: 16 },
+  { id: 'extra_large', label: '大号护眼 (17.5px)', desc: '放大字阶与行距，大屏与远视更省力', basePx: 17.5 },
 ];
 
 export function getStoredFontScale(): FontScale {
@@ -18,7 +18,7 @@ export function getStoredFontScale(): FontScale {
   } catch {
     // ignore
   }
-  // 默认采用清晰舒适的 'large'（17.5px基准），彻底解决"字号太小无法正常浏览"
+  // 默认采用苹果标准 16px 基准（兼容既有 'large' 存储键）
   return 'large';
 }
 

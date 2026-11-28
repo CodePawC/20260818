@@ -4,6 +4,7 @@ import { canEditEquipment, canDeleteEquipment, canChangeEquipmentStatus, canInit
 import { getEquipmentValidityInfo } from '../utils/validityUtils';
 import { getEquipmentHealthScore, getEquipmentMaintenanceNode } from '../utils/equipmentUtils';
 import { getEquipmentCalibrationInfo } from '../utils/calibrationUtils';
+import { isNonMedicalSpecialEquipment, getOverallLaminarFilterSummary } from '../utils/laminarFilterUtils';
 import { getDepartmentMasterInfo } from '../utils/masterData';
 import { resolveMainCategory, resolveLevel1Category, resolveLevel2Category } from '../utils/categoryFormatter';
 import { calculateEquipmentBudgetProfile } from '../utils/budgetExecutionUtils';
@@ -49,7 +50,9 @@ import {
   LayoutGrid,
   Images,
   Activity,
-  Layers
+  Layers,
+  Wind,
+  Camera
 } from 'lucide-react';
 import { computeLoanTimeProgress, LoanCountdownBadge } from './LoanTimeProgressBar';
 
@@ -73,7 +76,7 @@ interface EquipmentTableProps {
   onSortFieldChange?: (field: SortField) => void;
   onToggleSelectAll: () => void;
   onToggleSelectRow: (id: string) => void;
-  onViewDetails: (item: MedicalEquipment, initialTab?: 'basic' | 'timeline' | 'roi' | 'repairs' | 'cost_analysis' | 'logs' | 'loans' | 'acceptance') => void;
+  onViewDetails: (item: MedicalEquipment, initialTab?: 'basic' | 'timeline' | 'roi' | 'repairs' | 'cost_analysis' | 'logs' | 'loans' | 'acceptance' | 'laminar_filters') => void;
   onAddRepairForDevice: (item: MedicalEquipment) => void;
   onChangeStatusForDevice: (item: MedicalEquipment) => void;
   onEditDevice: (item: MedicalEquipment) => void;
@@ -94,6 +97,7 @@ interface EquipmentTableProps {
   onOpenOverdueFiling?: (item: MedicalEquipment) => void;
   onPrintQrLabel?: (item: MedicalEquipment) => void;
   onOpenTroubleshootModal?: (item: MedicalEquipment) => void;
+  onOpenLaminarScan?: (item: MedicalEquipment) => void;
   currentUser?: AuthUser | null;
 }
 
@@ -136,6 +140,7 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
   onOpenOverdueFiling,
   onPrintQrLabel,
   onOpenTroubleshootModal,
+  onOpenLaminarScan,
   currentUser,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -193,12 +198,12 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
 
   const renderSortIndicator = (field: SortField) => {
     if (sortField !== field) {
-      return <ArrowUpDown className="w-3 h-3 text-slate-300 hover:text-slate-500 inline ml-1" />;
+      return <ArrowUpDown className="w-3 h-3 text-[var(--app-text-muted)]/40 group-hover/th:text-[var(--app-text-secondary)] inline ml-1 transition-colors" />;
     }
     return sortOrder === 'asc' ? (
-      <ArrowUp className="w-3 h-3 text-blue-600 inline ml-1 font-bold" />
+      <ArrowUp className="w-3 h-3 text-[var(--app-accent)] inline ml-1" strokeWidth={2.2} />
     ) : (
-      <ArrowDown className="w-3 h-3 text-blue-600 inline ml-1 font-bold" />
+      <ArrowDown className="w-3 h-3 text-[var(--app-accent)] inline ml-1" strokeWidth={2.2} />
     );
   };
 
@@ -206,24 +211,24 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
     switch (status) {
       case '正常运行':
         return (
-          <span className="px-2.5 py-1 bg-gradient-to-r from-emerald-50 via-emerald-100/50 to-emerald-50 text-emerald-800 border border-emerald-300 shadow-2xs rounded-md text-xs font-bold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-xs"></span>
-            正常运行
+          <span className="inline-flex items-center gap-1.5 text-[0.78rem] font-medium text-[var(--app-text)] shrink-0 whitespace-nowrap">
+            <span className="w-[6px] h-[6px] rounded-full bg-emerald-500 shrink-0" />
+            <span>正常运行</span>
           </span>
         );
       case '维护保养中':
         return (
-          <span className="px-2.5 py-1 bg-gradient-to-r from-amber-50 via-amber-100/50 to-amber-50 text-amber-800 border border-amber-300 shadow-2xs rounded-md text-xs font-bold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-            <span className="w-2 h-2 rounded-full bg-amber-500 shadow-xs"></span>
-            维护保养中
+          <span className="inline-flex items-center gap-1.5 text-[0.78rem] font-medium text-amber-700 dark:text-amber-400 shrink-0 whitespace-nowrap">
+            <span className="w-[6px] h-[6px] rounded-full bg-amber-500 shrink-0" />
+            <span>维护保养中</span>
           </span>
         );
       case '故障待修':
         return (
-          <div className="inline-flex items-center gap-1.5 justify-center flex-wrap">
-            <span className="px-2.5 py-1 bg-gradient-to-r from-rose-50 via-rose-100/50 to-rose-50 text-rose-800 border border-rose-300 shadow-2xs rounded-md text-xs font-bold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-              <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shadow-xs"></span>
-              故障待修
+          <div className="inline-flex items-center gap-2 justify-center flex-wrap">
+            <span className="inline-flex items-center gap-1.5 text-[0.78rem] font-semibold text-rose-600 dark:text-rose-400 shrink-0 whitespace-nowrap">
+              <span className="w-[6px] h-[6px] rounded-full bg-rose-500 shrink-0" />
+              <span>故障待修</span>
             </span>
             {item && allowStatus && (
               <button
@@ -232,97 +237,91 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   e.stopPropagation();
                   onChangeStatusForDevice(item);
                 }}
-                className="px-2.5 py-1 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 active:scale-95 text-white rounded text-xs font-bold inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
+                className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-md text-[0.7rem] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                 title="现场已完成排查或检修，点击修复故障并恢复正常运行"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>修复故障</span>
+                <CheckCircle2 className="w-3 h-3" />
+                <span>修复</span>
               </button>
             )}
           </div>
         );
       case '停用/报废':
         return (
-          <span className="px-2.5 py-1 bg-gradient-to-r from-slate-100 via-slate-200/50 to-slate-100 text-slate-700 border border-slate-300 shadow-2xs rounded-md text-xs font-bold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-            <span className="w-2 h-2 rounded-full bg-slate-400"></span>
-            停用/报废
+          <span className="inline-flex items-center gap-1.5 text-[0.78rem] font-medium text-[var(--app-text-muted)] shrink-0 whitespace-nowrap">
+            <span className="w-[6px] h-[6px] rounded-full bg-slate-400/80 shrink-0" />
+            <span>停用/报废</span>
           </span>
         );
       default:
         return (
-          <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-md text-xs font-bold shrink-0 whitespace-nowrap">
+          <span className="text-[0.78rem] font-medium text-[var(--app-text-secondary)] shrink-0 whitespace-nowrap">
             {status}
           </span>
         );
     }
   };
 
-  const cellPyClass = density === 'compact' ? 'py-2.5 px-3 border-r border-slate-200/80' : 'py-3 px-3.5 border-r border-slate-200/80';
+  const cellPyClass = density === 'compact' ? 'py-2.5 px-3.5 align-middle' : 'py-3.5 px-4 align-middle';
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 relative bg-white overflow-hidden">
+    <div className="flex-1 flex flex-col min-h-0 relative bg-[var(--app-surface)] overflow-hidden">
       {/* 台账表格头功能栏：按状态/科室分类视图切换与状态摘要 */}
-      <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0 select-none text-xs">
+      <div className="px-4 py-2 bg-[var(--app-surface-subtle)] border-b border-[var(--app-border)] flex flex-wrap items-center justify-between gap-2.5 shrink-0 select-none text-[0.78rem]">
         {/* 左侧：当前视图模式标识与台账计数 */}
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-bold text-slate-800 flex items-center gap-1.5">
+          <span className="font-semibold text-[var(--app-text)] flex items-center gap-1.5">
             {viewMode === 'group_by_status' ? (
-              <Activity className="w-4 h-4 text-emerald-600" />
+              <Activity className="w-4 h-4 text-emerald-500" />
             ) : viewMode === 'group_by_department' ? (
-              <Building2 className="w-4 h-4 text-indigo-600" />
+              <Building2 className="w-4 h-4 text-[var(--app-accent)]" />
             ) : viewMode === 'card_grid' ? (
-              <LayoutGrid className="w-4 h-4 text-blue-600" />
+              <LayoutGrid className="w-4 h-4 text-[var(--app-accent)]" />
             ) : viewMode === 'photo_stream' ? (
-              <Images className="w-4 h-4 text-blue-600" />
+              <Images className="w-4 h-4 text-[var(--app-accent)]" />
             ) : (
-              <Table2 className="w-4 h-4 text-blue-600" />
+              <Table2 className="w-4 h-4 text-[var(--app-accent)]" />
             )}
-            <span className="text-sm font-bold text-slate-900">
+            <span className="text-[0.82rem] font-semibold text-[var(--app-text)] tracking-tight">
               {viewMode === 'group_by_status'
-                ? '状态分类聚合卡片组'
+                ? '状态聚合视图'
                 : viewMode === 'group_by_department'
-                ? '科室分类聚合卡片组'
+                ? '科室聚合视图'
                 : viewMode === 'card_grid'
-                ? '大卡片平铺视图'
+                ? '大卡片视图'
                 : viewMode === 'photo_stream'
-                ? '设备照片流视图'
-                : '紧凑表格视图'}
+                ? '实物照片流'
+                : '紧凑表格'}
             </span>
           </span>
-          <span className="text-slate-300">|</span>
-          <span className="text-slate-500 font-mono text-xs">
+          <span className="text-[var(--app-border-strong)]">·</span>
+          <span className="text-[var(--app-text-muted)] font-mono tabular-nums text-[0.76rem]">
             {viewMode === 'group_by_status' || viewMode === 'group_by_department' ? (
               <>
-                聚合总计 <strong className="text-blue-700 font-bold">{(filteredEquipment || equipmentList).length}</strong> 台
+                聚合 <strong className="text-[var(--app-text)] font-semibold">{(filteredEquipment || equipmentList).length}</strong> 台
               </>
             ) : (
               <>
-                当前页 <strong className="text-slate-800 font-bold">{equipmentList.length}</strong> 台
+                当前页 <strong className="text-[var(--app-text)] font-semibold">{equipmentList.length}</strong> 台
               </>
             )}
             {selectedIds.length > 0 && (
-              <span className="ml-1.5 text-blue-600 font-bold">(已选 {selectedIds.length} 台)</span>
+              <span className="ml-1.5 text-[var(--app-accent)] font-semibold">已选 {selectedIds.length} 台</span>
             )}
           </span>
         </div>
 
-        {/* 右侧：按「设备状态」与「所属科室」自动分类的视图切换按钮组 */}
+        {/* 右侧：Apple 风格视图切换分段控件 */}
         {onChangeViewMode && (
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-xs font-bold text-slate-400 hidden lg:inline-flex items-center gap-1 select-none mr-0.5">
-              <Layers className="w-3.5 h-3.5 text-slate-400" />
-              <span>视图切换:</span>
-            </span>
-
-            <div className="inline-flex items-center p-0.5 bg-slate-200/70 rounded-lg border border-slate-300/80 shadow-2xs">
-              {/* 1. 紧凑表格 */}
+            <div className="inline-flex items-center p-0.5 bg-[var(--app-bg)] rounded-xl border border-[var(--app-border)]">
               <button
                 type="button"
                 onClick={() => onChangeViewMode('compact_table')}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[0.75rem] font-medium flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   viewMode === 'compact_table'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold ring-1 ring-blue-300'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-2xs font-semibold'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
                 title="切换为紧凑数据表格排版模式"
               >
@@ -330,50 +329,41 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                 <span className="hidden sm:inline">表格</span>
               </button>
 
-              {/* 2. 按「设备状态」自动分类聚合按钮 */}
               <button
                 type="button"
                 onClick={() => onChangeViewMode('group_by_status')}
-                className={`px-3 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[0.75rem] font-medium flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   viewMode === 'group_by_status'
-                    ? 'bg-white text-emerald-800 shadow-xs font-bold ring-1 ring-emerald-400'
-                    : 'text-slate-700 hover:text-emerald-800 hover:bg-slate-100'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-2xs font-semibold'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
-                title="按「设备状态」（正常运行、维护保养中、故障待修、停用报废）动态聚合分类卡片组"
+                title="按「设备状态」动态聚合分类卡片组"
               >
-                <Activity className="w-3.5 h-3.5 text-emerald-600" />
-                <span>按设备状态分类</span>
-                {viewMode === 'group_by_status' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                )}
+                <Activity className="w-3.5 h-3.5" />
+                <span>按状态分类</span>
               </button>
 
-              {/* 3. 按「所属科室」自动分类聚合按钮 */}
               <button
                 type="button"
                 onClick={() => onChangeViewMode('group_by_department')}
-                className={`px-3 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[0.75rem] font-medium flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   viewMode === 'group_by_department'
-                    ? 'bg-white text-indigo-800 shadow-xs font-bold ring-1 ring-indigo-400'
-                    : 'text-slate-700 hover:text-indigo-800 hover:bg-slate-100'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-2xs font-semibold'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
-                title="按「所属科室」自动分类聚合并分栏展示在册设备卡片组"
+                title="按「所属科室」自动分类聚合并分栏展示"
               >
-                <Building2 className="w-3.5 h-3.5 text-indigo-600" />
-                <span>按所属科室分类</span>
-                {viewMode === 'group_by_department' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
-                )}
+                <Building2 className="w-3.5 h-3.5" />
+                <span>按科室分类</span>
               </button>
 
-              {/* 4. 卡片平铺 */}
               <button
                 type="button"
                 onClick={() => onChangeViewMode('card_grid')}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[0.75rem] font-medium flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   viewMode === 'card_grid'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold ring-1 ring-blue-300'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-2xs font-semibold'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
                 title="切换为大卡片平铺网格视图"
               >
@@ -381,14 +371,13 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                 <span className="hidden sm:inline">卡片</span>
               </button>
 
-              {/* 5. 照片流 */}
               <button
                 type="button"
                 onClick={() => onChangeViewMode('photo_stream')}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[0.75rem] font-medium flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
                   viewMode === 'photo_stream'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold ring-1 ring-blue-300'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-2xs font-semibold'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
                 title="切换为实物照片流画廊视图"
               >
@@ -472,29 +461,29 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
         />
       ) : (
         /* Scrollable Container for Table */
-        <div className="flex-1 overflow-auto relative panoramic-scrollbar pb-1">
+        <div className="flex-1 min-h-0 overflow-auto relative panoramic-scrollbar pb-1">
           {equipmentList.length === 0 ? (
-          <div className="p-12 text-center text-slate-500 my-auto">
-            <AlertCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-            <p className="text-base font-semibold text-slate-700">未找到符合条件的设备记录</p>
-            <p className="text-xs text-slate-400 mt-1">请尝试修改关键字、科室或运行状态筛选条件</p>
+          <div className="p-16 text-center text-[var(--app-text-muted)] my-auto">
+            <AlertCircle className="w-9 h-9 text-[var(--app-text-muted)]/40 mx-auto mb-2.5" strokeWidth={1.5} />
+            <p className="text-[0.92rem] font-semibold text-[var(--app-text)]">未找到符合条件的设备记录</p>
+            <p className="text-[0.76rem] text-[var(--app-text-muted)] mt-1">请尝试调整关键字、科室或运行状态筛选条件</p>
           </div>
         ) : (
           <table className="w-full text-left border-collapse min-w-max">
-          {/* Table Sticky Header */}
-          <thead className="sticky top-0 bg-gradient-to-r from-slate-200 via-slate-100 to-slate-200 backdrop-blur-xs z-10 shadow-xs select-none">
-            <tr className="text-slate-800 text-xs sm:text-[13px] font-bold border-b-2 border-slate-300">
+          {/* Apple 风格扁平磨砂吸顶表头（无纵向网格线、克制字色与微字距） */}
+          <thead className="sticky top-0 bg-[var(--app-surface-subtle)]/95 backdrop-blur-md z-10 select-none">
+            <tr className="text-[var(--app-text-muted)] text-[0.74rem] font-semibold tracking-[0.01em] border-b border-[var(--app-border)]">
               {/* Checkbox & 序号 */}
-              <th className={`text-center font-bold text-slate-800 whitespace-nowrap border-r border-slate-200/70 ${density === 'compact' ? 'py-2 px-2' : 'py-2.5 px-2.5'}`} style={{ width: '64px', minWidth: '64px' }}>
-                <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <th className={`text-center font-semibold text-[var(--app-text-muted)] whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-2.5' : 'py-3 px-3'}`} style={{ width: '68px', minWidth: '68px' }}>
+                <div className="flex items-center justify-center gap-2 whitespace-nowrap">
                   <input
                     type="checkbox"
                     checked={isAllSelected}
                     onChange={onToggleSelectAll}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                    className="rounded border-[var(--app-border-strong)] accent-[var(--app-accent-solid)] cursor-pointer shrink-0"
                     title={isAllSelected ? "取消全选" : "全选当前页"}
                   />
-                  {cols.indexNumber && <span className="text-xs font-bold text-slate-700">序号</span>}
+                  {cols.indexNumber && <span className="text-[0.74rem] font-semibold">序号</span>}
                 </div>
               </th>
 
@@ -502,11 +491,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {cols.id && (
                 <th
                   onClick={() => handleSortClick('id')}
-                  className={`w-20 min-w-[76px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`w-20 min-w-[78px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按设备ID排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">设备ID</span>
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">设备ID</span>
                     {renderSortIndicator('id')}
                   </div>
                 </th>
@@ -518,11 +507,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   {cols.category && (
                     <th
                       onClick={() => handleSortClick('categoryNo')}
-                      className={`min-w-[110px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                      className={`min-w-[115px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                       title="按大类编号排序"
                     >
-                      <div className="flex items-center gap-1 whitespace-nowrap">
-                        <span className="group-hover/th:text-blue-700">大类</span>
+                      <div className="flex items-center gap-0.5 whitespace-nowrap">
+                        <span className="group-hover/th:text-[var(--app-text)] transition-colors">大类</span>
                         {renderSortIndicator('categoryNo')}
                       </div>
                     </th>
@@ -530,11 +519,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   {cols.level1Category && (
                     <th
                       onClick={() => handleSortClick('level1No')}
-                      className={`min-w-[120px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                      className={`min-w-[125px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                       title="按一级分类编号排序"
                     >
-                      <div className="flex items-center gap-1 whitespace-nowrap">
-                        <span className="group-hover/th:text-blue-700">一级分类</span>
+                      <div className="flex items-center gap-0.5 whitespace-nowrap">
+                        <span className="group-hover/th:text-[var(--app-text)] transition-colors">一级分类</span>
                         {renderSortIndicator('level1No')}
                       </div>
                     </th>
@@ -542,11 +531,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   {cols.level2Category && (
                     <th
                       onClick={() => handleSortClick('level2No')}
-                      className={`min-w-[130px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                      className={`min-w-[135px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                       title="按二级分类编号排序"
                     >
-                      <div className="flex items-center gap-1 whitespace-nowrap">
-                        <span className="group-hover/th:text-blue-700">二级分类</span>
+                      <div className="flex items-center gap-0.5 whitespace-nowrap">
+                        <span className="group-hover/th:text-[var(--app-text)] transition-colors">二级分类</span>
                         {renderSortIndicator('level2No')}
                       </div>
                     </th>
@@ -556,11 +545,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                 (cols.category || cols.level1Category || cols.level2Category) && (
                   <th
                     onClick={() => handleSortClick('categoryNo')}
-                    className={`font-bold text-slate-700 min-w-[160px] cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                    className={`font-semibold min-w-[170px] cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                     title="按大类编号排序"
                   >
-                    <div className="flex items-center gap-1 whitespace-nowrap">
-                      <span className="group-hover/th:text-blue-700">分类层级 (三级)</span>
+                    <div className="flex items-center gap-0.5 whitespace-nowrap">
+                      <span className="group-hover/th:text-[var(--app-text)] transition-colors">分类层级</span>
                       {renderSortIndicator('categoryNo')}
                     </div>
                   </th>
@@ -571,11 +560,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {cols.nameModel && (
                 <th
                   onClick={() => handleSortClick('name')}
-                  className={`min-w-[170px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`min-w-[190px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按设备名称排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">设备名称 / 规格型号</span>
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">设备名称 / 规格型号</span>
                     {renderSortIndicator('name')}
                   </div>
                 </th>
@@ -585,11 +574,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {(cols.sn || cols.manufacturer) && (
                 <th
                   onClick={() => handleSortClick('sn')}
-                  className={`min-w-[150px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`min-w-[155px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按出厂编号SN排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">
                       {cols.sn && cols.manufacturer
                         ? '出厂编号 / 生产厂家'
                         : cols.sn
@@ -601,15 +590,15 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                 </th>
               )}
 
-              {/* 使用科室 / 存放位置 (移动到运行状态左边) */}
+              {/* 使用科室 / 存放位置 */}
               {(cols.department || cols.location) && (
                 <th
                   onClick={() => handleSortClick('department')}
-                  className={`min-w-[140px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`min-w-[150px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按使用科室排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">
                       {cols.department && cols.location
                         ? '使用科室 / 存放位置'
                         : cols.department
@@ -625,11 +614,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {cols.usageLocation && (
                 <th
                   onClick={() => handleSortClick('usageLocation')}
-                  className={`min-w-[130px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`min-w-[130px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按具体使用场所排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">使用场所</span>
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">使用场所</span>
                     {renderSortIndicator('usageLocation')}
                   </div>
                 </th>
@@ -639,11 +628,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {cols.status && (
                 <th
                   onClick={() => handleSortClick('status')}
-                  className={`w-28 min-w-[100px] text-center font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2' : 'py-2.5 px-2.5'}`}
+                  className={`w-28 min-w-[104px] text-center font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3' : 'py-3 px-3.5'}`}
                   title="按运行状态排序"
                 >
-                  <div className="flex items-center justify-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">运行状态</span>
+                  <div className="flex items-center justify-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">运行状态</span>
                     {renderSortIndicator('status')}
                   </div>
                 </th>
@@ -653,12 +642,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {cols.manufactureDate && (
                 <th
                   onClick={() => handleSortClick('manufactureDate')}
-                  className={`min-w-[140px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`min-w-[145px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="出厂生产日期与产品设计使用寿命（老龄化服役期）"
                 >
-                  <div className="flex items-center gap-1.5 whitespace-nowrap">
-                    <Hourglass className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span className="group-hover/th:text-blue-700">生产日期 / 设计寿命</span>
+                  <div className="flex items-center gap-1 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">生产日期 / 寿命</span>
                     {renderSortIndicator('manufactureDate')}
                   </div>
                 </th>
@@ -668,11 +656,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {cols.enableDate && (
                 <th
                   onClick={() => handleSortClick('enableDate')}
-                  className={`w-28 min-w-[100px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`w-28 min-w-[105px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按投用时间排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">投用时间</span>
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">投用时间</span>
                     {renderSortIndicator('enableDate')}
                   </div>
                 </th>
@@ -680,13 +668,12 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
 
               {/* 法定计量 / 周期检定 */}
               {cols.calibration && (
-                <th 
-                  className={`min-w-[160px] font-bold text-slate-700 border-r border-slate-200/70 whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                <th
+                  className={`min-w-[165px] font-semibold whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="法定计量部门周期性强制检定与量值溯源证书效期"
                 >
-                  <div className="flex items-center gap-1.5 whitespace-nowrap">
-                    <Scale className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    <span>法定计量 / 周期检定</span>
+                  <div className="flex items-center gap-1 whitespace-nowrap">
+                    <span>法定计量 / 检定</span>
                   </div>
                 </th>
               )}
@@ -695,11 +682,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {cols.purchasePrice && (
                 <th
                   onClick={() => handleSortClick('purchasePrice')}
-                  className={`w-28 min-w-[100px] text-right font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`w-28 min-w-[105px] text-right font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按购置金额排序"
                 >
-                  <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">购置金额 (元)</span>
+                  <div className="flex items-center justify-end gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">购置金额</span>
                     {renderSortIndicator('purchasePrice')}
                   </div>
                 </th>
@@ -709,12 +696,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               {cols.repairStats && (
                 <th
                   onClick={() => handleSortClick('repairCost')}
-                  className={`w-40 min-w-[150px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`w-40 min-w-[155px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="点击按合计支出/维保费用排序"
                 >
-                  <div className="flex items-center gap-1.5 whitespace-nowrap">
-                    <Wrench className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span className="group-hover/th:text-blue-700">累计维保 / 费用</span>
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">累计维保 / 费用</span>
                     {renderSortIndicator('repairCost')}
                   </div>
                 </th>
@@ -722,68 +708,62 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
 
               {/* AI健康得分 */}
               {cols.healthScore && (
-                <th className={`w-28 min-w-[105px] text-center font-bold text-slate-700 border-r border-slate-200/70 whitespace-nowrap ${density === 'compact' ? 'py-2 px-2' : 'py-2.5 px-2.5'}`}>
-                  <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
-                    <span>AI健康得分</span>
-                  </div>
+                <th className={`w-28 min-w-[100px] text-center font-semibold whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3' : 'py-3 px-3.5'}`}>
+                  <span>健康得分</span>
                 </th>
               )}
 
               {/* 保养节点 / 状态 */}
               {cols.maintenanceNode && (
-                <th className={`min-w-[130px] font-bold text-slate-700 border-r border-slate-200/70 whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}>
-                  <div className="flex items-center gap-1.5 whitespace-nowrap">
-                    <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    <span>保养节点 / 状态</span>
-                  </div>
+                <th className={`min-w-[140px] font-semibold whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}>
+                  <span>保养节点 / 状态</span>
                 </th>
               )}
 
-              {/* 资产编号 (右侧资产追溯区) */}
+              {/* 资产编号 */}
               {cols.assetNo && (
                 <th
                   onClick={() => handleSortClick('assetNo')}
-                  className={`min-w-[120px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`min-w-[125px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按资产编号排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">资产编号</span>
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">资产编号</span>
                     {renderSortIndicator('assetNo')}
                   </div>
                 </th>
               )}
 
-              {/* 资产归属 (右侧资产追溯区) */}
+              {/* 资产归属 */}
               {cols.assetOwnership && (
                 <th
                   onClick={() => handleSortClick('assetOwnership')}
-                  className={`min-w-[95px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`min-w-[95px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按资产归属排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">资产归属</span>
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">资产归属</span>
                     {renderSortIndicator('assetOwnership')}
                   </div>
                 </th>
               )}
 
-              {/* code_id (右侧资产追溯区) */}
+              {/* code_id */}
               {cols.codeId && (
                 <th
                   onClick={() => handleSortClick('codeId')}
-                  className={`min-w-[110px] font-bold text-slate-700 cursor-pointer hover:bg-slate-200/70 transition border-r border-slate-200/70 group/th whitespace-nowrap ${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'}`}
+                  className={`min-w-[115px] font-semibold cursor-pointer transition-colors group/th whitespace-nowrap ${density === 'compact' ? 'py-2.5 px-3.5' : 'py-3 px-4'}`}
                   title="按code_id追溯码排序"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span className="group-hover/th:text-blue-700">code_id</span>
+                  <div className="flex items-center gap-0.5 whitespace-nowrap">
+                    <span className="group-hover/th:text-[var(--app-text)] transition-colors">code_id</span>
                     {renderSortIndicator('codeId')}
                   </div>
                 </th>
               )}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200/80 text-xs sm:text-[13px] text-slate-800 leading-relaxed">
+          <tbody className="divide-y divide-[var(--app-border-subtle)] text-[0.8rem] text-[var(--app-text)] leading-relaxed">
             {equipmentList.map((item, index) => {
               const isSelected = selectedIds.includes(item.id);
               const rowNum = (currentPage - 1) * pageSize + index + 1;
@@ -795,44 +775,44 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   onClick={(e) => handleRowClick(e, item)}
                   onDoubleClick={(e) => handleRowDoubleClick(e, item)}
                   onContextMenu={(e) => handleRowContextMenu(e, item)}
-                  title="💡 单击行查看设备详情与科室报修跟踪（右键或双击展开快捷菜单）"
-                  className={`group transition-all cursor-pointer select-none ${
+                  title="单击行查看设备详情与科室报修跟踪（右键或双击展开快捷菜单）"
+                  className={`group transition-colors cursor-pointer select-none ${
                     isSelected
-                      ? 'bg-blue-50/90 border-l-4 border-l-blue-600'
+                      ? 'bg-[var(--app-accent-soft)]'
                       : vInfo.riskLevel === 'high'
-                      ? 'bg-rose-50/20 hover:bg-rose-50/60 border-l-2 border-l-rose-500/80'
+                      ? 'bg-rose-500/[0.04] hover:bg-rose-500/[0.08]'
                       : vInfo.riskLevel === 'medium'
-                      ? 'bg-amber-50/15 hover:bg-amber-50/50 border-l-2 border-l-amber-400/80'
-                      : 'hover:bg-slate-50/90 border-l-2 border-l-transparent'
+                      ? 'bg-amber-500/[0.03] hover:bg-amber-500/[0.07]'
+                      : 'hover:bg-[var(--app-surface-hover)]'
                   }`}
                 >
-                  <td className={`text-center border-r border-slate-200/80 ${density === 'compact' ? 'py-2 px-2' : 'py-2.5 px-2.5'}`} style={{ width: '64px', minWidth: '64px' }}>
-                    <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                  <td className={`text-center align-middle ${density === 'compact' ? 'py-2.5 px-2.5' : 'py-3.5 px-3'}`} style={{ width: '68px', minWidth: '68px' }}>
+                    <div className="flex items-center justify-center gap-2 whitespace-nowrap">
                       <input
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => onToggleSelectRow(item.id)}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                        className="rounded border-[var(--app-border-strong)] accent-[var(--app-accent-solid)] cursor-pointer shrink-0"
                       />
                       {cols.indexNumber && (
-                        <span className="font-mono font-bold text-slate-600 text-xs sm:text-[13px] shrink-0 select-none">
+                        <span className="font-mono tabular-nums font-medium text-[var(--app-text-muted)] text-[0.76rem] shrink-0 select-none">
                           {rowNum}
                         </span>
                       )}
                     </div>
                   </td>
                   {cols.id && (
-                    <td className={`${density === 'compact' ? 'py-2 px-2.5' : 'py-2.5 px-3'} font-mono font-bold text-slate-900 text-xs sm:text-[13px] w-20 min-w-[76px] border-r border-slate-200/80 whitespace-nowrap`}>
+                    <td className={`${cellPyClass} font-mono tabular-nums text-[0.78rem] w-20 min-w-[78px] whitespace-nowrap`}>
                       <div className="flex items-center gap-1 group/copy">
-                        <span className="text-slate-900 font-bold">{item.id}</span>
+                        <span className="text-[var(--app-text-secondary)] font-medium">{item.id}</span>
                         <button
                           type="button"
                           onClick={() => handleCopyText(item.id, `id-${item.id}`)}
-                          className="opacity-0 group-hover/copy:opacity-100 text-slate-400 hover:text-blue-600 transition cursor-pointer p-0.5 rounded"
+                          className="opacity-0 group-hover/copy:opacity-100 text-[var(--app-text-muted)] hover:text-[var(--app-accent)] transition cursor-pointer p-0.5 rounded"
                           title="复制设备ID"
                         >
                           {copiedId === `id-${item.id}` ? (
-                            <Check className="w-3 h-3 text-emerald-600" />
+                            <Check className="w-3 h-3 text-emerald-500" />
                           ) : (
                             <Copy className="w-3 h-3" />
                           )}
@@ -849,11 +829,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                         const catInfo = resolveMainCategory(item.categoryNo, item.category, `${item.name || ''} ${item.level2Category || ''} ${item.level1Category || ''}`);
                         return (
                           <td className={cellPyClass}>
-                            <div className="flex items-center gap-1.5 text-slate-800">
-                              <span className="px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded font-mono text-[11px] font-semibold shrink-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-[0.72rem] text-[var(--app-text-muted)] shrink-0">
                                 {catInfo.code}
                               </span>
-                              <span className="truncate max-w-[140px] font-medium text-slate-800 text-xs sm:text-sm" title={catInfo.name}>
+                              <span className="truncate max-w-[140px] font-medium text-[var(--app-text)] text-[0.8rem]" title={catInfo.name}>
                                 {catInfo.name}
                               </span>
                             </div>
@@ -865,11 +845,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                         const l1Info = resolveLevel1Category(item.level1No, item.level1Category, item.categoryNo);
                         return (
                           <td className={cellPyClass}>
-                            <div className="flex items-center gap-1.5 text-slate-800">
-                              <span className="px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded font-mono text-[11px] font-semibold shrink-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-[0.72rem] text-[var(--app-text-muted)] shrink-0">
                                 {l1Info.code}
                               </span>
-                              <span className="truncate max-w-[140px] font-medium text-slate-800 text-xs sm:text-sm" title={l1Info.name}>
+                              <span className="truncate max-w-[140px] text-[var(--app-text-secondary)] text-[0.78rem]" title={l1Info.name}>
                                 {l1Info.name}
                               </span>
                             </div>
@@ -881,11 +861,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                         const l2Info = resolveLevel2Category(item.level2No, item.level2Category, item.level1No);
                         return (
                           <td className={cellPyClass}>
-                            <div className="flex items-center gap-1.5 text-slate-800">
-                              <span className="px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded font-mono text-[11px] font-semibold shrink-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono tabular-nums text-[0.72rem] text-[var(--app-text-muted)] shrink-0">
                                 {l2Info.code}
                               </span>
-                              <span className="truncate max-w-[150px] font-medium text-slate-800 text-xs sm:text-sm" title={l2Info.name}>
+                              <span className="truncate max-w-[150px] text-[var(--app-text-secondary)] text-[0.78rem]" title={l2Info.name}>
                                 {l2Info.name}
                               </span>
                             </div>
@@ -896,31 +876,31 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   ) : (
                     (cols.category || cols.level1Category || cols.level2Category) && (
                       <td className={cellPyClass}>
-                        <div className="flex flex-col gap-1 text-xs sm:text-sm max-w-[280px]">
+                        <div className="flex flex-col gap-0.5 max-w-[270px]">
                           {/* Level 1: 大类 */}
                           {cols.category && (() => {
                             const catInfo = resolveMainCategory(item.categoryNo, item.category, `${item.name || ''} ${item.level2Category || ''} ${item.level1Category || ''}`);
                             return (
-                              <div className="flex items-center gap-1.5 text-slate-800">
-                                <span className="px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded font-mono text-[11px] font-semibold shrink-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono tabular-nums text-[0.7rem] text-[var(--app-text-muted)] shrink-0">
                                   {catInfo.code}
                                 </span>
-                                <span className="truncate font-medium text-slate-800 text-xs sm:text-sm" title={catInfo.name}>
+                                <span className="truncate font-medium text-[var(--app-text)] text-[0.8rem]" title={catInfo.name}>
                                   {catInfo.name}
                                 </span>
                               </div>
                             );
                           })()}
-                          
+
                           {/* Level 2: 一级分类 */}
                           {cols.level1Category && (() => {
                             const l1Info = resolveLevel1Category(item.level1No, item.level1Category, item.categoryNo);
                             return (
-                              <div className="flex items-center gap-1.5 text-slate-800 pl-2 border-l-2 border-slate-200">
-                                <span className="px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded font-mono text-[11px] font-semibold shrink-0">
+                              <div className="flex items-center gap-1.5 pl-2 border-l border-[var(--app-border)]">
+                                <span className="font-mono tabular-nums text-[0.68rem] text-[var(--app-text-muted)] shrink-0">
                                   {l1Info.code}
                                 </span>
-                                <span className="truncate font-medium text-slate-800 text-xs sm:text-sm" title={item.level1Category}>
+                                <span className="truncate text-[var(--app-text-secondary)] text-[0.75rem]" title={item.level1Category}>
                                   {l1Info.name}
                                 </span>
                               </div>
@@ -931,11 +911,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                           {cols.level2Category && (() => {
                             const l2Info = resolveLevel2Category(item.level2No, item.level2Category, item.level1No);
                             return (
-                              <div className="flex items-center gap-1.5 text-slate-800 pl-2 border-l-2 border-slate-200">
-                                <span className="px-1.5 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded font-mono text-[11px] font-semibold shrink-0">
+                              <div className="flex items-center gap-1.5 pl-2 border-l border-[var(--app-border)]">
+                                <span className="font-mono tabular-nums text-[0.68rem] text-[var(--app-text-muted)] shrink-0">
                                   {l2Info.code}
                                 </span>
-                                <span className="truncate font-medium text-slate-800 text-xs sm:text-sm" title={item.level2Category}>
+                                <span className="truncate text-[var(--app-text-muted)] text-[0.74rem]" title={item.level2Category}>
                                   {l2Info.name}
                                 </span>
                               </div>
@@ -948,77 +928,109 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
 
                   {cols.nameModel && (
                     <td className={cellPyClass}>
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span
                             onClick={() => onViewDetails(item)}
-                            className="font-bold text-slate-900 text-sm hover:text-blue-600 transition cursor-pointer leading-snug"
+                            className="font-semibold text-[var(--app-text)] text-[0.86rem] tracking-[-0.01em] hover:text-[var(--app-accent)] transition-colors cursor-pointer leading-snug"
                             title="点击查看详情"
                           >
                             {item.name}
                           </span>
-                          {onOpenAiDimensionModal && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenAiDimensionModal(item);
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-[10.5px] font-bold transition flex items-center gap-0.5 cursor-pointer shadow-2xs group/ai"
-                              title="点击启动该设备的 AI 多维交互式深度研判"
-                            >
-                              <Sparkles className="w-2.5 h-2.5 text-purple-600 group-hover/ai:scale-110 transition-transform" />
-                              <span>AI研判</span>
-                            </button>
-                          )}
-                          {onOpenTroubleshootModal && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenTroubleshootModal(item);
-                              }}
-                              className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold transition flex items-center gap-0.5 cursor-pointer shadow-2xs ${
-                                item.status === '故障待修'
-                                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300'
-                                  : 'bg-cyan-50 hover:bg-cyan-100 text-cyan-700 border border-cyan-200'
-                              }`}
-                              title="启动基于 Gemini 3.8 Flash 医工大模型的故障树深度排查与维保建议"
-                            >
-                              <Bot className="w-2.5 h-2.5 text-cyan-600" />
-                              <span>{item.status === '故障待修' ? 'AI排障' : '智能诊断'}</span>
-                            </button>
-                          )}
                           {item.internalNo && (
                             <span
-                              className="inline-flex items-center px-1.5 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded text-[11px] font-mono font-bold shrink-0 shadow-2xs"
+                              className="text-[0.73rem] font-mono tabular-nums text-[var(--app-text-muted)] shrink-0"
                               title={`科室内部编号: ${item.internalNo} (临床科室日常区分及报修呼叫)`}
                             >
                               #{item.internalNo}
                             </span>
                           )}
+                          {isNonMedicalSpecialEquipment(item) && (
+                            <span
+                              className="inline-flex items-center gap-0.5 text-[0.7rem] font-medium text-teal-700 dark:text-teal-400 shrink-0"
+                              title={item.specialTag || '非医特殊设备（独立建档与豁免医疗强检）'}
+                            >
+                              <Wind className="w-3 h-3" />
+                              <span>非医</span>
+                            </span>
+                          )}
                         </div>
-                        <span className="text-xs text-slate-600 font-mono tracking-tight font-semibold">{item.model || '-'}</span>
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <span className="text-[0.75rem] text-[var(--app-text-muted)] font-mono tracking-tight">
+                            {item.model || '-'}
+                          </span>
+                          {/* 静默悬停显形行内微操作（平时无彩虹色块干扰，悬停行自然浮现） */}
+                          <div className={`inline-flex items-center gap-2 transition-opacity duration-150 ${
+                            item.status === '故障待修' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                          }`}>
+                            {isNonMedicalSpecialEquipment(item) && onOpenLaminarScan && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenLaminarScan(item);
+                                }}
+                                className="text-[0.72rem] font-medium text-teal-700 dark:text-teal-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                title="扫码登记初/中/高过滤器更换并拍照存证"
+                              >
+                                <Camera className="w-3 h-3" />
+                                <span>换网</span>
+                              </button>
+                            )}
+                            {onOpenAiDimensionModal && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenAiDimensionModal(item);
+                                }}
+                                className="text-[0.72rem] font-medium text-[var(--app-accent)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                title="点击启动该设备的 AI 多维交互式深度研判"
+                              >
+                                <Sparkles className="w-3 h-3" />
+                                <span>研判</span>
+                              </button>
+                            )}
+                            {onOpenTroubleshootModal && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenTroubleshootModal(item);
+                                }}
+                                className={`text-[0.72rem] font-medium hover:underline inline-flex items-center gap-0.5 cursor-pointer ${
+                                  item.status === '故障待修'
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-accent)]'
+                                }`}
+                                title="启动医工大模型故障树深度排查与维保建议"
+                              >
+                                <Bot className="w-3 h-3" />
+                                <span>{item.status === '故障待修' ? 'AI排障' : '诊断'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </td>
                   )}
                   {(cols.sn || cols.manufacturer) && (
                     <td className={cellPyClass}>
-                      <div className="flex flex-col gap-1 max-w-[200px]">
+                      <div className="flex flex-col gap-0.5 max-w-[205px]">
                         {cols.sn && (
-                          <div className="flex items-center gap-1 group">
-                            <span className="font-mono font-bold text-slate-800 text-xs truncate" title={item.sn}>{item.sn || '-'}</span>
+                          <div className="flex items-center gap-1 group/sn">
+                            <span className="font-mono tabular-nums font-medium text-[var(--app-text)] text-[0.78rem] truncate" title={item.sn}>{item.sn || '-'}</span>
                             {item.sn && (
                               <button
                                 type="button"
                                 onClick={() => handleCopyText(item.sn, `sn-${item.id}`)}
-                                className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-blue-600 transition cursor-pointer p-0.5 rounded"
+                                className="opacity-0 group-hover/sn:opacity-100 text-[var(--app-text-muted)] hover:text-[var(--app-accent)] transition cursor-pointer p-0.5 rounded"
                                 title="复制出厂SN编号"
                               >
                                 {copiedId === `sn-${item.id}` ? (
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  <Check className="w-3 h-3 text-emerald-500" />
                                 ) : (
-                                  <Copy className="w-3.5 h-3.5" />
+                                  <Copy className="w-3 h-3" />
                                 )}
                               </button>
                             )}
@@ -1034,14 +1046,13 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                                   onViewAgencyTransactions(item.manufacturer, item);
                                 }
                               }}
-                              className="text-xs text-blue-700 hover:text-blue-900 font-semibold truncate text-left hover:underline flex items-center gap-1 cursor-pointer group/mfr"
+                              className="text-[0.75rem] text-[var(--app-text-secondary)] hover:text-[var(--app-accent)] truncate text-left hover:underline cursor-pointer transition-colors"
                               title={`点击查看生产厂家【${item.manufacturer}】的往来档案与资质`}
                             >
-                              <Building2 className="w-3.5 h-3.5 text-blue-500 shrink-0 group-hover/mfr:scale-110 transition-transform" />
-                              <span className="truncate">{item.manufacturer}</span>
+                              {item.manufacturer}
                             </button>
                           ) : (
-                            <span className="text-xs text-slate-600 font-medium truncate" title={item.manufacturer}>{item.manufacturer || '-'}</span>
+                            <span className="text-[0.75rem] text-[var(--app-text-muted)] truncate" title={item.manufacturer}>{item.manufacturer || '-'}</span>
                           )
                         )}
                       </div>
@@ -1056,23 +1067,21 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                         const floor = (item.floor && item.floor.trim() !== '') ? item.floor : deptMaster.floor;
                         const activeLoan = item.currentLoan && item.currentLoan.loanStatus !== 'returned' ? item.currentLoan : null;
                         const loanProgress = activeLoan ? computeLoanTimeProgress(activeLoan.borrowTime, activeLoan.expectedReturnTime) : null;
-                        const isOverdue = activeLoan?.loanStatus === 'overdue' || (loanProgress?.isOverdue ?? false);
 
                         return (
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-0.5">
                             {cols.department && (
-                              <div className="flex items-center gap-1.5 flex-wrap">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     onViewDepartmentDetails?.(ownerDept);
                                   }}
-                                  className="font-bold text-blue-700 hover:text-blue-900 hover:underline text-sm text-left flex items-center gap-1 cursor-pointer group/dept w-fit max-w-full"
+                                  className="font-medium text-[var(--app-text)] hover:text-[var(--app-accent)] hover:underline text-[0.82rem] text-left cursor-pointer transition-colors truncate max-w-full"
                                   title={`点击查看产权科室【${ownerDept}】全景档案与在账设备`}
                                 >
-                                  <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0 group-hover/dept:scale-110 transition-transform" />
-                                  <span className="truncate">{ownerDept}</span>
+                                  {ownerDept}
                                 </button>
 
                                 {!activeLoan && onBorrowEquipment && (
@@ -1082,45 +1091,43 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                                       e.stopPropagation();
                                       onBorrowEquipment(item);
                                     }}
-                                    className="opacity-80 hover:opacity-100 px-1.5 py-0.2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 rounded text-[10.5px] font-medium transition flex items-center gap-0.5 cursor-pointer shadow-2xs"
+                                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-[0.72rem] font-medium text-[var(--app-text-muted)] hover:text-[var(--app-accent)] transition inline-flex items-center gap-0.5 cursor-pointer"
                                     title="登记跨科室借出/调配"
                                   >
-                                    <ArrowRightLeft className="w-2.5 h-2.5 text-amber-600" />
+                                    <ArrowRightLeft className="w-3 h-3" />
                                     <span>借出</span>
                                   </button>
                                 )}
                               </div>
                             )}
 
-                            {/* 处于借用/借出状态时的醒目标识与‘剩余使用天数’倒计时标签 */}
+                            {/* 跨科借用状态卡片（柔和半透明玻璃质感） */}
                             {activeLoan && loanProgress ? (
                               <div
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onViewDetails(item);
                                 }}
-                                className={`p-2 rounded-md border text-xs flex flex-col gap-1.5 transition cursor-pointer ${
+                                className={`mt-1 p-2 rounded-xl border text-[0.74rem] flex flex-col gap-1 transition cursor-pointer ${
                                   loanProgress.isOverdue
-                                    ? 'bg-rose-50/95 border-rose-300 text-rose-950 hover:bg-rose-100/90 shadow-2xs'
+                                    ? 'bg-rose-500/[0.06] border-rose-500/25 text-rose-700 dark:text-rose-300'
                                     : loanProgress.colorTheme === 'approaching'
-                                    ? 'bg-amber-50/95 border-amber-300 text-amber-950 hover:bg-amber-100/90 shadow-2xs'
-                                    : 'bg-blue-50/70 border-blue-200 text-slate-800 hover:bg-blue-50'
+                                    ? 'bg-amber-500/[0.06] border-amber-500/25 text-amber-800 dark:text-amber-300'
+                                    : 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-text)]'
                                 }`}
                                 title={`【跨科借用中】\n借入科室: ${activeLoan.borrowingDepartment}\n经手人: ${activeLoan.borrowerName}\n借出时间: ${activeLoan.borrowTime}\n预计归还: ${activeLoan.expectedReturnTime}\n时效分析: ${loanProgress.countdownLabel}\n事由: ${activeLoan.borrowReason || '临床应急抢救支撑'}`}
                               >
-                                <div className="flex items-center justify-between gap-1 flex-wrap font-semibold">
-                                  <div className="flex items-center gap-1 truncate text-xs">
-                                    <ArrowRightLeft className={`w-3.5 h-3.5 shrink-0 ${loanProgress.isOverdue ? 'text-rose-600' : loanProgress.colorTheme === 'approaching' ? 'text-amber-700' : 'text-blue-600'}`} />
-                                    <span className="truncate">借至: <strong className={loanProgress.isOverdue ? 'text-rose-900 underline' : 'text-slate-900 underline'}>{activeLoan.borrowingDepartment}</strong></span>
+                                <div className="flex items-center justify-between gap-1.5 flex-wrap font-medium">
+                                  <div className="flex items-center gap-1 truncate">
+                                    <ArrowRightLeft className="w-3 h-3 shrink-0 opacity-75" />
+                                    <span className="truncate">借至 {activeLoan.borrowingDepartment}</span>
                                   </div>
-                                  
-                                  {/* ‘剩余使用天数’倒计时标签：过半黄色提醒、到期红色提醒 */}
-                                  <LoanCountdownBadge loan={activeLoan} variant="badge" className="font-bold shadow-2xs" />
+                                  <LoanCountdownBadge loan={activeLoan} variant="badge" className="font-semibold" />
                                 </div>
 
-                                <div className="flex items-center justify-between gap-1 text-[10.5px] text-slate-600 font-medium pt-1 border-t border-slate-200/80">
-                                  <span className="font-mono truncate text-slate-700">
-                                    预还: {activeLoan.expectedReturnTime ? activeLoan.expectedReturnTime.slice(5, 10) : '-'} (已用{loanProgress.rawPercent}%)
+                                <div className="flex items-center justify-between gap-1.5 text-[0.7rem] text-[var(--app-text-muted)] pt-1 border-t border-[var(--app-border-subtle)]">
+                                  <span className="font-mono tabular-nums truncate">
+                                    预还 {activeLoan.expectedReturnTime ? activeLoan.expectedReturnTime.slice(5, 10) : '-'} · {loanProgress.rawPercent}%
                                   </span>
                                   {onReturnEquipment && (
                                     <button
@@ -1129,7 +1136,7 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                                         e.stopPropagation();
                                         onReturnEquipment(item);
                                       }}
-                                      className="px-1.5 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10.5px] font-bold transition flex items-center gap-0.5 shadow-2xs cursor-pointer shrink-0"
+                                      className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold inline-flex items-center gap-0.5 cursor-pointer shrink-0"
                                       title="办理设备归还验收"
                                     >
                                       <RotateCcw className="w-2.5 h-2.5" />
@@ -1140,9 +1147,14 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                               </div>
                             ) : (
                               cols.location && (
-                                <div className="text-xs text-slate-700 flex items-center gap-1.5 flex-wrap font-medium">
+                                <div className="text-[0.74rem] text-[var(--app-text-muted)] flex items-center gap-1.5 flex-wrap">
                                   <span>{building || '1号楼 综合楼'}</span>
-                                  {floor && <span className="bg-slate-100 border border-slate-300 text-slate-800 rounded px-1.5 text-xs font-mono font-bold">{floor}F</span>}
+                                  {floor && (
+                                    <>
+                                      <span className="opacity-40">·</span>
+                                      <span className="font-mono tabular-nums">{floor}F</span>
+                                    </>
+                                  )}
                                 </div>
                               )
                             )}
@@ -1153,7 +1165,7 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   )}
                   {cols.usageLocation && (
                     <td className={cellPyClass}>
-                      <span className="text-xs text-slate-700 max-w-[170px] truncate block font-medium" title={item.usageLocation || item.location}>
+                      <span className="text-[0.78rem] text-[var(--app-text-secondary)] max-w-[170px] truncate block" title={item.usageLocation || item.location}>
                         {item.usageLocation || item.location || '-'}
                       </span>
                     </td>
@@ -1163,70 +1175,62 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   )}
                   {cols.manufactureDate && (
                     <td className={cellPyClass}>
-                      <div className="flex flex-col gap-1" title={vInfo.riskDescription}>
-                        <div className="flex items-center gap-1 font-mono text-xs">
-                          <span className="text-slate-900 font-bold">{item.manufactureDate || '-'}</span>
+                      <div className="flex flex-col gap-0.5" title={vInfo.riskDescription}>
+                        <div className="flex items-center gap-1.5 font-mono tabular-nums text-[0.78rem]">
+                          <span className="text-[var(--app-text)] font-medium">{item.manufactureDate || '-'}</span>
                           {item.productValidity ? (
-                            <span className="text-amber-800 text-xs font-semibold" title={`厂家设计寿命: ${item.productValidity}年`}>
-                              (标称{item.productValidity}年)
+                            <span className="text-[var(--app-text-muted)] text-[0.72rem]" title={`厂家设计寿命: ${item.productValidity}年`}>
+                              {item.productValidity}年
                             </span>
                           ) : null}
                         </div>
 
                         {vInfo.dualBadge ? (
-                          <div className="flex flex-col gap-1 w-fit">
-                            {/* 双重合规身份：明确展示“已超期”但“经整修与72h稳定性合格检测准用” */}
-                            <div className="flex items-center gap-1 flex-wrap">
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-l bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold shadow-2xs">
-                                <Hourglass className="w-3 h-3 text-amber-700 shrink-0" />
-                                <span>{vInfo.dualBadge.overdueText}</span>
-                              </span>
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-r bg-emerald-700 text-white text-[11px] font-bold shadow-2xs">
-                                <ShieldCheck className="w-3 h-3 text-emerald-200 shrink-0" />
+                          <div className="flex flex-col gap-0.5 w-fit">
+                            <div className="flex items-center gap-1.5 text-[0.72rem] font-medium flex-wrap">
+                              <span className="text-amber-700 dark:text-amber-400">{vInfo.dualBadge.overdueText}</span>
+                              <span className="text-[var(--app-border-strong)]">·</span>
+                              <span className="text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5">
+                                <ShieldCheck className="w-3 h-3 shrink-0" />
                                 <span>{vInfo.dualBadge.complianceText}</span>
                               </span>
                             </div>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] text-emerald-800 font-mono flex items-center gap-0.5">
-                                <FileCheck className="w-3 h-3 text-emerald-600 shrink-0" />
-                                <span>备案: {vInfo.dualBadge.filingNo}</span>
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                {onPrintQrLabel && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onPrintQrLabel(item);
-                                    }}
-                                    className="text-[10px] text-emerald-700 hover:text-emerald-900 font-bold hover:underline cursor-pointer flex items-center gap-0.5"
-                                    title="打印该超期设备的专属绿色特许准用合格标签贴"
-                                  >
-                                    <Printer className="w-2.5 h-2.5" />
-                                    <span>准用贴</span>
-                                  </button>
-                                )}
-                                {onOpenOverdueFiling && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onOpenOverdueFiling(item);
-                                    }}
-                                    className="text-[10px] text-blue-700 hover:text-blue-900 font-bold hover:underline cursor-pointer"
-                                    title="查看/更新超期设备特许准用备案凭证与稳定性测试报告"
-                                  >
-                                    查看备案
-                                  </button>
-                                )}
-                              </div>
+                            <div className="flex items-center gap-2 text-[0.7rem] text-[var(--app-text-muted)]">
+                              <span className="font-mono tabular-nums">备案 {vInfo.dualBadge.filingNo}</span>
+                              {onPrintQrLabel && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onPrintQrLabel(item);
+                                  }}
+                                  className="text-emerald-600 dark:text-emerald-400 hover:underline font-medium cursor-pointer inline-flex items-center gap-0.5"
+                                  title="打印该超期设备的专属绿色特许准用合格标签贴"
+                                >
+                                  <Printer className="w-2.5 h-2.5" />
+                                  <span>准用贴</span>
+                                </button>
+                              )}
+                              {onOpenOverdueFiling && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenOverdueFiling(item);
+                                  }}
+                                  className="text-[var(--app-accent)] hover:underline font-medium cursor-pointer"
+                                  title="查看/更新超期设备特许准用备案凭证与稳定性测试报告"
+                                >
+                                  备案
+                                </button>
+                              )}
                             </div>
                           </div>
                         ) : vInfo.riskLevel === 'high' ? (
-                          <div className="flex flex-col gap-1 w-fit">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 text-xs font-bold w-fit shadow-2xs">
-                              <Hourglass className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                              超龄服役: +{vInfo.yearsPast}年
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1 text-[0.74rem] font-medium text-amber-700 dark:text-amber-400">
+                              <span className="w-[5px] h-[5px] rounded-full bg-amber-500 shrink-0" />
+                              <span>超龄 +{vInfo.yearsPast}年</span>
                             </span>
                             {onOpenOverdueFiling && allowStatus && (
                               <button
@@ -1235,35 +1239,32 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                                   e.stopPropagation();
                                   onOpenOverdueFiling(item);
                                 }}
-                                className="text-[10.5px] text-emerald-700 hover:text-emerald-900 font-bold hover:underline flex items-center gap-1 cursor-pointer w-fit"
+                                className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-[0.72rem] text-[var(--app-accent)] hover:underline font-medium cursor-pointer transition-opacity"
                                 title="该设备已达到或超出设计使用寿命，点击发起整修与稳定性合格备案准用"
                               >
-                                <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
-                                <span>办理超期准用备案</span>
+                                办理备案
                               </button>
                             )}
                           </div>
                         ) : vInfo.riskLevel === 'medium' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50/80 text-amber-800 border border-amber-200 text-xs font-bold w-fit shadow-2xs">
-                            <Hourglass className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                            寿命临期: 剩{vInfo.daysRemaining}天
+                          <span className="inline-flex items-center gap-1 text-[0.74rem] font-medium text-amber-600 dark:text-amber-400">
+                            <span className="w-[5px] h-[5px] rounded-full bg-amber-400 shrink-0" />
+                            <span>临期 剩{vInfo.daysRemaining}天</span>
                           </span>
                         ) : vInfo.riskLevel === 'low' ? (
-                          <span className="inline-flex items-center gap-1 text-xs text-emerald-800 font-bold">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            服役期内 (正常)
+                          <span className="inline-flex items-center gap-1 text-[0.74rem] text-[var(--app-text-muted)]">
+                            <span className="w-[5px] h-[5px] rounded-full bg-emerald-500/80 shrink-0" />
+                            <span>服役正常</span>
                           </span>
                         ) : (
-                          <span className="text-xs text-slate-500 font-medium">
-                            未登记年限
-                          </span>
+                          <span className="text-[0.74rem] text-[var(--app-text-muted)]">未登记年限</span>
                         )}
                       </div>
                     </td>
                   )}
                   {cols.enableDate && (
                     <td className={cellPyClass}>
-                      <span className="font-mono text-xs text-slate-900 font-bold">
+                      <span className="font-mono tabular-nums text-[0.78rem] text-[var(--app-text-secondary)]">
                         {item.enableDate || '-'}
                       </span>
                     </td>
@@ -1272,15 +1273,29 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     <td className={cellPyClass}>
                       {(() => {
                         const calInfo = getEquipmentCalibrationInfo(item);
+                        const calToneClass = calInfo.statusLabel.includes('超期') || calInfo.statusLabel.includes('过期')
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : calInfo.statusLabel.includes('临期') || calInfo.statusLabel.includes('待检')
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : calInfo.statusLabel.includes('免检') || calInfo.statusLabel.includes('无需')
+                          ? 'text-[var(--app-text-muted)]'
+                          : 'text-emerald-700 dark:text-emerald-400';
+                        const calDotClass = calInfo.statusLabel.includes('超期') || calInfo.statusLabel.includes('过期')
+                          ? 'bg-rose-500'
+                          : calInfo.statusLabel.includes('临期') || calInfo.statusLabel.includes('待检')
+                          ? 'bg-amber-500'
+                          : calInfo.statusLabel.includes('免检') || calInfo.statusLabel.includes('无需')
+                          ? 'bg-slate-400/70'
+                          : 'bg-emerald-500';
                         return (
-                          <div className="flex flex-col gap-1 max-w-[210px]" title={calInfo.description}>
-                            <div className="flex items-center gap-1.5 whitespace-nowrap">
-                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-xs font-bold shrink-0 ${calInfo.badgeClass}`}>
-                                <Scale className="w-3.5 h-3.5 shrink-0" />
+                          <div className="flex flex-col gap-0.5 max-w-[215px]" title={calInfo.description}>
+                            <div className="flex items-center gap-2 whitespace-nowrap">
+                              <span className={`inline-flex items-center gap-1.5 text-[0.76rem] font-medium shrink-0 ${calToneClass}`}>
+                                <span className={`w-[5px] h-[5px] rounded-full shrink-0 ${calDotClass}`} />
                                 <span>{calInfo.statusLabel}</span>
                               </span>
                               {calInfo.isMandatory && calInfo.nextDate !== '-' && (
-                                <span className="text-xs font-mono font-bold text-slate-900 shrink-0" title={`下次强检定标到期日: ${calInfo.nextDate}`}>
+                                <span className="text-[0.75rem] font-mono tabular-nums text-[var(--app-text-secondary)] shrink-0" title={`下次强检定标到期日: ${calInfo.nextDate}`}>
                                   {calInfo.nextDate}
                                 </span>
                               )}
@@ -1292,16 +1307,13 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                                   e.stopPropagation();
                                   onViewAgencyTransactions?.(calInfo.agency, item);
                                 }}
-                                className="text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline hover:bg-blue-50/80 -mx-1 px-1 py-0.5 rounded transition truncate flex items-center gap-1 text-left cursor-pointer group/agency w-fit max-w-full"
+                                className="text-[0.73rem] text-[var(--app-text-muted)] hover:text-[var(--app-accent)] hover:underline transition truncate text-left cursor-pointer w-fit max-w-full"
                                 title={`点击查看与【${calInfo.agency}】的往来业务档案与设备明细`}
                               >
-                                <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0 group-hover/agency:scale-110 transition-transform" />
-                                <span className="truncate">{calInfo.agency}</span>
+                                {calInfo.agency}
                               </button>
                             ) : calInfo.agency && calInfo.agency !== '-' ? (
-                              <div className="text-xs font-semibold text-slate-600 truncate flex items-center gap-1">
-                                <span className="truncate">{calInfo.agency}</span>
-                              </div>
+                              <span className="text-[0.73rem] text-[var(--app-text-muted)] truncate">{calInfo.agency}</span>
                             ) : null}
                           </div>
                         );
@@ -1310,8 +1322,8 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   )}
                   {cols.purchasePrice && (
                     <td className={`${cellPyClass} text-right`}>
-                      <span className="text-slate-900 font-mono font-bold text-sm notranslate" translate="no">
-                        ￥{((item.purchasePrice || 85000)).toLocaleString()}
+                      <span className="text-[var(--app-text)] font-mono tabular-nums font-semibold text-[0.82rem] notranslate" translate="no">
+                        ¥{((item.purchasePrice || 85000)).toLocaleString()}
                       </span>
                     </td>
                   )}
@@ -1323,25 +1335,25 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     const budgetProfile = calculateEquipmentBudgetProfile(item);
                     return (
                       <td className={`${cellPyClass} min-w-[160px]`}>
-                        <div className="flex flex-col gap-1 whitespace-nowrap">
-                          <div className="flex items-center justify-between gap-1">
+                        <div className="flex flex-col gap-0.5 whitespace-nowrap">
+                          <div className="flex items-center justify-between gap-2">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onViewDetails(item, 'repairs');
                               }}
-                              className="font-bold text-slate-900 text-sm flex items-center gap-1 hover:text-blue-600 transition cursor-pointer text-left"
+                              className="font-medium text-[var(--app-text)] text-[0.8rem] font-mono tabular-nums hover:text-[var(--app-accent)] transition-colors cursor-pointer text-left"
                               title="点击穿透查看科室报修跟踪、外协协同进度及验收复核"
                             >
-                              <span>{count} 次维修</span>
+                              {count} 次
                             </button>
-                            <span className="font-mono text-xs text-amber-800 font-bold notranslate" translate="no">
-                              支出: ￥{cost.toLocaleString()}
+                            <span className="font-mono tabular-nums text-[0.76rem] text-[var(--app-text-secondary)] notranslate" translate="no">
+                              ¥{cost.toLocaleString()}
                             </span>
                           </div>
 
-                          {/* 外协协同进度与临床复核快捷通道 */}
+                          {/* 外协协同进度与临床复核快捷通道（无边框蓝字链接） */}
                           {(item.status === '故障待修' || count > 0) && (
                             <button
                               type="button"
@@ -1349,34 +1361,34 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                                 e.stopPropagation();
                                 onViewDetails(item, 'repairs');
                               }}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10.5px] font-bold shadow-2xs w-fit transition cursor-pointer"
+                              className={`inline-flex items-center gap-1 text-[0.72rem] font-medium hover:underline w-fit transition cursor-pointer ${
+                                item.status === '故障待修'
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-[var(--app-accent)]'
+                              }`}
                               title="点击即刻查询外协单位维保协同进度、阶段反馈与临床验收选项"
                             >
-                              <Building2 className="w-3 h-3 text-indigo-600 shrink-0" />
-                              <span>外协协同进度 · 验收复核</span>
-                              {item.status === '故障待修' && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />
-                              )}
+                              <span>外协协同 · 验收复核</span>
                             </button>
                           )}
 
-                          {/* 预算上限预警可视化标记 (触及上限 / 即将触及) */}
+                          {/* 预算上限预警（克制无框语义点） */}
                           {budgetProfile.warningLevel === 'exceeded' && (
                             <span
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 text-[10.5px] font-bold shadow-2xs w-fit"
+                              className="inline-flex items-center gap-1 text-[0.72rem] font-medium text-rose-600 dark:text-rose-400 w-fit"
                               title={`预算执行率 ${budgetProfile.budgetExecutionRate}%: 已触及原值40%维保预算上限(￥${budgetProfile.maintenanceBudgetCeiling.toLocaleString()})，累计维保￥${budgetProfile.totalMaintenanceCost.toLocaleString()}，折旧进度 ${budgetProfile.depreciationProgressRate}%`}
                             >
-                              <AlertOctagon className="w-3 h-3 text-rose-600 shrink-0" />
-                              <span>触及预算上限 ({budgetProfile.budgetExecutionRate}%)</span>
+                              <span className="w-[5px] h-[5px] rounded-full bg-rose-500 shrink-0" />
+                              <span>超预算 {budgetProfile.budgetExecutionRate}%</span>
                             </span>
                           )}
                           {budgetProfile.warningLevel === 'approaching' && (
                             <span
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-bold shadow-2xs w-fit"
+                              className="inline-flex items-center gap-1 text-[0.72rem] font-medium text-amber-700 dark:text-amber-400 w-fit"
                               title={`预算执行率 ${budgetProfile.budgetExecutionRate}%: 即将触及维保预算上限(已消耗￥${budgetProfile.totalMaintenanceCost.toLocaleString()}/上限￥${budgetProfile.maintenanceBudgetCeiling.toLocaleString()})，折旧进度 ${budgetProfile.depreciationProgressRate}%`}
                             >
-                              <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
-                              <span>即将触及上限 ({budgetProfile.budgetExecutionRate}%)</span>
+                              <span className="w-[5px] h-[5px] rounded-full bg-amber-500 shrink-0" />
+                              <span>近上限 {budgetProfile.budgetExecutionRate}%</span>
                             </span>
                           )}
                         </div>
@@ -1384,85 +1396,151 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     );
                   })()}
 
-                  {/* AI健康评估得分 */}
+                  {/* AI健康评估得分（Apple Health 风格纯数字与圆点，零多余边框与emoji） */}
                   {cols.healthScore && (() => {
                     const hInfo = getEquipmentHealthScore(item);
+                    const scoreDotColor =
+                      hInfo.score >= 85
+                        ? 'bg-emerald-500'
+                        : hInfo.score >= 70
+                        ? 'bg-amber-500'
+                        : 'bg-rose-500';
+                    const scoreTextColor =
+                      hInfo.score >= 85
+                        ? 'text-[var(--app-text)]'
+                        : hInfo.score >= 70
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-rose-600 dark:text-rose-400';
                     return (
                       <td className={`${cellPyClass} text-center`}>
-                        <div
+                        <button
+                          type="button"
                           className="inline-flex flex-col items-center gap-0.5 cursor-pointer group/score"
                           onClick={(e) => {
                             e.stopPropagation();
                             setHealthModalDevice(item);
                           }}
-                          title={`点击穿透查看“${item.name}”的AI健康得分 (${hInfo.score}分) 扣分归因明细`}
+                          title={`点击查看“${item.name}”的健康得分 (${hInfo.score}分) 扣分归因明细`}
                         >
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border inline-flex items-center gap-1 shadow-2xs group-hover/score:scale-105 active:scale-95 transition-all ${hInfo.badgeBg}`}>
-                            <Sparkles className="w-3 h-3 text-cyan-600 shrink-0" />
-                            <span>{hInfo.score}分</span>
-                            <span className="opacity-85 font-normal text-[10.5px]">({hInfo.label})</span>
+                          <span className={`inline-flex items-center gap-1.5 font-mono tabular-nums text-[0.84rem] font-semibold group-hover/score:text-[var(--app-accent)] transition-colors ${scoreTextColor}`}>
+                            <span className={`w-[6px] h-[6px] rounded-full shrink-0 ${scoreDotColor}`} />
+                            <span>{hInfo.score}</span>
+                            <span className="text-[0.7rem] font-sans font-normal text-[var(--app-text-muted)]">{hInfo.label}</span>
                           </span>
-                          <span className="text-[10px] text-blue-700 font-medium opacity-0 group-hover/score:opacity-100 transition-opacity whitespace-nowrap">
-                            🔍 扣分明细
+                          <span className="text-[0.68rem] text-[var(--app-accent)] opacity-0 group-hover/score:opacity-100 transition-opacity whitespace-nowrap">
+                            扣分明细
                           </span>
-                        </div>
+                        </button>
                       </td>
                     );
                   })()}
 
-                  {/* 保养节点与状态 */}
+                  {/* 保养节点与状态（层流机组展示初/中/高三级滤网倒计时） */}
                   {cols.maintenanceNode && (() => {
+                    const laminarSummary = getOverallLaminarFilterSummary(item);
+                    if (laminarSummary) {
+                      return (
+                        <td
+                          className={cellPyClass}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onViewDetails(item, 'laminar_filters');
+                          }}
+                        >
+                          <div className="flex flex-col gap-0.5 min-w-[175px]">
+                            <div className="flex items-center gap-1.5 flex-wrap font-mono tabular-nums text-[0.74rem]">
+                              {laminarSummary.stages.map((st, idx) => {
+                                const shortLabel = st.stage === 'coarse' ? '初G4' : st.stage === 'medium' ? '中F8' : '高HEPA';
+                                const dayLabel =
+                                  st.daysRemaining < 0
+                                    ? `超${Math.abs(st.daysRemaining)}d`
+                                    : st.daysRemaining === 0
+                                    ? '今日'
+                                    : `剩${st.daysRemaining}d`;
+                                return (
+                                  <React.Fragment key={st.stage}>
+                                    {idx > 0 && <span className="text-[var(--app-border-strong)]">·</span>}
+                                    <span
+                                      className={
+                                        st.status === 'overdue'
+                                          ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                                          : st.status === 'due_soon'
+                                          ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                                          : 'text-[var(--app-text-secondary)]'
+                                      }
+                                      title={`${st.stageLabel} (${st.gradeCode}): 下次到期 ${st.nextDueDate}`}
+                                    >
+                                      {shortLabel} {dayLabel}
+                                    </span>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[0.72rem] font-mono tabular-nums text-[var(--app-text-muted)]">
+                              <span>最近换网 {item.lastMaintenanceDate || '-'}</span>
+                              <span className="text-[var(--app-accent)] font-sans font-medium hover:underline">详情</span>
+                            </div>
+                          </div>
+                        </td>
+                      );
+                    }
+
                     const mNode = getEquipmentMaintenanceNode(item);
+                    const pmTone = mNode.statusTag.includes('超期') || mNode.statusTag.includes('逾期')
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : mNode.statusTag.includes('临期') || mNode.statusTag.includes('近期') || mNode.statusTag.includes('待')
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-emerald-700 dark:text-emerald-400';
                     return (
                       <td className={cellPyClass}>
-                        <div className="flex flex-col gap-1">
-                          <div className="flex items-center gap-1.5 font-mono text-xs">
-                            <span className="text-slate-900 font-bold">{mNode.nextDate}</span>
-                            <span className={`px-2 py-0.5 rounded text-xs font-bold border ${mNode.badgeClass}`}>
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex items-center gap-2 font-mono tabular-nums text-[0.78rem]">
+                            <span className="text-[var(--app-text)] font-medium">{mNode.nextDate}</span>
+                            <span className={`font-sans text-[0.72rem] font-medium ${pmTone}`}>
                               {mNode.statusTag}
                             </span>
                           </div>
-                          <span className="text-xs text-slate-600 font-mono font-medium">
-                            上次: {mNode.lastDate}
+                          <span className="text-[0.72rem] text-[var(--app-text-muted)] font-mono tabular-nums">
+                            上次 {mNode.lastDate}
                           </span>
                         </div>
                       </td>
                     );
                   })()}
 
-                  {/* 资产编号 (右侧资产追溯区) */}
+                  {/* 资产编号（无框等宽字体） */}
                   {cols.assetNo && (
                     <td className={cellPyClass}>
                       <div className="flex items-center gap-1 group/asset">
-                        <span className="font-mono font-bold text-slate-800 text-xs whitespace-nowrap bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200">
+                        <span className="font-mono tabular-nums text-[var(--app-text-secondary)] text-[0.76rem] whitespace-nowrap">
                           {item.assetNo || `ZC-2023-${item.id}`}
                         </span>
                         <button
                           type="button"
                           onClick={() => handleCopyText(item.assetNo || `ZC-2023-${item.id}`, `asset-${item.id}`)}
-                          className="opacity-0 group-hover/asset:opacity-100 text-slate-400 hover:text-blue-600 transition cursor-pointer p-0.5 rounded"
+                          className="opacity-0 group-hover/asset:opacity-100 text-[var(--app-text-muted)] hover:text-[var(--app-accent)] transition cursor-pointer p-0.5 rounded"
                           title="复制资产编号"
                         >
-                          {copiedId === `asset-${item.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          {copiedId === `asset-${item.id}` ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                         </button>
                       </div>
                     </td>
                   )}
 
-                  {/* 资产归属 (右侧资产追溯区) */}
+                  {/* 资产归属（无框静谧排版） */}
                   {cols.assetOwnership && (
                     <td className={cellPyClass}>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-100 whitespace-nowrap">
+                      <span className="text-[0.76rem] text-[var(--app-text-secondary)] whitespace-nowrap">
                         {item.assetOwnership || '医院自有'}
                       </span>
                     </td>
                   )}
 
-                  {/* code_id (右侧资产追溯区) */}
+                  {/* code_id（无框等宽字体） */}
                   {cols.codeId && (
                     <td className={cellPyClass}>
-                      <div className="flex items-center gap-1 group/code">
-                        <span className="font-mono text-slate-700 font-medium text-xs whitespace-nowrap bg-slate-100/80 px-1 py-0.5 rounded border border-slate-200">
+                      <div className="flex items-center gap-1.5 group/code">
+                        <span className="font-mono tabular-nums text-[var(--app-text-muted)] text-[0.75rem] whitespace-nowrap">
                           {item.codeId || `COD-${item.id}`}
                         </span>
                         {item.caoliaoUrl && (
@@ -1470,7 +1548,7 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                             href={item.caoliaoUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-emerald-600 hover:text-emerald-800 p-0.5 rounded transition"
+                            className="text-[var(--app-text-muted)] hover:text-[var(--app-accent)] p-0.5 rounded transition-colors"
                             title="打开草料在线活码页面"
                           >
                             <QrCode className="w-3.5 h-3.5" />
@@ -1479,10 +1557,10 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                         <button
                           type="button"
                           onClick={() => handleCopyText(item.codeId || `COD-${item.id}`, `code-${item.id}`)}
-                          className="opacity-0 group-hover/code:opacity-100 text-slate-400 hover:text-blue-600 transition cursor-pointer p-0.5 rounded"
+                          className="opacity-0 group-hover/code:opacity-100 text-[var(--app-text-muted)] hover:text-[var(--app-accent)] transition cursor-pointer p-0.5 rounded"
                           title="复制code_id"
                         >
-                          {copiedId === `code-${item.id}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          {copiedId === `code-${item.id}` ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                         </button>
                       </div>
                     </td>
@@ -1496,47 +1574,47 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
     </div>
       )}
 
-      {/* Floating Bulk Actions Bar */}
+      {/* Floating Bulk Actions Bar — Apple 深色磨砂悬浮 Dock */}
       {selectedIds.length > 0 && (
-        <div className="sticky bottom-3 mx-auto my-2 z-20 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl border border-slate-800 flex items-center gap-4 text-xs animate-in fade-in slide-in-from-bottom-2 duration-200">
-          <div className="flex items-center gap-2 pr-3 border-r border-slate-700">
-            <CheckSquare className="w-4 h-4 text-blue-400" />
-            <span>已选中 <strong className="text-blue-400 text-sm font-bold">{selectedIds.length}</strong> 台设备</span>
+        <div className="sticky bottom-3 mx-auto my-2 z-20 bg-[#1D1D1F]/92 backdrop-blur-xl text-white px-4 py-2 rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.28)] border border-white/12 flex items-center gap-3.5 text-[0.76rem] animate-in fade-in slide-in-from-bottom-2 duration-200">
+          <div className="flex items-center gap-2 pr-3 border-r border-white/12">
+            <CheckSquare className="w-3.5 h-3.5 text-[#2997FF]" />
+            <span className="text-white/85">已选 <strong className="text-white font-mono tabular-nums font-semibold">{selectedIds.length}</strong> 台</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {onBatchStatusChange && allowStatus && (
               <div className="flex items-center gap-1.5 flex-wrap">
                 {selectedIds.some(id => equipmentList.find(e => e.id === id)?.status === '故障待修') && (
                   <button
                     type="button"
                     onClick={() => onBatchStatusChange('正常运行')}
-                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white rounded font-bold cursor-pointer transition flex items-center gap-1 shadow-2xs"
+                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white rounded-lg font-medium cursor-pointer transition flex items-center gap-1"
                     title="将所选故障设备批量排除故障并恢复正常运行"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-200" />
-                    <span>一键修复所选故障设备</span>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>一键修复</span>
                   </button>
                 )}
-                <span className="text-slate-400">设置状态:</span>
+                <span className="text-white/45 px-1">状态:</span>
                 <button
                   type="button"
                   onClick={() => onBatchStatusChange('正常运行')}
-                  className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 rounded font-medium cursor-pointer transition"
+                  className="px-2.5 py-1 bg-white/10 hover:bg-white/18 text-white rounded-lg font-medium cursor-pointer transition"
                 >
-                  正常运行
+                  正常
                 </button>
                 <button
                   type="button"
                   onClick={() => onBatchStatusChange('维护保养中')}
-                  className="px-2 py-1 bg-amber-600 hover:bg-amber-500 rounded font-medium cursor-pointer transition"
+                  className="px-2.5 py-1 bg-white/10 hover:bg-white/18 text-amber-300 rounded-lg font-medium cursor-pointer transition"
                 >
                   维保中
                 </button>
                 <button
                   type="button"
                   onClick={() => onBatchStatusChange('停用/报废')}
-                  className="px-2 py-1 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded font-medium cursor-pointer transition"
+                  className="px-2.5 py-1 bg-white/10 hover:bg-white/18 text-white/75 rounded-lg font-medium cursor-pointer transition"
                 >
                   停用/报废
                 </button>
@@ -1554,10 +1632,10 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onOpenAiDimensionModal(firstSelected || equipmentList[0]);
                   }
                 }}
-                className="px-2.5 py-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                className="px-2.5 py-1 bg-[#0071E3] hover:bg-[#0077ED] text-white rounded-lg font-medium transition flex items-center gap-1 cursor-pointer active:scale-[0.98]"
               >
-                <Sparkles className="w-3.5 h-3.5 text-cyan-300 animate-pulse" />
-                <span>{selectedIds.length > 1 ? `多台群体 AI 研判 (${selectedIds.length}台)` : 'AI 辅助研判'}</span>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{selectedIds.length > 1 ? `AI 研判 (${selectedIds.length})` : 'AI 研判'}</span>
               </button>
             )}
 
@@ -1565,10 +1643,10 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               <button
                 type="button"
                 onClick={onBatchTransfer}
-                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-medium transition flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1 bg-white/10 hover:bg-white/18 text-white rounded-lg font-medium transition flex items-center gap-1 cursor-pointer"
               >
                 <Building2 className="w-3.5 h-3.5" />
-                科室调拨
+                <span>科室调拨</span>
               </button>
             )}
 
@@ -1576,10 +1654,10 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               <button
                 type="button"
                 onClick={() => onBatchQrPrint()}
-                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-medium transition flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1 bg-white/10 hover:bg-white/18 text-white rounded-lg font-medium transition flex items-center gap-1 cursor-pointer"
               >
                 <QrCode className="w-3.5 h-3.5" />
-                打印标签贴
+                <span>打印标签</span>
               </button>
             )}
 
@@ -1587,10 +1665,10 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               <button
                 type="button"
                 onClick={onBatchExport}
-                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-medium transition flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1 bg-white/10 hover:bg-white/18 text-white rounded-lg font-medium transition flex items-center gap-1 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                导出选中项
+                <span>导出</span>
               </button>
             )}
 
@@ -1598,10 +1676,10 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               <button
                 type="button"
                 onClick={onBatchDelete}
-                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded font-medium transition flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1 bg-rose-600/90 hover:bg-rose-500 text-white rounded-lg font-medium transition flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                批量删除
+                <span>删除</span>
               </button>
             )}
           </div>
@@ -1610,7 +1688,7 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
             <button
               type="button"
               onClick={onClearSelection}
-              className="ml-auto text-slate-400 hover:text-white transition p-1 cursor-pointer"
+              className="ml-auto text-white/50 hover:text-white transition p-1 cursor-pointer"
               title="取消选择"
             >
               <XSquare className="w-4 h-4" />
@@ -1619,11 +1697,11 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
         </div>
       )}
 
-      {/* Floating Context Menu triggered by Double Click or Right Click */}
+      {/* Floating Context Menu — macOS 风格毛玻璃右键菜单 */}
       {contextMenu && (
         <>
           <div
-            className="fixed inset-0 z-40 bg-slate-900/10 backdrop-blur-[1px]"
+            className="fixed inset-0 z-40"
             onClick={() => setContextMenu(null)}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -1632,18 +1710,18 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
           />
           <div
             style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
-            className="fixed z-50 w-52 bg-white/95 backdrop-blur-md rounded-xl shadow-2xl border border-slate-200 py-1.5 text-xs flex flex-col text-left animate-in fade-in zoom-in-95 duration-100"
+            className="fixed z-50 w-56 bg-[var(--app-surface)]/95 backdrop-blur-xl rounded-2xl shadow-[var(--app-shadow-float)] border border-[var(--app-border)] p-1.5 text-[0.78rem] flex flex-col text-left animate-in fade-in zoom-in-95 duration-100"
           >
-            <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/90 rounded-t-xl flex flex-col gap-0.5">
-              <span className="font-semibold text-slate-800 text-xs truncate">{contextMenu.item.name}</span>
-              <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-mono">
-                <span>ID: {contextMenu.item.id}</span>
-                <span>•</span>
-                <span className="text-blue-600 font-sans">{contextMenu.item.department}</span>
+            <div className="px-2.5 py-2 mb-1 border-b border-[var(--app-border-subtle)] flex flex-col gap-0.5">
+              <span className="font-semibold text-[var(--app-text)] text-[0.8rem] truncate">{contextMenu.item.name}</span>
+              <div className="flex items-center gap-1.5 text-[0.7rem] text-[var(--app-text-muted)] font-mono">
+                <span>{contextMenu.item.id}</span>
+                <span>·</span>
+                <span className="font-sans truncate">{contextMenu.item.department}</span>
               </div>
             </div>
 
-            <div className="py-1">
+            <div className="flex flex-col gap-0.5">
               {contextMenu.item.status === '故障待修' && allowStatus && (
                 <button
                   type="button"
@@ -1651,10 +1729,10 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onChangeStatusForDevice(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold flex items-center gap-2 transition cursor-pointer border-b border-emerald-100"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 font-semibold flex items-center gap-2 transition cursor-pointer"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>修复故障 · 恢复正常运行</span>
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>修复故障 · 恢复正常</span>
                 </button>
               )}
 
@@ -1664,14 +1742,12 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   onViewDetails(contextMenu.item, 'repairs');
                   setContextMenu(null);
                 }}
-                className="w-full text-left px-3 py-1.5 bg-gradient-to-r from-indigo-50/80 to-sky-50/80 hover:from-indigo-100 hover:to-sky-100 text-indigo-900 font-bold flex items-center gap-2 transition cursor-pointer border-b border-indigo-100/60"
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
               >
-                <Building2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                <span>科室报修跟踪 · 外协协同与验收</span>
+                <Building2 className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" />
+                <span className="truncate">报修跟踪与外协复核</span>
                 {contextMenu.item.status === '故障待修' && (
-                  <span className="ml-auto px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
-                    待复核
-                  </span>
+                  <span className="ml-auto text-[0.68rem] font-semibold text-rose-600 dark:text-rose-400">待复核</span>
                 )}
               </button>
 
@@ -1681,11 +1757,25 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   onViewDetails(contextMenu.item);
                   setContextMenu(null);
                 }}
-                className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-medium flex items-center gap-2 transition cursor-pointer"
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
               >
-                <Eye className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <Eye className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
                 <span>查看台账详情</span>
               </button>
+
+              {isNonMedicalSpecialEquipment(contextMenu.item) && onOpenLaminarScan && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenLaminarScan(contextMenu.item);
+                    setContextMenu(null);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <span>登记滤网更换 / 存证</span>
+                </button>
+              )}
 
               {allowRepair && (
                 <button
@@ -1694,9 +1784,9 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onAddRepairForDevice(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-amber-50 hover:text-amber-800 font-medium flex items-center gap-2 transition cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Wrench className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <Wrench className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
                   <span>登记维保工单</span>
                 </button>
               )}
@@ -1708,12 +1798,14 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onNavigateToInspection(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 text-indigo-700 hover:bg-indigo-50 font-medium flex items-center gap-2 transition cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Smartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <Smartphone className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
                   <span>移动巡检 · 现场核验</span>
                 </button>
               )}
+
+              <div className="border-t border-[var(--app-border-subtle)] my-1" />
 
               {onOpenAiDimensionModal && (
                 <button
@@ -1722,9 +1814,9 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onOpenAiDimensionModal(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 bg-gradient-to-r from-purple-50 to-indigo-50 hover:from-purple-100 hover:to-indigo-100 text-purple-900 font-bold flex items-center gap-2 transition cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-accent)] hover:bg-[var(--app-accent-soft)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
                   <span>AI 交互多维研判</span>
                 </button>
               )}
@@ -1735,17 +1827,10 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   onAiDiagnoseDevice(contextMenu.item);
                   setContextMenu(null);
                 }}
-                className={`w-full text-left px-3 py-1.5 font-medium flex items-center gap-2 transition cursor-pointer ${
-                  contextMenu.item.status === '故障待修'
-                    ? 'bg-cyan-50 text-cyan-800 font-semibold hover:bg-cyan-100'
-                    : 'text-slate-700 hover:bg-cyan-50 hover:text-cyan-800'
-                }`}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
               >
-                <Bot className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
-                <span>AI智能排查</span>
-                {contextMenu.item.status === '故障待修' && (
-                  <span className="ml-auto w-2 h-2 rounded-full bg-cyan-500 animate-ping" />
-                )}
+                <Bot className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
+                <span>AI 智能排查</span>
               </button>
 
               {onOpenTroubleshootModal && (
@@ -1755,17 +1840,17 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onOpenTroubleshootModal(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 bg-gradient-to-r from-sky-50 to-cyan-50 hover:from-sky-100 hover:to-cyan-100 text-sky-900 font-bold flex items-center gap-2 transition cursor-pointer border-t border-sky-100"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
-                  <span>Gemini 医工深度排障推演</span>
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" />
+                  <span>医工深度排障推演</span>
                   {contextMenu.item.status === '故障待修' && (
-                    <span className="ml-auto px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-bold">
-                      急修推演
-                    </span>
+                    <span className="ml-auto text-[0.68rem] font-semibold text-rose-600 dark:text-rose-400">急修</span>
                   )}
                 </button>
               )}
+
+              <div className="border-t border-[var(--app-border-subtle)] my-1" />
 
               <button
                 type="button"
@@ -1773,9 +1858,9 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                   if (onBatchQrPrint) onBatchQrPrint([contextMenu.item]);
                   setContextMenu(null);
                 }}
-                className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 font-medium flex items-center gap-2 transition cursor-pointer"
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
               >
-                <QrCode className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <QrCode className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
                 <span>打印资产二维码贴</span>
               </button>
 
@@ -1786,12 +1871,12 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onOpenOverdueFiling(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 text-emerald-800 hover:bg-emerald-50 font-medium flex items-center gap-2 transition cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span>超期整修与准用备案</span>
                   {contextMenu.item.overdueFiling?.filingStatus === 'ACTIVE' && (
-                    <span className="ml-auto text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-bold">已备案</span>
+                    <span className="ml-auto text-[0.68rem] text-emerald-600 dark:text-emerald-400 font-semibold">已备案</span>
                   )}
                 </button>
               )}
@@ -1803,9 +1888,9 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onPrintQrLabel(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 text-emerald-700 hover:bg-emerald-50 font-medium flex items-center gap-2 transition cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Printer className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <Printer className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span>打印特许准用专属标签</span>
                 </button>
               )}
@@ -1820,9 +1905,9 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     }
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-medium flex items-center gap-2 transition cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <Building2 className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
                   <span>计量单位往来档案</span>
                 </button>
               )}
@@ -1834,9 +1919,9 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onChangeStatusForDevice(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-100 font-medium flex items-center gap-2 transition cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                  <RefreshCw className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
                   <span>变更设备状态</span>
                 </button>
               )}
@@ -1848,26 +1933,25 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                     onEditDevice(contextMenu.item);
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-100 font-medium flex items-center gap-2 transition cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-[var(--app-text)] hover:bg-[var(--app-surface-subtle)] font-medium flex items-center gap-2 transition cursor-pointer"
                 >
-                  <Edit className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                  <Edit className="w-3.5 h-3.5 text-[var(--app-text-muted)] shrink-0" />
                   <span>编辑设备资料</span>
                 </button>
               )}
 
               {allowDelete && (
                 <>
-                  <div className="border-t border-slate-100 my-1" />
-
+                  <div className="border-t border-[var(--app-border-subtle)] my-1" />
                   <button
                     type="button"
                     onClick={() => {
                       onDeleteDevice(contextMenu.item.id);
                       setContextMenu(null);
                     }}
-                    className="w-full text-left px-3 py-1.5 text-rose-600 hover:bg-rose-50 font-medium flex items-center gap-2 transition cursor-pointer"
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 font-medium flex items-center gap-2 transition cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
                     <span>删除设备条目</span>
                   </button>
                 </>

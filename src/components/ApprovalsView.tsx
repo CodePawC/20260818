@@ -246,8 +246,8 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
   const stats = useMemo(() => {
     const baseList = (deptScopeFilter === 'dept_only' && userDept) ? deptSpecificApps : applications;
     const total = baseList.length;
-    const pendingReview = baseList.filter(a => a.status.startsWith('pending_')).length;
-    const criticalPending = baseList.filter(a => a.status.startsWith('pending_') && (a.urgency === 'critical' || a.urgency === 'high')).length;
+    const pendingReview = baseList.filter(a => String(a?.status || '').startsWith('pending_')).length;
+    const criticalPending = baseList.filter(a => String(a?.status || '').startsWith('pending_') && (a.urgency === 'critical' || a.urgency === 'high')).length;
     const approved = baseList.filter(a => a.status === 'approved' || a.status === 'archived').length;
     const rejected = baseList.filter(a => a.status === 'rejected').length;
     const mySubmissions = currentUser ? baseList.filter(a => a.applicantName === currentUser.name).length : 0;
@@ -273,23 +273,24 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
       }
 
       // 1. Tab 主分类层级
+      const appStatus = String(app?.status || '');
       if (activeTabFilter === 'pending_me') {
         if (userIsNurse && userDept) {
           // 护士长待办：处于科室初审(pending_dept)且属于本科室，或处于全流程中与本科室相关的待办
-          const isDeptPending = app.status === 'pending_dept' && (app.applicantDepartment === userDept || app.applicantDepartment?.includes(userDept));
-          const isGeneralPending = app.status.startsWith('pending_') && (app.applicantDepartment === userDept || app.applicantDepartment?.includes(userDept));
+          const isDeptPending = appStatus === 'pending_dept' && (app.applicantDepartment === userDept || app.applicantDepartment?.includes(userDept));
+          const isGeneralPending = appStatus.startsWith('pending_') && (app.applicantDepartment === userDept || app.applicantDepartment?.includes(userDept));
           if (!isDeptPending && !isGeneralPending) return false;
         } else {
-          if (!app.status.startsWith('pending_')) return false;
+          if (!appStatus.startsWith('pending_')) return false;
         }
       } else if (activeTabFilter === 'my_submitted') {
         if (currentUser && app.applicantName !== currentUser.name) return false;
       } else if (activeTabFilter === 'in_progress') {
-        if (!app.status.startsWith('pending_')) return false;
+        if (!appStatus.startsWith('pending_')) return false;
       } else if (activeTabFilter === 'approved') {
-        if (app.status !== 'approved' && app.status !== 'archived') return false;
+        if (appStatus !== 'approved' && appStatus !== 'archived') return false;
       } else if (activeTabFilter === 'rejected') {
-        if (app.status !== 'rejected') return false;
+        if (appStatus !== 'rejected') return false;
       }
 
       // 2. 类型过滤
@@ -789,7 +790,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
             <div className="w-full space-y-3">
               {paginatedApplications.map(app => {
                 const { currentStep, stepLabels, isRejected } = getApprovalStepStage(app.status);
-                const isPendingMe = app.status.startsWith('pending_');
+                const isPendingMe = String(app?.status || '').startsWith('pending_');
                 const estimatedAmount = app.estimatedBudget || app.partEstimatedCost;
 
                 return (
@@ -1689,7 +1690,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                               ✕ 终审驳回 · 暂缓采购/重新论证
                             </span>
                           )}
-                          {selectedAppDetail.status.startsWith('pending_') && (
+                          {String(selectedAppDetail?.status || '').startsWith('pending_') && (
                             <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold border border-amber-300 text-[11px]">
                               ⏳ 流转会签中 (待终审)
                             </span>
@@ -1787,7 +1788,7 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
             <div className="p-3.5 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
               
               {/* 如果单据尚未完结，显示在线审批签批交互框 */}
-              {selectedAppDetail.status.startsWith('pending_') ? (
+              {String(selectedAppDetail?.status || '').startsWith('pending_') ? (
                 <div className="flex-1 flex flex-col gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[10.5px] text-slate-400 font-medium">✨ AI 快速批注：</span>
