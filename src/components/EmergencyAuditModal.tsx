@@ -406,46 +406,37 @@ export const EmergencyAuditModal: React.FC<EmergencyAuditModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 md:p-5">
-      <div className="bg-white rounded-xl max-w-6xl w-full h-[92vh] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 flex flex-col border border-slate-200">
-        
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-xl h-[88vh]"
+        onClick={e => e.stopPropagation()}
+      >
         {/* 1. 顶部 Header */}
-        <div className="p-3.5 md:p-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white shadow-md shrink-0">
-              <QrCode className="w-5 h-5" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <QrCode className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-sm md:text-base text-white tracking-tight flex items-center gap-2">
-                  <span>应急储备库实物扫码盘点工作站</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-400/30">
-                    24H 动态账实核对
-                  </span>
-                </h3>
-              </div>
-              <p className="text-xs text-blue-200 mt-0.5">
-                支持手机/扫码枪连续扫码、PDA扫描枪直连、货位批量对账及差异异常标记
-              </p>
-            </div>
+            <h3 className="font-semibold text-[0.95rem] text-[var(--app-text)] tracking-[-0.015em] truncate">
+              应急储备库扫码盘点
+            </h3>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSoundEnabled(!soundEnabled)}
-              className={`p-2 rounded-md transition cursor-pointer text-xs flex items-center gap-1 ${
-                soundEnabled ? 'bg-white/20 text-white' : 'bg-white/5 text-slate-400'
-              }`}
+              className="apple-close-btn"
               title={soundEnabled ? '已开启扫码提示音' : '已静音'}
+              aria-label={soundEnabled ? '已开启扫码提示音' : '已静音'}
             >
-              {soundEnabled ? <Volume2 className="w-4 h-4 text-cyan-300" /> : <VolumeX className="w-4 h-4" />}
+              {soundEnabled ? <Volume2 className="w-4 h-4 text-[var(--app-accent)]" /> : <VolumeX className="w-4 h-4" />}
             </button>
 
             <button
               type="button"
               onClick={handleExportAuditReport}
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-md text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">导出盘点清册</span>
@@ -454,9 +445,10 @@ export const EmergencyAuditModal: React.FC<EmergencyAuditModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-md hover:bg-white/20 flex items-center justify-center text-white text-lg cursor-pointer transition"
+              className="apple-close-btn"
+              aria-label="关闭"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>

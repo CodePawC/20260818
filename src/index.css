@@ -1330,6 +1330,26 @@ html[data-theme="apple_light"] {
   --sidebar-active-icon: #0066CC;
   --sidebar-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   --sidebar-active-ring: rgba(0, 0, 0, 0.05);
+
+  /* Apple HIG Floating Window System */
+  --apple-modal-sm: 520px;
+  --apple-modal-md: 740px;
+  --apple-modal-lg: 980px;
+  --apple-modal-xl: 1180px;
+  --apple-drawer-sm: 520px;
+  --apple-drawer-lg: 860px;
+  --apple-sheet-radius: 20px;
+  --apple-popover-radius: 14px;
+  --apple-backdrop: rgba(15, 23, 42, 0.34);
+  --apple-sheet-bg: rgba(255, 255, 255, 0.94);
+  --apple-sheet-header: rgba(249, 249, 251, 0.88);
+  --apple-sheet-footer: rgba(249, 249, 251, 0.92);
+  --apple-sheet-border: rgba(60, 60, 67, 0.14);
+  --apple-sheet-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --apple-sheet-shadow: 0 28px 70px -16px rgba(15, 23, 42, 0.24), 0 8px 24px -6px rgba(15, 23, 42, 0.10), 0 0 0 1px rgba(60, 60, 67, 0.08);
+  --apple-toast-bg: rgba(255, 255, 255, 0.92);
+  --apple-toast-border: rgba(60, 60, 67, 0.14);
+  --apple-toast-shadow: 0 18px 42px -10px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 
 html[data-theme="apple_graphite"] {
@@ -1367,6 +1387,18 @@ html[data-theme="apple_graphite"] {
   --sidebar-active-icon: #2997FF;
   --sidebar-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
   --sidebar-active-ring: rgba(255, 255, 255, 0.09);
+
+  /* Apple HIG Floating Window System (Graphite Dark) */
+  --apple-backdrop: rgba(0, 0, 0, 0.58);
+  --apple-sheet-bg: rgba(34, 34, 38, 0.94);
+  --apple-sheet-header: rgba(28, 28, 30, 0.90);
+  --apple-sheet-footer: rgba(28, 28, 30, 0.92);
+  --apple-sheet-border: rgba(255, 255, 255, 0.14);
+  --apple-sheet-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  --apple-sheet-shadow: 0 32px 80px -16px rgba(0, 0, 0, 0.68), 0 8px 24px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.10);
+  --apple-toast-bg: rgba(40, 40, 44, 0.92);
+  --apple-toast-border: rgba(255, 255, 255, 0.15);
+  --apple-toast-shadow: 0 20px 48px rgba(0, 0, 0, 0.52);
 }
 
 html[data-theme="nordic_slate"] {
@@ -1404,6 +1436,18 @@ html[data-theme="nordic_slate"] {
   --sidebar-active-icon: #60A5FA;
   --sidebar-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   --sidebar-active-ring: rgba(255, 255, 255, 0.10);
+
+  /* Apple HIG Floating Window System (Nordic Slate) */
+  --apple-backdrop: rgba(15, 23, 42, 0.38);
+  --apple-sheet-bg: rgba(255, 255, 255, 0.95);
+  --apple-sheet-header: rgba(248, 250, 252, 0.90);
+  --apple-sheet-footer: rgba(248, 250, 252, 0.92);
+  --apple-sheet-border: rgba(148, 163, 184, 0.28);
+  --apple-sheet-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --apple-sheet-shadow: 0 28px 68px -16px rgba(15, 23, 42, 0.22), 0 6px 20px rgba(15, 23, 42, 0.08);
+  --apple-toast-bg: rgba(255, 255, 255, 0.93);
+  --apple-toast-border: rgba(148, 163, 184, 0.30);
+  --apple-toast-shadow: 0 16px 36px rgba(15, 23, 42, 0.16);
 }
 
 html[data-theme="warm_titanium"] {
@@ -1441,6 +1485,18 @@ html[data-theme="warm_titanium"] {
   --sidebar-active-icon: #0F766E;
   --sidebar-active-shadow: 0 1px 2px rgba(28, 25, 23, 0.06);
   --sidebar-active-ring: rgba(68, 64, 60, 0.08);
+
+  /* Apple HIG Floating Window System (Warm Titanium) */
+  --apple-backdrop: rgba(28, 25, 23, 0.36);
+  --apple-sheet-bg: rgba(255, 255, 255, 0.95);
+  --apple-sheet-header: rgba(247, 245, 240, 0.90);
+  --apple-sheet-footer: rgba(247, 245, 240, 0.92);
+  --apple-sheet-border: rgba(68, 64, 60, 0.14);
+  --apple-sheet-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --apple-sheet-shadow: 0 28px 68px -16px rgba(28, 25, 23, 0.22), 0 6px 20px rgba(28, 25, 23, 0.08);
+  --apple-toast-bg: rgba(255, 255, 255, 0.93);
+  --apple-toast-border: rgba(68, 64, 60, 0.15);
+  --apple-toast-shadow: 0 16px 36px rgba(28, 25, 23, 0.14);
 }
 
 /* 全局画布与 Apple 精工细节统一 */
@@ -1771,6 +1827,658 @@ main.app-main-viewport .overflow-x-auto {
 main.app-main-viewport img:not(.no-responsive-img) {
   max-width: 100%;
 }
+
+/* ==================== 全站悬浮窗统一尺寸规范与 Apple HIG 视觉体系 ==================== */
+@keyframes appleWindowEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.982);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes appleDrawerEnter {
+  0% {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes appleToastEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 1. 显式 Apple 悬浮窗标准组件类（临床极速流 / UDI / 召回雷达 / 通知抽屉 / 提醒浮窗 / 日程弹窗等） */
+.apple-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background-color: var(--apple-backdrop);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+}
+
+.apple-modal-panel {
+  position: relative;
+  width: 100%;
+  max-height: min(88vh, 880px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--apple-sheet-radius);
+  background-color: var(--apple-sheet-bg);
+  color: var(--app-text);
+  border: 1px solid var(--apple-sheet-border);
+  box-shadow: var(--apple-sheet-shadow), var(--apple-sheet-highlight);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  animation: appleWindowEnter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.apple-modal-sm {
+  max-width: var(--apple-modal-sm);
+}
+.apple-modal-md {
+  max-width: var(--apple-modal-md);
+}
+.apple-modal-lg {
+  max-width: var(--apple-modal-lg);
+}
+.apple-modal-xl {
+  max-width: var(--apple-modal-xl);
+}
+
+.apple-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.375rem;
+  background-color: var(--apple-sheet-header);
+  border-bottom: 1px solid var(--app-border);
+  flex-shrink: 0;
+}
+
+.apple-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1.375rem;
+  background-color: var(--apple-sheet-footer);
+  border-top: 1px solid var(--app-border);
+  flex-shrink: 0;
+}
+
+.apple-close-btn {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--app-text-muted);
+  background-color: var(--app-surface-subtle);
+  border: 1px solid var(--app-border);
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.apple-close-btn:hover {
+  background-color: var(--app-surface-hover);
+  color: var(--app-text);
+}
+
+.apple-close-btn:active {
+  transform: scale(0.94);
+}
+
+/* 侧边悬浮抽屉（桌面端保留 12px 呼吸边距 + 20px 苹果圆角，呈现 macOS Sheet 质感） */
+.apple-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: flex-end;
+  background-color: var(--apple-backdrop);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+}
+
+.apple-drawer-sheet {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--apple-sheet-bg);
+  color: var(--app-text);
+  border-left: 1px solid var(--apple-sheet-border);
+  box-shadow: var(--apple-sheet-shadow), var(--apple-sheet-highlight);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  animation: appleDrawerEnter 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.apple-drawer-sm {
+  max-width: var(--apple-drawer-sm);
+}
+
+.apple-drawer-lg {
+  max-width: var(--apple-drawer-lg);
+}
+
+@media (min-width: 640px) {
+  .apple-drawer-backdrop {
+    padding: 0.75rem;
+  }
+  .apple-drawer-sheet {
+    height: 100%;
+    border-radius: var(--apple-sheet-radius);
+    border: 1px solid var(--apple-sheet-border);
+  }
+}
+
+/* 顶部/底部苹果毛玻璃悬浮提示卡片与通知条 */
+.apple-floating-toast {
+  background-color: var(--apple-toast-bg);
+  color: var(--app-text);
+  border: 1px solid var(--apple-toast-border);
+  border-radius: var(--apple-popover-radius);
+  box-shadow: var(--apple-toast-shadow), var(--apple-sheet-highlight);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  animation: appleToastEnter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 2. 全站既有 190+ 悬浮弹窗自动 Apple 视觉、头部风格与四档尺寸全面统一（非破坏性，严格保护 A4 打印、主色按钮对比度与全屏灯箱） */
+.fixed.inset-0:is(
+  [class*="bg-slate-900/"],
+  [class*="bg-slate-950/"],
+  [class*="bg-black/"],
+  [class*="bg-gray-900/"],
+  [class*="bg-zinc-900/"]
+):not(.select-none):not(.cursor-default) {
+  background-color: var(--apple-backdrop);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+}
+
+/* 统一全站居中模态窗面板为苹果毛玻璃 Sheet：20px 圆角 + 主题联动表面 + 细描边 + 柔影 + 88vh 上限 */
+.fixed.inset-0:not(.justify-end):not(.select-none):not(.cursor-default) > div:not(.fixed):not(.max-w-none):not(.apple-modal-panel):not(.doc-sheet):not(.a4-print-page):is(
+  .bg-white,
+  .bg-slate-50,
+  .bg-slate-100,
+  .bg-slate-900,
+  .bg-slate-950,
+  .bg-gray-50,
+  [class*="bg-[var(--app-surface)]"]
+) {
+  border-radius: var(--apple-sheet-radius);
+  background-color: var(--apple-sheet-bg);
+  color: var(--app-text);
+  border: 1px solid var(--apple-sheet-border);
+  box-shadow: var(--apple-sheet-shadow), var(--apple-sheet-highlight);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  max-height: min(88vh, 880px);
+  animation: appleWindowEnter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 四档宽度精确归一化：S(520px) / M(740px) / L(980px) / XL(1180px)，含任意宽屏弹窗收敛 */
+.fixed.inset-0:not(.justify-end):not(.select-none) > div:not(.fixed):not(.max-w-none):not(.apple-modal-panel):is(.max-w-sm, .max-w-md, .max-w-lg) {
+  max-width: var(--apple-modal-sm);
+}
+
+.fixed.inset-0:not(.justify-end):not(.select-none) > div:not(.fixed):not(.max-w-none):not(.apple-modal-panel):is(.max-w-xl, .max-w-2xl) {
+  max-width: var(--apple-modal-md);
+}
+
+.fixed.inset-0:not(.justify-end):not(.select-none) > div:not(.fixed):not(.max-w-none):not(.apple-modal-panel):is(.max-w-3xl, .max-w-4xl) {
+  max-width: var(--apple-modal-lg);
+}
+
+.fixed.inset-0:not(.justify-end):not(.select-none) > div:not(.fixed):not(.max-w-none):not(.apple-modal-panel):is(.max-w-5xl, .max-w-6xl, .max-w-7xl, [class*="max-w-[9"], [class*="max-w-[1"], [class*="w-[9"]) {
+  max-width: var(--apple-modal-xl);
+}
+
+/* 3. 统一全站悬浮窗头部风格：将所有深色/彩色/渐变头部与浅色头部收敛为一致的 Apple 磨砂浅顶栏（四套主题自动适配） */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none):not(.cursor-default) > div:not(.fixed):not(.max-w-none):not(.doc-sheet):not(.a4-print-page)) > :is(div, header):first-child:not(.apple-modal-header):is(
+  .bg-slate-50,
+  .bg-slate-50\/95,
+  .bg-slate-50\/80,
+  .bg-slate-50\/90,
+  .bg-white,
+  .bg-gray-50
+) {
+  background-color: var(--apple-sheet-header);
+  border-bottom: 1px solid var(--app-border);
+  box-shadow: none;
+}
+
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none):not(.cursor-default) > div:not(.fixed):not(.max-w-none):not(.doc-sheet):not(.a4-print-page)) > :is(div, header):first-child:not(.apple-modal-header):is(
+  [class*="bg-slate-9"],
+  [class*="bg-slate-8"],
+  [class*="bg-gray-9"],
+  [class*="bg-gradient-to-"],
+  [class*="bg-linear-to-"],
+  [class*="bg-blue-6"],
+  [class*="bg-blue-7"],
+  [class*="bg-blue-8"],
+  [class*="bg-blue-9"],
+  [class*="bg-indigo-6"],
+  [class*="bg-indigo-7"],
+  [class*="bg-indigo-8"],
+  [class*="bg-indigo-9"],
+  [class*="bg-emerald-6"],
+  [class*="bg-emerald-7"],
+  [class*="bg-teal-6"],
+  [class*="bg-teal-7"],
+  [class*="bg-rose-6"],
+  [class*="bg-rose-7"],
+  [class*="bg-red-6"],
+  [class*="bg-red-7"],
+  [class*="bg-amber-5"],
+  [class*="bg-amber-6"],
+  [class*="bg-orange-6"],
+  [class*="bg-purple-6"],
+  [class*="bg-purple-7"],
+  [class*="bg-violet-6"],
+  [class*="bg-violet-7"],
+  [class*="bg-cyan-6"],
+  [class*="bg-cyan-7"]
+) {
+  background-image: none;
+  background-color: var(--apple-sheet-header);
+  color: var(--app-text);
+  border-bottom: 1px solid var(--app-border);
+  box-shadow: none;
+}
+
+/* 隐藏旧版彩色头部内的斜切光影装饰块 */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child [class*="skew-x-"] {
+  display: none;
+}
+
+/* 归一化头部内的主标题、副文字与强对比文字（保护彩底实心按钮、实心图标块与实心状态标签） */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white :is(h1, h2, h3, h4) {
+  color: var(--app-text);
+}
+
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white .text-white:not(button):not(button *):not([class*="bg-blue-6"]):not([class*="bg-indigo-6"]):not([class*="bg-emerald-6"]):not([class*="bg-emerald-5"]):not([class*="bg-teal-6"]):not([class*="bg-amber-5"]):not([class*="bg-amber-6"]):not([class*="bg-rose-5"]):not([class*="bg-rose-6"]):not([class*="bg-red-6"]):not([class*="bg-sky-6"]):not([class*="bg-purple-6"]):not([class*="bg-gradient-to-"]):not([class*="bg-linear-to-"]):not([class*="bg-gradient-to-"] *):not([class*="bg-linear-to-"] *):not([class*="bg-blue-6"] *):not([class*="bg-emerald-6"] *):not([class*="bg-amber-5"] *):not([class*="bg-rose-5"] *) {
+  color: var(--app-text);
+}
+
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white :is(
+  p,
+  .text-slate-300,
+  .text-slate-400,
+  .text-blue-100,
+  .text-blue-200,
+  .text-indigo-100,
+  .text-indigo-200,
+  .text-emerald-100,
+  .text-emerald-200,
+  .text-teal-100,
+  .text-amber-100,
+  .text-rose-100,
+  [class*="text-white/"]
+):not(button):not(button *) {
+  color: var(--app-text-muted);
+}
+
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white :is(strong, .text-slate-200, .text-amber-300):not(button):not(button *) {
+  color: var(--app-text);
+}
+
+/* 归一化头部内的半透明暗底图标方块 -> Apple 柔色图标块 */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white div:is(
+  [class*="bg-white/"],
+  [class*="bg-blue-500/"],
+  [class*="bg-blue-600/"],
+  [class*="bg-indigo-500/"],
+  [class*="bg-indigo-600/"],
+  [class*="bg-teal-500/"],
+  [class*="bg-cyan-500/"],
+  [class*="bg-emerald-500/"],
+  [class*="bg-amber-500/"],
+  [class*="bg-rose-500/"],
+  [class*="bg-purple-500/"]
+):not(:has(button)):not(:has(h1, h2, h3, h4)) {
+  background-color: var(--app-accent-soft);
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
+  box-shadow: none;
+}
+
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white div:is(
+  [class*="bg-white/"],
+  [class*="bg-blue-500/"],
+  [class*="bg-blue-600/"],
+  [class*="bg-indigo-500/"],
+  [class*="bg-indigo-600/"],
+  [class*="bg-teal-500/"],
+  [class*="bg-cyan-500/"],
+  [class*="bg-emerald-500/"],
+  [class*="bg-amber-500/"],
+  [class*="bg-rose-500/"],
+  [class*="bg-purple-500/"]
+):not(:has(button)):not(:has(h1, h2, h3, h4)) svg {
+  color: var(--app-accent);
+}
+
+/* 归一化头部内的暗底半透明标签 -> Apple 极简细边标签（保留实心警示标签的彩色高亮） */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white span:is(
+  [class*="bg-white/"],
+  [class*="bg-slate-8"],
+  [class*="bg-teal-9"],
+  [class*="bg-blue-500/"],
+  [class*="bg-indigo-500/"],
+  [class*="bg-cyan-500/"],
+  [class*="bg-emerald-500/"],
+  [class*="bg-amber-500/"],
+  [class*="bg-rose-500/"]
+) {
+  background-color: var(--app-surface-subtle);
+  color: var(--app-text-secondary);
+  border-color: var(--app-border);
+}
+
+/* 归一化头部内的暗底分段切换轨 */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white div:is([class*="bg-black/"], [class*="bg-slate-800"]):has(button) {
+  background-color: var(--app-surface-subtle);
+  border-color: var(--app-border);
+}
+
+/* 归一化头部内的次级幽灵按钮与关闭按钮（保护实心彩底主按钮与纯白高亮选中项） */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white button:not(
+  [class*="bg-blue-6"],
+  [class*="bg-blue-5"],
+  [class*="bg-indigo-6"],
+  [class*="bg-emerald-6"],
+  [class*="bg-teal-6"],
+  [class*="bg-amber-5"],
+  [class*="bg-amber-6"],
+  [class*="bg-rose-6"],
+  [class*="bg-red-6"],
+  [class*="bg-sky-6"],
+  [class*="bg-purple-6"],
+  [class*="bg-cyan-6"],
+  [class*="bg-gradient-to-"],
+  [class*="bg-linear-to-"],
+  .bg-white
+) {
+  color: var(--app-text-secondary);
+  background-color: var(--app-surface-subtle);
+  border-color: var(--app-border);
+}
+
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child:not(.apple-modal-header).text-white button:not(
+  [class*="bg-blue-6"],
+  [class*="bg-blue-5"],
+  [class*="bg-indigo-6"],
+  [class*="bg-emerald-6"],
+  [class*="bg-teal-6"],
+  [class*="bg-amber-5"],
+  [class*="bg-amber-6"],
+  [class*="bg-rose-6"],
+  [class*="bg-red-6"],
+  [class*="bg-sky-6"],
+  [class*="bg-purple-6"],
+  [class*="bg-cyan-6"],
+  [class*="bg-gradient-to-"],
+  [class*="bg-linear-to-"],
+  .bg-white
+):hover {
+  color: var(--app-text);
+  background-color: var(--app-surface-hover);
+}
+
+/* 显式锁定头部内彩底实心按钮的高对比白字，防止被继承规则覆盖 */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child button:is(
+  [class*="bg-blue-6"],
+  [class*="bg-indigo-6"],
+  [class*="bg-emerald-6"],
+  [class*="bg-teal-6"],
+  [class*="bg-amber-6"],
+  [class*="bg-rose-6"],
+  [class*="bg-red-6"],
+  [class*="bg-sky-6"],
+  [class*="bg-purple-6"],
+  [class*="bg-gradient-to-"],
+  [class*="bg-linear-to-"]
+) {
+  color: #ffffff;
+}
+
+/* 统一全部悬浮窗头部最右侧关闭图标按钮为苹果圆形关闭键 */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child button:last-child:not(.apple-close-btn):not(:has(span)):has(svg) {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--app-surface-subtle);
+  color: var(--app-text-muted);
+  border: 1px solid var(--app-border);
+  flex-shrink: 0;
+}
+
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, header):first-child button:last-child:not(.apple-close-btn):not(:has(span)):has(svg):hover {
+  background-color: var(--app-surface-hover);
+  color: var(--app-text);
+}
+
+/* 统一全站悬浮窗底部栏底色与分割线 */
+:is(.apple-modal-panel, .apple-drawer-sheet, .fixed.inset-0:not(.select-none) > div:not(.fixed):not(.max-w-none)) > :is(div, footer):last-child.border-t:not(.apple-modal-footer) {
+  background-color: var(--apple-sheet-footer);
+  border-top-color: var(--app-border);
+}
+
+/* 统一既有右侧抽屉（flex justify-end）在桌面端具备苹果浮层圆角与统一宽度 */
+@media (min-width: 640px) {
+  .fixed.inset-0.justify-end:not(.apple-drawer-backdrop) {
+    padding: 0.75rem;
+  }
+  .fixed.inset-0.justify-end:not(.apple-drawer-backdrop) > div:not(.fixed) {
+    border-radius: var(--apple-sheet-radius);
+    background-color: var(--apple-sheet-bg);
+    border: 1px solid var(--apple-sheet-border);
+    box-shadow: var(--apple-sheet-shadow), var(--apple-sheet-highlight);
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    animation: appleDrawerEnter 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .fixed.inset-0.justify-end:not(.apple-drawer-backdrop) > div:is(.max-w-md, .max-w-lg, .max-w-xl) {
+    max-width: var(--apple-drawer-sm);
+  }
+  .fixed.inset-0.justify-end:not(.apple-drawer-backdrop) > div:is(.max-w-2xl, .max-w-3xl, .max-w-4xl) {
+    max-width: var(--apple-drawer-lg);
+  }
+}
+
+/* 统一悬浮 Toast 通知条圆角、最大宽度与毛玻璃质感 */
+:is(.fixed.top-4.right-4, .fixed.top-5.right-5, .fixed.top-16.right-5, .fixed.bottom-5.right-5, .fixed.bottom-6.right-6):not(.apple-floating-toast):not(button) {
+  border-radius: var(--apple-popover-radius);
+  box-shadow: var(--apple-toast-shadow);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  max-width: min(calc(100vw - 2rem), 420px);
+}
+
+/* 打印模式下彻底解除悬浮窗尺寸、圆角、毛玻璃与阴影限制，确保 A4 单据 100% 原始保真 */
+@media print {
+  .apple-modal-backdrop,
+  .apple-drawer-backdrop,
+  .fixed.inset-0 {
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 0 !important;
+  }
+  .apple-modal-panel,
+  .apple-drawer-sheet,
+  .fixed.inset-0 > div {
+    max-width: none !important;
+    max-height: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+   实时指挥大屏（.wallboard-root）专属 7 级字体字号规范与跨分辨率统一体系
+   设计基准：1920×1080 逻辑画布，通过容器等比自适应缩放无缝覆盖 1366P / 1080P / 2K / 4K
+   1. 彻底隔离工作台 html[data-font-scale] 与 media query 的 rem 波动
+   2. 统一大屏所有子面板的字体族（覆盖全局 h1~h4 --font-display 与 .font-sans 强制声明）
+   3. 将零散硬编码像素字号收拢为 7 级清晰阶梯：10 / 11 / 12 / 14 / 16 / 18 / KPI(19~24)+顶栏配置
+   ============================================================================ */
+
+.wallboard-root {
+  font-size: 12px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* 1. 字体族全屏统一：所有面板标题、正文、按钮严格跟随大屏配置的 --wb-font-sans */
+.wallboard-root,
+.wallboard-root :is(h1, h2, h3, h4, h5, p, span, div, strong, em, label, button, th, td),
+.wallboard-root .font-sans {
+  font-family: var(--wb-font-sans, var(--font-sans)) !important;
+}
+
+/* 等宽指标数字与时间轴统一使用 --wb-font-mono + tabular-nums 防跳动 */
+.wallboard-root :is(.font-mono, code, kbd, samp) {
+  font-family: var(--wb-font-mono, var(--font-mono)) !important;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 2. 彻底免疫工作台 Tailwind rem 字号偏移（严格锁定 1920×1080 逻辑像素基准） */
+.wallboard-root .text-xs:not(svg):not(text):not(tspan) {
+  font-size: 12px !important;
+  line-height: 1.35;
+}
+.wallboard-root .text-sm:not(svg):not(text):not(tspan) {
+  font-size: 14px !important;
+  line-height: 1.35;
+}
+.wallboard-root .text-base:not(svg):not(text):not(tspan) {
+  font-size: 16px !important;
+  line-height: 1.4;
+}
+
+/* 3. 大屏分级标准字号阶梯（覆盖全局 rem 规则，排除 SVG 内部刻度文字，保留微标与正文清晰对比） */
+
+/* 微标 / 分母 / 紧凑徽标与楼层热力格（9.5px） */
+.wallboard-root :is(
+  [class*="text-[8px]"],
+  [class*="text-[8.5px]"],
+  [class*="text-[9px]"],
+  [class*="text-[9.5px]"],
+  .text-2xs
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value) {
+  font-size: 9.5px !important;
+  line-height: 1.2;
+}
+
+/* 辅助标签 / 单位 / 紧凑副说明（10.5px） */
+.wallboard-root :is(
+  [class*="text-[10px]"],
+  [class*="text-[10.5px]"]
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value) {
+  font-size: 10.5px !important;
+  line-height: 1.28;
+}
+
+/* 正文说明 / 图例 / 紧凑读数（11.5px） */
+.wallboard-root :is(
+  [class*="text-[11px]"],
+  [class*="text-[11.5px]"]
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value) {
+  font-size: 11.5px !important;
+  line-height: 1.32;
+}
+
+/* 内嵌子区标题 / 顶栏日期与公告正文（12.5px，明确低于 14px 一级面板标题） */
+.wallboard-root :is(
+  [class*="text-[12px]"],
+  [class*="text-[12.5px]"],
+  [class*="text-[13px]"]
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value) {
+  font-size: 12.5px !important;
+  line-height: 1.32;
+}
+
+/* 一级面板主标题与紧凑重点数值（统一 14px，不再误伤内嵌 12px 子标题 h2） */
+.wallboard-root :is(
+  [class*="text-[13.5px]"],
+  [class*="text-[14px]"],
+  [class*="text-[14.5px]"]
+):not(svg):not(text):not(tspan):not(.recharts-text):not(.recharts-cartesian-axis-tick-value) {
+  font-size: 14px !important;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+/* 值班主值姓名 / 次级重点数据（16px） */
+.wallboard-root :is([class*="text-[15px]"], [class*="text-[16px]"]):not(svg):not(text):not(tspan) {
+  font-size: 16px !important;
+  line-height: 1.15;
+}
+
+/* 遥测仪表大数值 / 气站与AI核心评分（统一 18px） */
+.wallboard-root :is(
+  [class*="text-[17px]"],
+  [class*="text-[17.5px]"],
+  [class*="text-[18px]"],
+  [class*="text-[18.5px]"]
+):not(svg):not(text):not(tspan) {
+  font-size: 18px !important;
+  line-height: 1.05;
+}
+
+/* 三甲核心指标 KPI（19px 紧凑 / 21px 标准 / 24px 醒目，由配置中心直控） */
+.wallboard-root [class*="text-[19px]"]:not(svg):not(text):not(tspan) {
+  font-size: 19px !important;
+  line-height: 1;
+}
+.wallboard-root [class*="text-[21px]"]:not(svg):not(text):not(tspan) {
+  font-size: 21px !important;
+  line-height: 1;
+}
+.wallboard-root [class*="text-[24px]"]:not(svg):not(text):not(tspan) {
+  font-size: 24px !important;
+  line-height: 1;
+}
+
 
 
 

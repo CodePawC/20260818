@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DepartmentIndexedSelect } from '../common/DepartmentIndexedSelect';
 import {
   Search,
   Plus,
@@ -284,6 +285,14 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => onNavigateToTab('hyperbaric_chamber')}
+              className="px-3 py-1.5 text-xs font-medium text-[var(--app-text-secondary)] hover:text-[var(--app-text)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-hover)] border border-[var(--app-border)] rounded-lg transition cursor-pointer whitespace-nowrap flex items-center gap-1"
+            >
+              <span>医用氧舱维护</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={handleExportCsv}
               className="px-3 py-1.5 text-xs font-medium text-[var(--app-text)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] border border-[var(--app-border)] rounded-lg transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
             >
@@ -385,16 +394,15 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
               />
             </div>
 
-            <select
+            <DepartmentIndexedSelect
               value={deptFilter}
-              onChange={e => { setDeptFilter(e.target.value); setCurrentPage(1); }}
-              className="px-2.5 py-1.5 text-xs bg-[var(--app-surface-subtle)] border border-[var(--app-border)] rounded-lg text-[var(--app-text)] cursor-pointer"
-            >
-              <option value="all">全部所属科室</option>
-              {availableDepts.map(d => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
+              onChange={(val) => { setDeptFilter(val); setCurrentPage(1); }}
+              options={availableDepts}
+              allValue="all"
+              allLabel="全部所属科室"
+              ariaLabel="按所属科室筛选非医资产"
+              className="max-w-[180px]"
+            />
 
             <select
               value={statusFilter}

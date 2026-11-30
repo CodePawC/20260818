@@ -23,6 +23,7 @@ import {
 } from './closedLoopTableTypes';
 import { ClosedLoopRepairTask } from '../../types/closedLoopRepairTypes';
 import { AuthUser } from '../../types';
+import { DepartmentIndexedSelect } from '../common/DepartmentIndexedSelect';
 
 interface ClosedLoopFilterBarProps {
   searchKeyword: string;
@@ -153,19 +154,15 @@ export const ClosedLoopFilterBar: React.FC<ClosedLoopFilterBarProps> = ({
           </div>
 
           {/* Department Filter */}
-          <div className="relative">
-            <select
-              value={selectedDept}
-              onChange={(e) => onDeptChange(e.target.value)}
-              className="text-xs pl-2.5 pr-7 py-1.5 bg-slate-50 border border-slate-200 rounded-md text-slate-700 font-medium focus:outline-hidden focus:ring-1 focus:ring-blue-500 cursor-pointer appearance-none"
-            >
-              <option value="all">全部使用科室</option>
-              {departmentOptions.map(dept => (
-                <option key={dept} value={dept}>{dept}</option>
-              ))}
-            </select>
-            <ChevronDown className="w-3 h-3 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-          </div>
+          <DepartmentIndexedSelect
+            value={selectedDept}
+            onChange={onDeptChange}
+            options={departmentOptions}
+            allValue="all"
+            allLabel="全部使用科室"
+            ariaLabel="按使用科室筛选"
+            className="max-w-[175px]"
+          />
 
           {/* Urgency Filter */}
           <div className="relative">

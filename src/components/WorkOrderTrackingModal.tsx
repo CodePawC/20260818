@@ -253,51 +253,55 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
   const isP2 = workOrder.priority === 'P2_URGENT';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 my-auto">
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-lg"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Modal Top Header */}
-        <div className="p-4.5 bg-slate-900 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600/30 border border-indigo-500/40 text-indigo-400 flex items-center justify-center font-bold shrink-0">
-              <Layers className="w-5 h-5" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <Layers className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-bold">工单状态流转实时追踪看板</h3>
-                <span className="px-2 py-0.5 rounded text-2xs font-mono font-bold bg-indigo-500/30 text-indigo-200 border border-indigo-500/40">
-                  {workOrder.id}
-                </span>
-                <span className={`px-2 py-0.5 rounded text-2xs font-bold ${
-                  isP1 ? 'bg-rose-500 text-white animate-pulse' :
-                  isP2 ? 'bg-amber-500 text-white' : 'bg-blue-600 text-white'
-                }`}>
-                  {workOrder.priority === 'P1_CRITICAL' ? 'P1 特急生命支持' :
-                   workOrder.priority === 'P2_URGENT' ? 'P2 紧急' :
-                   workOrder.priority === 'P3_STANDARD' ? 'P3 常规' : 'P4 计划'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                实时追踪医工抢修全生命周期流转进度，减少临床交互中的不确定性
-              </p>
+            <div className="min-w-0 flex items-center gap-2 flex-wrap">
+              <h3 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+                工单状态追踪
+              </h3>
+              <span className="text-xs font-mono text-[var(--app-text-muted)]">
+                {workOrder.id}
+              </span>
+              <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                isP1 ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/25' :
+                isP2 ? 'bg-amber-500/12 text-amber-700 dark:text-amber-400 border border-amber-500/25' :
+                'bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)]'
+              }`}>
+                {workOrder.priority === 'P1_CRITICAL' ? 'P1 特急生命支持' :
+                 workOrder.priority === 'P2_URGENT' ? 'P2 紧急' :
+                 workOrder.priority === 'P3_STANDARD' ? 'P3 常规' : 'P4 计划'}
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {onPrint && (
               <button
+                type="button"
                 onClick={() => onPrint(workOrder)}
-                className="px-2.5 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition flex items-center gap-1 cursor-pointer border border-slate-700"
+                className="px-2.5 py-1.5 text-xs font-medium text-[var(--app-text)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] rounded-lg transition flex items-center gap-1 cursor-pointer border border-[var(--app-border)]"
                 title="打印纸质工单"
               >
-                <Printer className="w-3.5 h-3.5" />
+                <Printer className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />
                 <span className="hidden sm:inline">打印存根</span>
               </button>
             )}
             <button
+              type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+              className="apple-close-btn"
+              aria-label="关闭"
             >
-              <X className="w-4.5 h-4.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>

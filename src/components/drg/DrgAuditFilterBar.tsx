@@ -1,6 +1,7 @@
 import React from 'react';
 import { DrgAuditFilterState } from '../../types/drgTypes';
 import { Search, Filter, RefreshCw, Calculator, FileSpreadsheet, Layers, Cpu } from 'lucide-react';
+import { DepartmentIndexedSelect } from '../common/DepartmentIndexedSelect';
 
 interface DrgAuditFilterBarProps {
   filter: DrgAuditFilterState;
@@ -65,16 +66,15 @@ export const DrgAuditFilterBar: React.FC<DrgAuditFilterBarProps> = ({
 
         {/* 科室筛选 (若受限于本科室则锁定) */}
         {!isRestrictedDept && (
-          <select
+          <DepartmentIndexedSelect
             value={filter.department}
-            onChange={(e) => onFilterChange({ ...filter, department: e.target.value })}
-            className="text-xs py-1.5 px-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
-          >
-            <option value="all">全院所有临床科室</option>
-            {departmentOptions.map(dept => (
-              <option key={dept} value={dept}>{dept}</option>
-            ))}
-          </select>
+            onChange={(val) => onFilterChange({ ...filter, department: val })}
+            options={departmentOptions}
+            allValue="all"
+            allLabel="全院所有临床科室"
+            ariaLabel="按临床科室筛选DRG稽核"
+            className="max-w-[185px]"
+          />
         )}
 
         {/* 钩稽状态 */}

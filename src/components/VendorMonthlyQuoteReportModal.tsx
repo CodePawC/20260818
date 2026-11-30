@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   X, Printer, Download, FileSpreadsheet, Building2, TrendingDown, 
   Coins, FileText, CheckCircle2, AlertCircle, Filter, Search, 
@@ -473,18 +474,18 @@ export const VendorMonthlyQuoteReportModal: React.FC<VendorMonthlyQuoteReportMod
             </div>
 
             {/* 科室 */}
-            <div className="flex items-center space-x-1 bg-slate-50 border border-slate-200 rounded-md px-2 py-1">
-              <span className="text-slate-400 shrink-0">科室:</span>
-              <select
+            <div className="flex items-center space-x-1">
+              <span className="text-slate-400 shrink-0 text-xs">科室:</span>
+              <DepartmentIndexedSelect
                 value={selectedDept}
-                onChange={(e) => setSelectedDept(e.target.value)}
-                className="w-full bg-transparent border-none text-slate-700 focus:outline-hidden text-xs truncate"
-              >
-                <option value="ALL">全部科室 ({deptOptions.length})</option>
-                {deptOptions.map(d => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
+                onChange={setSelectedDept}
+                options={deptOptions}
+                allValue="ALL"
+                allLabel={`全部科室 (${deptOptions.length})`}
+                size="xs"
+                ariaLabel="按科室筛选外协报价报表"
+                className="flex-1 min-w-0 max-w-[180px]"
+              />
             </div>
 
             {/* 业务状态 */}

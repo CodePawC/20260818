@@ -530,21 +530,24 @@ export const DutyRosterPrintExportModal: React.FC<DutyRosterPrintExportModalProp
   const printedAtStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-      <div className="bg-[var(--app-surface)] border border-[var(--app-border)] rounded-2xl w-full max-w-6xl h-[90vh] shadow-2xl flex flex-col overflow-hidden">
+    <div
+      className="apple-modal-backdrop"
+      onClick={onClose}
+    >
+      <div
+        className="apple-modal-panel apple-modal-xl h-[88vh]"
+        onClick={e => e.stopPropagation()}
+      >
         {/* 顶部固定操作条 */}
-        <div className="px-5 py-3.5 border-b border-[var(--app-border)] shrink-0 flex flex-wrap items-center justify-between gap-3">
+        <div className="apple-modal-header flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-[var(--app-surface-subtle)] border border-[var(--app-border-subtle)] flex items-center justify-center text-[var(--app-accent)] shrink-0">
               <Printer className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-[var(--app-text)]">
-                排班表打印与 PDF / 法定假期导出中心
+                排班表打印与导出
               </h3>
-              <p className="text-xs text-[var(--app-text-muted)]">
-                支持 A4 横版/竖版直接打印、高清晰度 PDF 下载，内置 2025–2027 中国国家法定节假日与调休补班日历
-              </p>
             </div>
           </div>
 

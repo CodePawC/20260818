@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   ShieldAlert, 
   AlertTriangle, 
@@ -65,8 +66,12 @@ export const AdverseEventReportingView: React.FC<AdverseEventReportingViewProps>
   // 核心数据集
   const [events, setEvents] = useState<AdverseEventRecord[]>(() => loadStoredAdverseEvents());
 
-  // 从后端API获取最新不良事件列表
+  // 从后端API获取最新不良事件列表，并监听实时大屏 AI 感知生成事件
   useEffect(() => {
+    const syncFromLocal = () => setEvents(loadStoredAdverseEvents());
+    window.addEventListener('medtech_adverse_events_updated_v1', syncFromLocal);
+    window.addEventListener('storage', syncFromLocal);
+
     fetch('/api/adverse-events')
       .then(res => res.json())
       .then(json => {
@@ -76,6 +81,11 @@ export const AdverseEventReportingView: React.FC<AdverseEventReportingViewProps>
         }
       })
       .catch(() => {});
+
+    return () => {
+      window.removeEventListener('medtech_adverse_events_updated_v1', syncFromLocal);
+      window.removeEventListener('storage', syncFromLocal);
+    };
   }, []);
 
   // 选中的模态框
@@ -350,16 +360,15 @@ export const AdverseEventReportingView: React.FC<AdverseEventReportingViewProps>
                 <option value="closed">已结案归档</option>
               </select>
 
-              <select
+              <DepartmentIndexedSelect
                 value={departmentFilter}
-                onChange={(e) => setDepartmentFilter(e.target.value)}
-                className="p-1.5 bg-slate-50 border border-slate-200 rounded text-xs"
-              >
-                <option value="all">全部发生科室</option>
-                {uniqueDepartments.map(d => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
+                onChange={setDepartmentFilter}
+                options={uniqueDepartments}
+                allValue="all"
+                allLabel="全部发生科室"
+                ariaLabel="按发生科室筛选不良事件"
+                className="max-w-[170px]"
+              />
 
               <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
                 <input

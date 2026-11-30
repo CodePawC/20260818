@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { MedicalEquipment, PartnerOrganization, AuthUser } from '../types';
 import { 
   X, 
@@ -1061,16 +1062,16 @@ export const MonthlyFinanceReportModal: React.FC<MonthlyFinanceReportModalProps>
                 <div className="flex items-center gap-2 flex-wrap">
                   <div className="flex items-center gap-1">
                     <span className="text-slate-500">使用科室:</span>
-                    <select
+                    <DepartmentIndexedSelect
                       value={recordDeptFilter}
-                      onChange={(e) => setRecordDeptFilter(e.target.value)}
-                      className="bg-slate-50 border border-slate-200 rounded px-2 py-1 text-xs text-slate-800"
-                    >
-                      <option value="ALL">全部科室 ({reportData.departmentCount})</option>
-                      {availableDepts.map(d => (
-                        <option key={d} value={d}>{d}</option>
-                      ))}
-                    </select>
+                      onChange={setRecordDeptFilter}
+                      options={availableDepts}
+                      allValue="ALL"
+                      allLabel={`全部科室 (${reportData.departmentCount})`}
+                      size="xs"
+                      ariaLabel="按使用科室筛选月度财务明细"
+                      className="max-w-[175px]"
+                    />
                   </div>
 
                   <div className="flex items-center gap-1">

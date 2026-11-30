@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { MedicalEquipment } from '../types';
 import { 
   EquipmentFinancialProfile, 
@@ -457,16 +458,15 @@ export const RoiAnalyticsView: React.FC<RoiAnalyticsViewProps> = ({
                   </div>
 
                   {/* 科室筛选 */}
-                  <select
+                  <DepartmentIndexedSelect
                     value={selectedDept}
-                    onChange={(e) => setSelectedDept(e.target.value)}
-                    className="text-xs py-1.5 px-2 bg-slate-50 border border-slate-200 rounded-md text-slate-700 focus:outline-hidden cursor-pointer"
-                  >
-                    <option value="all">所有科室 (全部)</option>
-                    {departments.map(d => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                    onChange={setSelectedDept}
+                    options={departments}
+                    allValue="all"
+                    allLabel="所有科室 (全部)"
+                    ariaLabel="按科室筛选效益分析"
+                    className="max-w-[175px]"
+                  />
 
                   {/* 投资体量筛选 */}
                   <select

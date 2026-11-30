@@ -9451,8 +9451,31 @@
     "status": "故障待修",
     "manager": "孙志强",
     "purchasePrice": 50000,
-    "repairCount": 1,
+    "repairCount": 2,
     "repairRecords": [
+      {
+        "id": "REP-CL-89920080",
+        "equipmentId": "9824",
+        "equipmentName": "麻醉机",
+        "equipmentSn": "AMX16280105WA",
+        "faultDate": "2026-11-29 15:42:29",
+        "repairType": "草料二维码扫码报修",
+        "faultDescription": "【草料单号 L12303】漏气 (填报人: 董娜 电话: 13563306036)",
+        "technician": "董娜 (手机: 13563306036)",
+        "cost": 0,
+        "partsReplaced": "待检",
+        "resolution": "草料二维码实时同步建单 (工单号: WO-CL-L12303)，等待医工派工响应。",
+        "status": "处理中",
+        "department": "麻醉手术科",
+        "reporterName": "董娜",
+        "reporterPhone": "13563306036",
+        "codeId": "133382514",
+        "recordNo": "L12303",
+        "photoUrl": "https://ncstatic.clewm.net/rsrc/2026/1129/15/6472d88efd9843518318141ddafbedca.jpg",
+        "source": "caoliao",
+        "workOrderId": "WO-CL-L12303",
+        "downtimeHours": 0.1
+      },
       {
         "id": "REP-CL-64306176",
         "equipmentId": "9824",
@@ -9489,7 +9512,8 @@
     "caoliaoDirectory": "呼吸、麻醉和急救器械",
     "caoliaoTemplateName": "医疗设备",
     "caoliaoStatus": "正常",
-    "registrationNo": "国械注准20153541167"
+    "registrationNo": "国械注准20153541167",
+    "lastFaultReason": "漏气"
   },
   {
     "id": "10502",
@@ -30326,11 +30350,35 @@
     "building": "1号楼 综合楼",
     "floor": "8",
     "nursePhone": "7991103",
-    "status": "正常运行",
+    "status": "故障待修",
     "manager": "孙志强",
     "purchasePrice": 50000,
-    "repairCount": 0,
-    "repairRecords": [],
+    "repairCount": 1,
+    "repairRecords": [
+      {
+        "id": "REP-CL-89894310",
+        "equipmentId": "10186",
+        "equipmentName": "高频电外科能量平台(电刀)",
+        "equipmentSn": "F6D75594AX",
+        "faultDate": "2026-11-28 20:33:24",
+        "repairType": "草料二维码扫码报修",
+        "faultDescription": "【草料单号 L12299】故障测试。 (填报人: 崔伟 电话: 15865997717)",
+        "technician": "崔伟 (手机: 15865997717)",
+        "cost": 0,
+        "partsReplaced": "待检",
+        "resolution": "草料二维码实时同步建单 (工单号: WO-CL-L12299)，等待医工派工响应。",
+        "status": "处理中",
+        "department": "麻醉手术科",
+        "reporterName": "崔伟",
+        "reporterPhone": "15865997717",
+        "codeId": "133382884",
+        "recordNo": "L12299",
+        "photoUrl": "https://ncstatic.clewm.net/rsrc/2026/1128/20/7ca5500a824e42aa965337f6d2383720.jpg",
+        "source": "caoliao",
+        "workOrderId": "WO-CL-L12299",
+        "downtimeHours": 0.1
+      }
+    ],
     "statusLogs": [],
     "assetNo": "ZC-2023-10186",
     "assetOwnership": "医院自有",
@@ -30344,7 +30392,8 @@
     "caoliaoDirectory": "有源手术器械",
     "caoliaoTemplateName": "医疗设备",
     "caoliaoStatus": "正常",
-    "registrationNo": "国械注进20153253597"
+    "registrationNo": "国械注进20153253597",
+    "lastFaultReason": "故障测试。"
   },
   {
     "id": "10195",

@@ -250,32 +250,28 @@ export const CreateWorkOrderModal: React.FC<CreateWorkOrderModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[92vh]">
-        
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-lg"
+        onClick={e => e.stopPropagation()}
+      >
         {/* 顶部标题栏 */}
-        <div className="px-5 py-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-900 text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 flex items-center justify-center font-bold shrink-0 shadow-xs">
-              <Wrench className="w-5 h-5 text-indigo-400" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <Wrench className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-bold tracking-tight">发起标准化医工派工工单</h3>
-                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                  闭环派工池
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 mt-0.5">
-                支持从现有报修单 (RepairRecord / 草料扫码报修) 一键自动导入设备与故障信息，快速派单
-              </p>
-            </div>
+            <h3 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+              发起医工派工工单
+            </h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white transition cursor-pointer"
+            className="apple-close-btn"
+            aria-label="关闭"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 

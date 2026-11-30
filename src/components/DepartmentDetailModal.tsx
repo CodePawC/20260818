@@ -366,45 +366,44 @@ export const DepartmentDetailModal: React.FC<DepartmentDetailModalProps> = ({
   if (!isOpen || (!departmentName && !departmentType)) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-5xl overflow-hidden border border-slate-200 flex flex-col max-h-[92vh] animate-in fade-in zoom-in-95 duration-150">
-        
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-xl"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Modal Header */}
-        <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-blue-600/30 border border-blue-400/40 rounded-lg text-blue-300">
-              <Building2 className="w-6 h-6" />
+        <div className="apple-modal-header flex-wrap gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <Building2 className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs px-2 py-0.5 rounded bg-blue-500/20 text-blue-200 border border-blue-400/30 font-medium">
-                  {effectiveTier === 'equipment_dept'
-                    ? '第二级 · 归口管理层'
-                    : effectiveTier === 'clinical_dept'
-                    ? '第三级 · 临床执行层'
-                    : '第一级 · 决策管理层'}
+                <h2 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+                  {effectiveDeptName}
+                </h2>
+                <span className="text-xs font-mono text-[var(--app-text-muted)]">
+                  {deptInfo.matchedDept?.code || (effectiveTier === 'equipment_dept' ? 'DEP-MEDENG' : 'DEP-CLINICAL')}
                 </span>
-                <span className="text-xs px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 font-medium">
-                  三级综合医院评审标准规范
+                <span className="text-xs text-[var(--app-text-muted)]">
+                  · {effectiveTier === 'equipment_dept'
+                    ? '归口管理层'
+                    : effectiveTier === 'clinical_dept'
+                    ? '临床执行层'
+                    : '决策管理层'}
                 </span>
               </div>
-              <h2 className="text-xl font-bold text-white mt-1 flex items-center gap-2">
-                <span>{effectiveDeptName}</span>
-                <span className="text-xs font-mono font-normal text-slate-400">
-                  [{deptInfo.matchedDept?.code || (effectiveTier === 'equipment_dept' ? 'DEP-MEDENG' : 'DEP-CLINICAL')}]
-                </span>
-              </h2>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onFilterByDepartment?.(deptInfo.department);
               }}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+              className="px-3 py-1.5 bg-[var(--app-accent-solid)] hover:bg-[var(--app-accent-hover)] text-white rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
               title="在台账主列表中仅显示此科室的在账设备"
             >
               <Filter className="w-3.5 h-3.5" />
@@ -413,18 +412,19 @@ export const DepartmentDetailModal: React.FC<DepartmentDetailModalProps> = ({
             <button
               type="button"
               onClick={handleExportDeptCsv}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text)] border border-[var(--app-border)] rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
               title="导出本科室全部设备清单 CSV"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />
               <span>导出台账</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer"
+              className="apple-close-btn"
+              aria-label="关闭"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>

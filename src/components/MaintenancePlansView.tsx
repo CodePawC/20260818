@@ -4,6 +4,7 @@ import {
   AuthUser,
   LaminarFilterStageKey
 } from '../types';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   Calendar, 
   Wrench, 
@@ -418,16 +419,15 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
         <div className="flex flex-wrap items-center gap-2 flex-1">
           {/* Department Filter */}
           <div className="flex items-center gap-1">
-            <select
+            <DepartmentIndexedSelect
               value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value)}
-              className="px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-            >
-              <option value="">全部临床科室</option>
-              {departmentsList.map(dept => (
-                <option key={dept} value={dept}>{dept}</option>
-              ))}
-            </select>
+              onChange={setDeptFilter}
+              options={departmentsList}
+              allValue=""
+              allLabel="全部临床科室"
+              ariaLabel="按临床科室筛选计划"
+              className="max-w-[175px]"
+            />
             {userDept && isNurse && (
               <button
                 type="button"

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { EquipmentFilterState, SortField, SortOrder, ColumnVisibility, NmpaCategoryMasterItem, AuthUser, EquipmentViewMode, EquipmentQuickFilterKey } from '../types';
 import { DEPARTMENTS, CATEGORIES } from '../mockData';
 import { NMPA_22_MAIN_CATEGORIES } from '../utils/nmpaCategoryData';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   Search, 
   RotateCcw, 
@@ -619,21 +620,15 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
 
           return (
             <div className="flex items-center gap-1.5 shrink-0">
-              <select
+              <DepartmentIndexedSelect
                 value={filterState.department}
-                onChange={(e) => handleChange('department', e.target.value === '全部科室' ? '' : e.target.value)}
-                className={`px-2.5 py-1 border rounded-lg text-[0.76rem] font-medium cursor-pointer transition ${
-                  filterState.department
-                    ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
-                    : 'bg-[var(--app-surface-subtle)] border-[var(--app-border)] hover:border-[var(--app-border-strong)] text-[var(--app-text)]'
-                }`}
-              >
-                {departmentsList.map((dept) => (
-                  <option key={dept} value={dept === '全部科室' ? '' : dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => handleChange('department', val === '全部科室' ? '' : val)}
+                options={departmentsList}
+                allValue=""
+                allLabel="全部科室"
+                ariaLabel="按使用科室筛选"
+                className="max-w-[160px]"
+              />
 
               {filterState.department && (
                 <button

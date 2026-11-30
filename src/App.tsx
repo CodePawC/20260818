@@ -41,7 +41,11 @@ import type { RepairAlertData } from './components/RepairAlertPopupModal';
 import type { RepairReportDetailData } from './components/RepairReportDetailModal';
 import { DEFAULT_BIOMEDICAL_ENGINEERS, buildVendorOrderFromWorkOrder, upsertVendorCollaborationOrder } from './utils/dispatchData';
 import { EngineeringWorkOrder, OutsourcedDispatchMeta } from './types/dispatchTypes';
-import { INITIAL_EMERGENCY_EQUIPMENT } from './utils/emergencyReserveData';
+import {
+  INITIAL_EMERGENCY_EQUIPMENT,
+  syncEquipmentBorrowToEmergencyLoans,
+  syncEquipmentReturnToEmergencyLoans,
+} from './utils/emergencyReserveData';
 import { ApprovalApplication } from './types/approvalTypes';
 import { INITIAL_APPROVAL_APPLICATIONS } from './utils/approvalMockData';
 import { HospitalProjectRecord } from './types/hospitalProjectLedgerTypes';
@@ -155,6 +159,7 @@ const EquipmentDigitalTwinSandbox = lazyNamed(() => import('./components/smart_m
 const NonMedicalLedgerView = lazyNamed(() => import('./components/regulatory_special/NonMedicalLedgerView'), 'NonMedicalLedgerView');
 const LaminarManagementView = lazyNamed(() => import('./components/regulatory_special/LaminarManagementView'), 'LaminarManagementView');
 const SpecialEquipmentView = lazyNamed(() => import('./components/regulatory_special/SpecialEquipmentView'), 'SpecialEquipmentView');
+const HyperbaricChamberView = lazyNamed(() => import('./components/regulatory_special/HyperbaricChamberView'), 'HyperbaricChamberView');
 const RadiationSafetyView = lazyNamed(() => import('./components/regulatory_special/RadiationSafetyView'), 'RadiationSafetyView');
 const AiTroubleshootModal = lazyNamed(() => import('./components/smart_management/AiTroubleshootModal'), 'AiTroubleshootModal');
 const UserManualView = lazyNamed(() => import('./components/UserManualView'), 'UserManualView');
@@ -176,6 +181,7 @@ const HealthScoreDetailModal = lazyNamed(() => import('./components/HealthScoreD
 const MetrologyCertificateViewModal = lazyNamed(() => import('./components/metrology/MetrologyCertificateViewModal'), 'MetrologyCertificateViewModal');
 const HospitalOfficialReportModal = lazyNamed(() => import('./components/official_report/HospitalOfficialReportModal'), 'HospitalOfficialReportModal');
 const LaminarFilterModal = lazyNamed(() => import('./components/LaminarFilterModal'), 'LaminarFilterModal');
+const LiveOperationsWallboard = lazyNamed(() => import('./components/wallboard/LiveOperationsWallboard'), 'LiveOperationsWallboard');
 import { 
   loadSavedUser, 
   saveUserToStorage, 
@@ -621,6 +627,61 @@ export default function App() {
   // 全局直通现场智能派工指派弹窗 (在任意页面点击立即派工即可直接指派，无需跳转)
   const [globalDirectAssignOrder, setGlobalDirectAssignOrder] = useState<EngineeringWorkOrder | null>(null);
   const [focusedDispatchOrderId, setFocusedDispatchOrderId] = useState<string | null>(null);
+
+  // 电视/大屏实时监控模式（支持 ?mode=wallboard 免登录只读直连，及系统内一键全屏进入）
+  const [isStandaloneWallboard, setIsStandaloneWallboard] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const mode = (params.get('mode') || params.get('screen') || '').toLowerCase();
+      return mode === 'wallboard' || mode === 'tv' || mode === 'screen';
+    } catch {
+      return false;
+    }
+  });
+  const [isWallboardMode, setIsWallboardMode] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const mode = (params.get('mode') || params.get('screen') || '').toLowerCase();
+      return mode === 'wallboard' || mode === 'tv' || mode === 'screen';
+    } catch {
+      return false;
+    }
+  });
+  const [pendingClaimWorkOrderId, setPendingClaimWorkOrderId] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('claimWorkOrder') || null;
+    } catch {
+      return null;
+    }
+  });
+
+  // 工程师扫描大屏二维码认领工单：登录就绪后自动跳转至派工大厅并锁定对应工单
+  useEffect(() => {
+    if (!currentUser) return;
+    if (pendingClaimWorkOrderId) {
+      setIsWallboardMode(false);
+      setIsStandaloneWallboard(false);
+      setFocusedDispatchOrderId(pendingClaimWorkOrderId);
+      setActiveTab('dispatch');
+      setPendingClaimWorkOrderId(null);
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.delete('claimWorkOrder');
+        window.history.replaceState({}, '', u.toString());
+      } catch {}
+    } else {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        if ((params.get('mode') || '').toLowerCase() === 'dispatch') {
+          setActiveTab('dispatch');
+          const u = new URL(window.location.href);
+          u.searchParams.delete('mode');
+          window.history.replaceState({}, '', u.toString());
+        }
+      } catch {}
+    }
+  }, [currentUser, pendingClaimWorkOrderId]);
 
   const handleOpenDirectDispatch = (target: any) => {
     if (!target) return;
@@ -1325,6 +1386,9 @@ export default function App() {
       return prev;
     });
 
+    const borrowedEq = targetEquipment || equipmentList.find(e => e.id === equipmentId);
+    syncEquipmentBorrowToEmergencyLoans(borrowedEq, loanRecord);
+
     setBorrowModalEquipment(null);
 
     if (shouldPrint) {
@@ -1391,6 +1455,8 @@ export default function App() {
       }
       return prev;
     });
+
+    syncEquipmentReturnToEmergencyLoans(equipmentId, returnDetails);
 
     setReturnModalEquipment(null);
 
@@ -2290,6 +2356,29 @@ export default function App() {
       </Suspense>
     );
   }
+  // 独立免登录只读大屏模式（?mode=wallboard）或系统内全屏大屏视图
+  if (isWallboardMode) {
+    return (
+      <Suspense fallback={<div className="h-screen w-screen flex items-center justify-center bg-[#F4F6F9] text-sm text-[#475569]">正在加载实时监控大屏…</div>}>
+        <LiveOperationsWallboard
+          equipmentList={equipmentList}
+          isStandaloneMode={isStandaloneWallboard && !currentUser}
+          onRequestRefresh={syncVendorOrdersFromServer}
+          onExitWallboard={() => {
+            setIsWallboardMode(false);
+            setIsStandaloneWallboard(false);
+            try {
+              const u = new URL(window.location.href);
+              u.searchParams.delete('mode');
+              u.searchParams.delete('screen');
+              window.history.replaceState({}, '', u.toString());
+            } catch {}
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   if (!currentUser) {
     return (
       <LoginPage
@@ -2368,6 +2457,14 @@ export default function App() {
                 }
               : undefined
           }
+          onOpenWallboard={
+            ['admin', 'engineering_supervisor', 'engineer', 'clinical_director', 'executive', 'financial'].includes(resolveRoleArchetype(currentUser))
+              ? () => {
+                  setIsWallboardMode(true);
+                  document.documentElement.requestFullscreen?.().catch(() => {});
+                }
+              : undefined
+          }
         />
 
         {/* Main Workspace Body */}
@@ -2380,6 +2477,7 @@ export default function App() {
               activeTab === 'non_medical_ledger' ||
               activeTab === 'laminar_health' ||
               activeTab === 'special_equipment' ||
+              activeTab === 'hyperbaric_chamber' ||
               activeTab === 'radiation_safety' ||
               activeTab === 'duty_roster' ||
               activeTab === 'department_timeline' ||
@@ -2427,49 +2525,6 @@ export default function App() {
                 </button>
               </div>
             </div>
-          ) : isClinicalQuickMode ? (
-            <ClinicalQuickActionPortal
-              equipments={equipmentList}
-              onAddRepair={(equipmentId, repair) => {
-                const target = equipmentList.find(e => e.id === equipmentId);
-                if (target) {
-                  const fullRepair: RepairRecord = {
-                    id: repair.id || `REP-CLINICAL-${Date.now().toString().slice(-6)}`,
-                    equipmentId,
-                    equipmentName: target.name,
-                    equipmentSn: target.sn,
-                    faultDate: repair.faultDate || new Date().toISOString().replace('T', ' ').slice(0, 19),
-                    repairType: (repair.repairType as any) || '紧急故障维修',
-                    faultDescription: repair.faultDescription || '临床极速报修',
-                    technician: repair.technician || '待医工值班工程师响应',
-                    cost: 0,
-                    partsReplaced: '-',
-                    resolution: '临床极速报修已直连医工微信/钉钉响应中枢',
-                    status: '处理中',
-                    department: target.department,
-                    reporterName: repair.reporterName,
-                    reporterPhone: repair.reporterPhone,
-                    source: 'platform'
-                  };
-                  setEquipmentList(prev => prev.map(e => e.id === equipmentId ? {
-                    ...e,
-                    status: '故障待修' as EquipmentStatus,
-                    repairCount: (e.repairCount || 0) + 1,
-                    repairRecords: [fullRepair, ...(e.repairRecords || [])]
-                  } : e));
-                  fetch(`/api/equipment/${equipmentId}/repairs`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(fullRepair)
-                  }).catch(e => console.warn(e));
-                }
-              }}
-              onSwitchToEngineeringMode={() => setIsClinicalQuickMode(false)}
-              onOpenUdiModal={(equipment) => {
-                setUdiPreSelectedDevice(equipment || null);
-                setIsUdiModalOpen(true);
-              }}
-            />
           ) : (
             <>
               {/* Dashboard View */}
@@ -2836,6 +2891,13 @@ export default function App() {
              />
            )}
 
+           {activeTab === 'hyperbaric_chamber' && (
+             <HyperbaricChamberView
+               currentUserName={currentUser?.name || '王建国'}
+               onShowToast={showToast}
+             />
+           )}
+
            {activeTab === 'radiation_safety' && (
              <RadiationSafetyView
                equipmentList={userAccessibleEquipment}
@@ -3184,6 +3246,7 @@ export default function App() {
                   : 'diagnostics'
               }
               onNavigateTab={(tab) => setActiveTab(tab)}
+              onOpenWallboard={() => setIsWallboardMode(true)}
               equipmentList={equipmentList}
               onUpdateEquipment={setEquipmentList}
               onViewEquipmentDetails={(item, initialTab) => {
@@ -3649,22 +3712,68 @@ export default function App() {
       />
       )}
 
-      {/* 全局操作交互反馈 (Toast Banner) */}
+      {/* 全局操作交互反馈 (Apple 磨砂悬浮提示条) */}
       {toastMessage && (
         <div
-          className={`fixed top-5 right-5 z-50 px-4 py-3 rounded-xl shadow-2xl border flex items-center gap-2.5 text-xs font-semibold backdrop-blur-md animate-in fade-in slide-in-from-top-4 duration-200 ${
+          className={`fixed top-5 right-5 z-50 max-w-[400px] px-4 py-3 apple-floating-toast flex items-center gap-2.5 text-xs font-medium ${
             toastMessage.type === 'warning'
-              ? 'bg-rose-950/95 text-rose-50 border-rose-500/70'
-              : 'bg-slate-900/95 text-white border-slate-700/80'
+              ? 'border-[#FF3B30]/30'
+              : ''
           }`}
         >
           {toastMessage.type === 'warning' ? (
-            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+            <ShieldAlert className="w-4 h-4 text-[#FF3B30] shrink-0" />
           ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           )}
-          <span>{toastMessage.text}</span>
+          <span className="leading-snug">{toastMessage.text}</span>
         </div>
+      )}
+
+      {/* 临床极速流（统一 Apple HIG Tier-L 悬浮窗，不破坏当前业务页面上下文） */}
+      {isClinicalQuickMode && (
+        <ClinicalQuickActionPortal
+          equipments={equipmentList}
+          onAddRepair={(equipmentId, repair) => {
+            const target = equipmentList.find(e => e.id === equipmentId);
+            if (target) {
+              const fullRepair: RepairRecord = {
+                id: repair.id || `REP-CLINICAL-${Date.now().toString().slice(-6)}`,
+                equipmentId,
+                equipmentName: target.name,
+                equipmentSn: target.sn,
+                faultDate: repair.faultDate || new Date().toISOString().replace('T', ' ').slice(0, 19),
+                repairType: (repair.repairType as any) || '紧急故障维修',
+                faultDescription: repair.faultDescription || '临床极速报修',
+                technician: repair.technician || '待医工值班工程师响应',
+                cost: 0,
+                partsReplaced: '-',
+                resolution: '临床极速报修已直连医工微信/钉钉响应中枢',
+                status: '处理中',
+                department: target.department,
+                reporterName: repair.reporterName,
+                reporterPhone: repair.reporterPhone,
+                source: 'platform'
+              };
+              setEquipmentList(prev => prev.map(e => e.id === equipmentId ? {
+                ...e,
+                status: '故障待修' as EquipmentStatus,
+                repairCount: (e.repairCount || 0) + 1,
+                repairRecords: [fullRepair, ...(e.repairRecords || [])]
+              } : e));
+              fetch(`/api/equipment/${equipmentId}/repairs`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(fullRepair)
+              }).catch(e => console.warn(e));
+            }
+          }}
+          onSwitchToEngineeringMode={() => setIsClinicalQuickMode(false)}
+          onOpenUdiModal={(equipment) => {
+            setUdiPreSelectedDevice(equipment || null);
+            setIsUdiModalOpen(true);
+          }}
+        />
       )}
 
       {/* 全局草料报修实时弹出消息浮窗 (当非大盘视图时展示) */}

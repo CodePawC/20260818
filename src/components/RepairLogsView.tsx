@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { MedicalEquipment, RepairRecord, AuthUser, DepartmentMaster } from '../types';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   History, 
   Search, 
@@ -1700,16 +1701,16 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
           </select>
 
           {!isNurse && (
-            <select
+            <DepartmentIndexedSelect
               value={selectedDept}
-              onChange={(e) => setSelectedDept(e.target.value)}
-              className="px-2 py-1 bg-white border border-slate-200 rounded-md text-xs text-slate-700 focus:outline-hidden focus:border-amber-500 max-w-[120px] truncate"
-            >
-              <option value="ALL">全院科室</option>
-              {departments.map(d => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
+              onChange={setSelectedDept}
+              options={departments}
+              allValue="ALL"
+              allLabel="全院科室"
+              size="xs"
+              ariaLabel="按科室筛选维修日志"
+              className="max-w-[140px]"
+            />
           )}
 
           <button

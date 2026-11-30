@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   Building2, Scale, FileText, CheckCircle2, Clock, AlertTriangle, 
   Send, ShieldCheck, Printer, Eye, TrendingDown, ArrowRight, 
@@ -551,22 +552,23 @@ export const VendorCollaborationHospitalView: React.FC<VendorCollaborationHospit
             </span>
           </button>
 
-          <select
-            id="select-special-orders-dept"
+          <DepartmentIndexedSelect
             value={orderDeptFilter}
-            onChange={(e) => {
-              setOrderDeptFilter(e.target.value);
-              setOrderScopeMode(e.target.value === effectiveUserDept ? 'DEPT' : 'ALL');
+            onChange={(val) => {
+              setOrderDeptFilter(val);
+              setOrderScopeMode(val === effectiveUserDept ? 'DEPT' : 'ALL');
             }}
-            className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-700 font-medium focus:ring-1 focus:ring-blue-500 focus:outline-none cursor-pointer"
-          >
-            <option value="">全部科室 ({availableOrderDepts.length})</option>
-            {availableOrderDepts.map(item => (
-              <option key={item.dept} value={item.dept}>
-                {item.dept} ({item.count}台) {item.dept === effectiveUserDept ? '(当前科室)' : ''}
-              </option>
-            ))}
-          </select>
+            options={availableOrderDepts.map(item => ({
+              value: item.dept,
+              label: item.dept,
+              sublabel: item.dept === effectiveUserDept ? '当前科室' : undefined,
+              count: item.count,
+            }))}
+            allValue=""
+            allLabel={`全部科室 (${availableOrderDepts.length})`}
+            ariaLabel="按科室筛选外协维修工单"
+            className="max-w-[180px]"
+          />
         </div>
       </div>
 

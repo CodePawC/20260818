@@ -363,114 +363,114 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
   const serviceRoleMeta = getServiceRole(partner.type);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
-      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-5xl h-[92vh] max-h-[880px] flex flex-col overflow-hidden text-slate-800">
-        
-        {/* 1. Modal Top Banner */}
-        <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-blue-950 text-white p-5 px-6 shrink-0 relative overflow-hidden">
-          <div className="absolute right-0 top-0 w-96 h-full bg-blue-500/10 transform skew-x-12 pointer-events-none" />
-          
-          <div className="flex items-start justify-between gap-4 relative z-10">
-            <div className="flex items-start gap-4">
-              <div className="w-13 h-13 rounded-xl bg-blue-600/90 text-white flex items-center justify-center font-bold text-2xl shadow-lg border border-blue-400/30 shrink-0">
-                <Building2 className="w-7 h-7 text-white" />
-              </div>
-
-              <div>
-                <div className="flex flex-wrap items-center gap-2 mb-1">
-                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${typeMeta.bg}`}>
-                    {typeMeta.label}
-                  </span>
-                  {partner.level && (
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800/80 text-blue-200 border border-slate-700">
-                      {partner.level}
-                    </span>
-                  )}
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    {partner.contractStatus}
-                  </span>
-                  {isNurse && userDept && (
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/30 text-rose-200 border border-rose-400/40 flex items-center gap-1">
-                      <Stethoscope className="w-3 h-3 text-rose-300 shrink-0" />
-                      <span>【{userDept}】专属视图 (跨科室设备已隔离)</span>
-                    </span>
-                  )}
-                </div>
-
-                <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-                  {partner.name}
-                  <span className="text-xs font-normal text-slate-300 bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
-                    简称: {partner.shortName}
-                  </span>
-                </h1>
-
-                <p className="text-xs text-slate-300 mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span className="flex items-center gap-1">
-                    <Award className="w-3.5 h-3.5 text-amber-400" />
-                    合作评价: <strong className="text-amber-300 font-bold">{partner.cooperationRating} / 5.0</strong>
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <FileText className="w-3.5 h-3.5 text-blue-300" />
-                    协议编号: <strong className="text-slate-200">{partner.contractNo}</strong>
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    资质认证: {partner.qualifications.slice(0, 2).join(' / ')}
-                  </span>
-                </p>
-              </div>
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-xl h-[88vh]"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* 1. Apple Header */}
+        <div className="apple-modal-header flex-wrap gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <Building2 className="w-5 h-5" />
             </div>
 
-            {/* Close & Action Buttons */}
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                onClick={handlePrint}
-                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg transition border border-slate-700 flex items-center gap-1.5 cursor-pointer"
-                title="打印此往来单位全景档案"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">打印档案</span>
-              </button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-[0.95rem] font-semibold tracking-[-0.015em] text-[var(--app-text)] truncate">
+                  {partner.name}
+                </h1>
+                <span className="text-xs text-[var(--app-text-muted)]">
+                  · {partner.shortName}
+                </span>
+                <span className="text-xs text-[var(--app-text-muted)]">
+                  · {typeMeta.label}
+                </span>
+                {partner.level && (
+                  <span className="text-xs text-[var(--app-text-muted)]">
+                    · {partner.level}
+                  </span>
+                )}
+                <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                  · {partner.contractStatus}
+                </span>
+                {isNurse && userDept && (
+                  <span className="text-xs font-medium text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                    <Stethoscope className="w-3 h-3 shrink-0" />
+                    <span>{userDept}专属视图</span>
+                  </span>
+                )}
+              </div>
 
-              <button
-                onClick={onClose}
-                className="w-8 h-8 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition border border-slate-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="text-xs text-[var(--app-text-muted)] mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                <span className="flex items-center gap-1">
+                  <Award className="w-3.5 h-3.5 text-amber-500" />
+                  评分 <strong className="text-[var(--app-text)] font-semibold tabular-nums">{partner.cooperationRating} / 5.0</strong>
+                </span>
+                <span>·</span>
+                <span className="flex items-center gap-1">
+                  <FileText className="w-3.5 h-3.5 text-[var(--app-accent)]" />
+                  协议 <strong className="text-[var(--app-text)] font-mono">{partner.contractNo}</strong>
+                </span>
+                <span>·</span>
+                <span className="flex items-center gap-1 truncate">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  {partner.qualifications.slice(0, 2).join(' / ')}
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* Quick Metrics Header Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 pt-3 border-t border-slate-800/80 text-xs">
-            <div className="bg-slate-800/60 p-2 rounded-lg border border-slate-700/60">
-              <div className="text-slate-400 text-[11px]">{isNurse && userDept ? `科室在管设备 (${userDept})` : '关联在管设备'}</div>
-              <div className="text-lg font-bold text-white mt-0.5">
-                {stats.totalEquipment} <span className="text-xs font-normal text-slate-300">台</span>
-              </div>
-            </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="px-3 py-1.5 bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text)] text-xs font-medium rounded-lg transition border border-[var(--app-border)] flex items-center gap-1.5 cursor-pointer"
+              title="打印往来单位档案"
+            >
+              <Printer className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />
+              <span className="hidden sm:inline">打印档案</span>
+            </button>
 
-            <div className="bg-slate-800/60 p-2 rounded-lg border border-slate-700/60">
-              <div className="text-slate-400 text-[11px]">设备健康运行率</div>
-              <div className="text-lg font-bold text-emerald-400 mt-0.5">
-                {stats.totalEquipment > 0 ? Math.round((stats.normalCount / stats.totalEquipment) * 100) : 100}%
-                <span className="text-xs font-normal text-slate-300 ml-1">({stats.normalCount}台正常)</span>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="apple-close-btn"
+              aria-label="关闭"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
 
-            <div className="bg-slate-800/60 p-2 rounded-lg border border-slate-700/60">
-              <div className="text-slate-400 text-[11px]">往来工单/定标数</div>
-              <div className="text-lg font-bold text-blue-300 mt-0.5">
-                {stats.totalOrders} <span className="text-xs font-normal text-slate-300">次</span>
-              </div>
+        {/* Quick Metrics Bar */}
+        <div className="px-6 py-3 bg-[var(--app-surface-subtle)]/65 border-b border-[var(--app-border)] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs shrink-0">
+          <div className="bg-[var(--app-surface)] px-3 py-2 rounded-xl border border-[var(--app-border)]">
+            <div className="text-[var(--app-text-muted)] text-[11px]">{isNurse && userDept ? `科室在管设备 (${userDept})` : '关联在管设备'}</div>
+            <div className="text-base font-semibold text-[var(--app-text)] mt-0.5 tabular-nums">
+              {stats.totalEquipment} <span className="text-xs font-normal text-[var(--app-text-muted)]">台</span>
             </div>
+          </div>
 
-            <div className="bg-slate-800/60 p-2 rounded-lg border border-slate-700/60">
-              <div className="text-slate-400 text-[11px]">年度累计往来结算</div>
-              <div className="text-lg font-bold text-amber-300 font-mono mt-0.5 notranslate" translate="no">
-                ￥{stats.totalSpend.toLocaleString()}
-              </div>
+          <div className="bg-[var(--app-surface)] px-3 py-2 rounded-xl border border-[var(--app-border)]">
+            <div className="text-[var(--app-text-muted)] text-[11px]">设备健康运行率</div>
+            <div className="text-base font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+              {stats.totalEquipment > 0 ? Math.round((stats.normalCount / stats.totalEquipment) * 100) : 100}%
+              <span className="text-xs font-normal text-[var(--app-text-muted)] ml-1">({stats.normalCount}台正常)</span>
+            </div>
+          </div>
+
+          <div className="bg-[var(--app-surface)] px-3 py-2 rounded-xl border border-[var(--app-border)]">
+            <div className="text-[var(--app-text-muted)] text-[11px]">往来工单/定标数</div>
+            <div className="text-base font-semibold text-[var(--app-accent)] mt-0.5 tabular-nums">
+              {stats.totalOrders} <span className="text-xs font-normal text-[var(--app-text-muted)]">次</span>
+            </div>
+          </div>
+
+          <div className="bg-[var(--app-surface)] px-3 py-2 rounded-xl border border-[var(--app-border)]">
+            <div className="text-[var(--app-text-muted)] text-[11px]">年度累计往来结算</div>
+            <div className="text-base font-semibold text-amber-600 dark:text-amber-400 font-mono tabular-nums mt-0.5 notranslate" translate="no">
+              ￥{stats.totalSpend.toLocaleString()}
             </div>
           </div>
         </div>

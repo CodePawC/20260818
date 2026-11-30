@@ -412,31 +412,38 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
   const isClosed = workOrder.status === 'closed';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-lg"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="p-4.5 bg-slate-900 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-600/30 border border-blue-500/40 text-blue-400 flex items-center justify-center font-bold shrink-0">
-              <Wrench className="w-5 h-5" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <Wrench className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold">工程师现场作业与排查闭环工作台</h3>
-                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-blue-500/20 text-blue-300 font-mono border border-blue-500/30">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+                  工程师现场作业
+                </h3>
+                <span className="text-xs font-mono text-[var(--app-text-muted)]">
                   {workOrder.id}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                责任工程师：<strong className="text-white">{workOrder.assignedEngineerName || '未指定'}</strong> | 报修科室：{workOrder.department}
+              <p className="text-xs text-[var(--app-text-muted)] mt-0.5 truncate">
+                责任工程师：{workOrder.assignedEngineerName || '未指定'} · {workOrder.department}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+            className="apple-close-btn"
+            aria-label="关闭"
           >
-            <X className="w-4.5 h-4.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 

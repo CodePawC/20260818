@@ -36,6 +36,7 @@ import {
   Layers,
   Gauge,
   Radiation,
+  Droplets,
   CalendarClock,
   CalendarRange
 } from 'lucide-react';
@@ -270,6 +271,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           nurseLabel: '特种设备监管',
           icon: Gauge,
           description: '承压灭菌器双轨联动、液氧罐/电梯/压力管道、安全阀与作业人员持证'
+        },
+        {
+          key: 'hyperbaric_chamber',
+          label: '医用氧舱维护',
+          nurseLabel: '医用氧舱维护',
+          icon: Droplets,
+          description: '压缩空气水分/油气拍照实测与原始单据留存、自查报告巡检与年检必备资料库'
         },
         {
           key: 'radiation_safety',

@@ -12,7 +12,8 @@ import {
   Zap,
   Barcode,
   AlertTriangle,
-  Layers
+  Layers,
+  Monitor
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -34,6 +35,7 @@ interface HeaderProps {
   onToggleDualTrackMode?: () => void;
   onOpenUdiModal?: () => void;
   onOpenBatchRecallRadar?: () => void;
+  onOpenWallboard?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -54,7 +56,8 @@ export const Header: React.FC<HeaderProps> = ({
   isClinicalQuickMode = false,
   onToggleDualTrackMode,
   onOpenUdiModal,
-  onOpenBatchRecallRadar
+  onOpenBatchRecallRadar,
+  onOpenWallboard
 }) => {
   const userDept = getUserDepartment(currentUser);
   const isDeptScoped = (isHeadNurse(currentUser) || isDepartmentRestricted(currentUser)) && Boolean(userDept);
@@ -95,6 +98,8 @@ export const Header: React.FC<HeaderProps> = ({
           return { title: '层流净化管理', badge: '洁净手术间台账 · 滤网更换存证 · 压差与洁净度检测', category: '专项与非医' };
         case 'special_equipment':
           return { title: `【${userDept}】特种设备监管`, badge: '承压灭菌器/电梯/压力容器定检与安全附件校验', category: '专项与非医' };
+        case 'hyperbaric_chamber':
+          return { title: '医用氧舱维护', badge: '压缩空气水分/油气手动拍照检测 · 原始单据留存 · 自查报告巡检 · 年检必备资料', category: '专项与非医' };
         case 'radiation_safety':
           return { title: `【${userDept}】射线场所监管`, badge: '射线装置稳定性检测 · 机房防护 · 个人剂量监测', category: '专项与非医' };
         case 'adverse_events':
@@ -180,6 +185,8 @@ export const Header: React.FC<HeaderProps> = ({
         return { title: '层流净化管理', badge: '洁净手术间台账 · 初/中/高效滤网更换存证 · 压差与沉降菌年度检测', category: '专项与非医' };
       case 'special_equipment':
         return { title: '特种设备监管', badge: '灭菌器双轨联动 · 液氧储罐/电梯/压力管道 · 安全阀与作业人员持证', category: '专项与非医' };
+      case 'hyperbaric_chamber':
+        return { title: '医用氧舱维护', badge: '压缩空气水分/油气拍照实测与原始单据留存 · 自查报告巡检 · 特检院年检必备资料库', category: '专项与非医' };
       case 'radiation_safety':
         return { title: '射线装置与辐射场所监管', badge: 'II/III类射线装置双轨联动 · 机房屏蔽防护 · 辐射与放射双证 · 个人剂量', category: '专项与非医' };
       case 'adverse_events':
@@ -262,7 +269,20 @@ export const Header: React.FC<HeaderProps> = ({
       {/* 2. 右侧：克制工具栏 + 用户身份 */}
       <div className="flex items-center gap-2 shrink-0">
 
-        {/* 临床极简极速 vs 医工全能双轨模式切换器 */}
+        {/* 电视/大屏实时监控调度快捷入口 */}
+        {onOpenWallboard && (
+          <button
+            type="button"
+            onClick={onOpenWallboard}
+            className="h-8.5 px-2.5 rounded-[8px] flex items-center gap-1.5 text-[0.8125rem] font-medium text-[var(--app-text-secondary)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-hover)] hover:text-[var(--app-text)] hover:border-[var(--app-border-strong)] border border-[var(--app-border)] transition-all duration-150 cursor-pointer whitespace-nowrap"
+            title="一键进入全屏实时监控与工程师抢修大屏（支持复制免登录投屏链接）"
+          >
+            <Monitor className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" strokeWidth={1.85} />
+            <span className="hidden lg:inline">实时大屏</span>
+          </button>
+        )}
+
+        {/* 临床极速流悬浮工作台快捷入口 */}
         {onToggleDualTrackMode && (
           <button
             type="button"
@@ -272,19 +292,10 @@ export const Header: React.FC<HeaderProps> = ({
                 ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
                 : 'bg-[var(--app-surface)] border-[var(--app-border)] text-[var(--app-text-secondary)] hover:bg-[var(--app-surface-hover)] hover:text-[var(--app-text)] hover:border-[var(--app-border-strong)]'
             }`}
-            title="切换【医工全能台账】与【临床极简极速】双轨交互模式"
+            title="打开【临床极速流】10秒报修 / UDI 专耗 / 借调 / 打卡悬浮窗"
           >
-            {isClinicalQuickMode ? (
-              <>
-                <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
-                <span className="hidden sm:inline">医工全能台账</span>
-              </>
-            ) : (
-              <>
-                <Zap className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" strokeWidth={1.85} />
-                <span className="hidden sm:inline">临床极速流</span>
-              </>
-            )}
+            <Zap className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" strokeWidth={1.85} />
+            <span className="hidden sm:inline">临床极速流</span>
           </button>
         )}
 

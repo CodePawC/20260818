@@ -428,7 +428,7 @@ export const CaoliaoLabelCard: React.FC<CaoliaoLabelCardProps> = ({
       {!caoliaoUrl && (
         <p className="text-[11px] text-amber-700 flex items-center gap-1">
           <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-          <span>当前设备暂未绑定草料在线活码 URL，二维码为院内资产编号溯源码。请点击“关联台账 code_id”同步。</span>
+          <span>未绑定草料活码，当前展示院内资产溯源码。</span>
         </p>
       )}
     </div>

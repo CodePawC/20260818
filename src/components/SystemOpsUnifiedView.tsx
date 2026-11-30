@@ -15,7 +15,8 @@ import {
   ArrowRight,
   QrCode,
   KeyRound,
-  Link2
+  Link2,
+  Monitor
 } from 'lucide-react';
 import { AiConfigView } from './AiConfigView';
 import { DatabaseBackupView } from './DatabaseBackupView';
@@ -24,11 +25,13 @@ import { CaoliaoIntegrationView } from './CaoliaoIntegrationView';
 import { CaoliaoSyncSettingsView } from './CaoliaoSyncSettingsView';
 import { CaoliaoWebhookLogsView } from './CaoliaoWebhookLogsView';
 import { SystemDiagnosticsView } from './SystemDiagnosticsView';
+import { WallboardConfigView } from './wallboard/WallboardConfigView';
 import { ActiveTab } from '../types';
 
 interface SystemOpsUnifiedViewProps {
-  initialSubTab?: 'ai_config' | 'database_backup' | 'system_update' | 'caoliao_hub' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'diagnostics';
+  initialSubTab?: 'ai_config' | 'database_backup' | 'system_update' | 'wallboard_config' | 'caoliao_hub' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'diagnostics';
   onNavigateTab?: (tab: ActiveTab) => void;
+  onOpenWallboard?: () => void;
   onViewEquipmentDetails?: (item: any, initialTab?: string) => void;
   onUpdateEquipment?: (updatedList: any[]) => void;
   equipmentList?: any[];
@@ -37,12 +40,13 @@ interface SystemOpsUnifiedViewProps {
 export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
   initialSubTab = 'diagnostics',
   onNavigateTab,
+  onOpenWallboard,
   onViewEquipmentDetails,
   onUpdateEquipment,
   equipmentList = []
 }) => {
   // 顶层运维支柱 Tab
-  const [activeSubTab, setActiveSubTab] = useState<'diagnostics' | 'ai_config' | 'database_backup' | 'system_update' | 'caoliao_hub'>(() => {
+  const [activeSubTab, setActiveSubTab] = useState<'diagnostics' | 'ai_config' | 'database_backup' | 'system_update' | 'wallboard_config' | 'caoliao_hub'>(() => {
     if (initialSubTab === 'caoliao_integration' || initialSubTab === 'caoliao_sync_settings' || initialSubTab === 'caoliao_hub' || initialSubTab === 'caoliao_webhook_logs') {
       return 'caoliao_hub';
     }
@@ -106,6 +110,14 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
       icon: Palette,
       desc: 'UI 主题色板、医院品牌机构定制、功能特性热插拔与版本在线热更新',
       activeColor: 'border-purple-600 text-purple-700 bg-purple-50/50'
+    },
+    {
+      id: 'wallboard_config' as const,
+      name: '实时大屏显示配置',
+      badge: '名称 / Logo / 配色 / 字体字号',
+      icon: Monitor,
+      desc: '大屏主副标题、院徽 Logo 图片上传、医工配色方案、远距字体字号与 7×24 投屏运控',
+      activeColor: 'border-sky-600 text-sky-700 bg-sky-50/50'
     },
     {
       id: 'caoliao_hub' as const,
@@ -207,6 +219,12 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
         {activeSubTab === 'system_update' && (
           <div className="animate-in fade-in duration-150 w-full">
             <SystemUpdateConfigView />
+          </div>
+        )}
+
+        {activeSubTab === 'wallboard_config' && (
+          <div className="animate-in fade-in duration-150 w-full">
+            <WallboardConfigView onOpenWallboard={onOpenWallboard} />
           </div>
         )}
 

@@ -150,28 +150,27 @@ export const AddPartnerModal: React.FC<AddPartnerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150">
-      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden text-slate-800">
-        
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-lg"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Modal Header */}
-        <div className="p-4 px-6 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shadow-xs">
-              <Building2 className="w-5 h-5" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <Building2 className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                {initialData ? '编辑往来单位与服务商档案' : '登记新增往来单位与服务商'}
-              </h2>
-              <p className="text-xs text-slate-500 font-medium">
-                录入计量检定机构、原厂制造商、第三方维保公司及耗材供应商合作信息
-              </p>
-            </div>
+            <h2 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+              {initialData ? '编辑往来单位档案' : '新增往来单位与服务商'}
+            </h2>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-600 hover:text-slate-900 flex items-center justify-center transition cursor-pointer"
+            className="apple-close-btn"
+            aria-label="关闭"
           >
             <X className="w-4 h-4" />
           </button>

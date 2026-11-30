@@ -115,31 +115,33 @@ export const ClinicalAcceptanceModal: React.FC<ClinicalAcceptanceModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-md"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="p-4.5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-white/15 flex items-center justify-center font-bold shrink-0">
-              <FileCheck className="w-5 h-5 text-white" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 flex items-center justify-center shrink-0">
+              <FileCheck className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold">临床科室现场验收与服务满意度评价</h3>
-                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-white/20 text-white font-mono">
-                  {workOrder.id}
-                </span>
-              </div>
-              <p className="text-xs text-white/80 mt-0.5">
-                医学工程科抢修工单闭环凭单 · 临床试机合格签字归档
-              </p>
+            <div className="min-w-0 flex items-center gap-2 flex-wrap">
+              <h3 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+                临床现场验收与评价
+              </h3>
+              <span className="text-xs font-mono text-[var(--app-text-muted)]">
+                {workOrder.id}
+              </span>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+            className="apple-close-btn"
+            aria-label="关闭"
           >
-            <X className="w-4.5 h-4.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 

@@ -443,39 +443,32 @@ export const AddRepairModal: React.FC<AddRepairModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 md:p-6">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-lg"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 bg-linear-to-r from-amber-500 via-amber-600 to-orange-600 text-white flex items-center justify-between flex-none shadow-xs">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-white/15 rounded-xl backdrop-blur-xs">
-              <Wrench className="w-5 h-5 text-white" />
+        <div className="apple-modal-header flex-wrap gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25 flex items-center justify-center shrink-0">
+              <Wrench className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base md:text-lg font-bold tracking-tight">登记设备维修与保养工单</h2>
-                <span className="px-2 py-0.5 rounded-full text-2xs font-bold bg-white/20 text-white backdrop-blur-xs border border-white/30 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-amber-200" />
-                  Gemini 3.7 AI 赋能
-                </span>
-              </div>
-              <p className="text-xs text-amber-100/90 mt-0.5">
-                支持临床报修规范书写、现场 4 步应急排查与医工工程师智能故障树分析
-              </p>
-            </div>
+            <h2 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+              登记设备维修与保养工单
+            </h2>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Perspective Switcher */}
-            <div className="bg-black/20 p-0.5 rounded-lg flex items-center text-xs">
+            <div className="bg-[var(--app-surface-subtle)] border border-[var(--app-border)] p-0.5 rounded-[10px] flex items-center text-xs">
               <button
                 type="button"
                 onClick={() => setActivePerspective('clinical')}
-                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer flex items-center gap-1 ${
+                className={`px-2.5 py-1 rounded-[8px] font-medium transition cursor-pointer flex items-center gap-1 ${
                   activePerspective === 'clinical'
-                    ? 'bg-white text-amber-800 shadow-xs'
-                    : 'text-amber-100 hover:text-white'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-text)] font-semibold shadow-2xs'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
               >
                 <Stethoscope className="w-3.5 h-3.5" />
@@ -484,10 +477,10 @@ export const AddRepairModal: React.FC<AddRepairModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActivePerspective('engineer')}
-                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer flex items-center gap-1 ${
+                className={`px-2.5 py-1 rounded-[8px] font-medium transition cursor-pointer flex items-center gap-1 ${
                   activePerspective === 'engineer'
-                    ? 'bg-white text-amber-800 shadow-xs'
-                    : 'text-amber-100 hover:text-white'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-text)] font-semibold shadow-2xs'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
               >
                 <Cpu className="w-3.5 h-3.5" />
@@ -496,10 +489,12 @@ export const AddRepairModal: React.FC<AddRepairModalProps> = ({
             </div>
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 text-amber-100 hover:text-white hover:bg-white/20 rounded-lg transition cursor-pointer"
+              className="apple-close-btn"
+              aria-label="关闭"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>

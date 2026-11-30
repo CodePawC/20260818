@@ -612,44 +612,38 @@ export const OverdueEquipmentFilingModal: React.FC<OverdueEquipmentFilingModalPr
   const readinessCount = [isStep1Done, isStep2Done, isStep3Done, isStep4Done].filter(Boolean).length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 lg:p-6 overflow-y-auto animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-300 w-[96vw] max-w-[1440px] h-[92vh] max-h-[96vh] overflow-hidden flex flex-col">
-        
-        {/* ========================================================
-            1. 殿堂级公立医院行政与医工质控监管头部 (Executive Header)
-           ======================================================== */}
-        <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 px-5 sm:px-7 py-3.5 text-white flex items-center justify-between shrink-0 border-b border-slate-800 shadow-md">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center border border-amber-300/40 text-white shadow-md shrink-0">
-              <ShieldCheck className="w-6 h-6" />
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-xl h-[88vh]"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* 头部 */}
+        <div className="apple-modal-header flex-wrap gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h2 className="text-base sm:text-lg lg:text-xl font-bold tracking-tight text-white truncate">
-                  医疗装备超期服役整修与稳定性合格准用备案申报系统
-                </h2>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40 flex items-center gap-1 shrink-0">
-                  <Award className="w-3.5 h-3.5 text-amber-400" />
-                  <span>CMA / CNAS 实验室受控准用</span>
-                </span>
-                <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-white/10 text-slate-300 border border-white/15 hidden xl:inline">
-                  依据《医疗器械监督管理条例》&《GB 9706.1-2020》
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 mt-0.5 truncate hidden sm:block">
-                五莲县人民医院 医学装备管理与伦理委员会 · 超期设备质量安全特许备案工作站
-              </p>
+            <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-[0.95rem] font-semibold tracking-[-0.015em] text-[var(--app-text)] truncate">
+                超期设备整修与准用备案
+              </h2>
+              <span className="text-xs font-medium text-amber-700 dark:text-amber-400 flex items-center gap-1 shrink-0">
+                <Award className="w-3.5 h-3.5" />
+                <span>CMA / CNAS 准用</span>
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {/* 切换工作台视图：分步向导模式 vs 全卷综合核查模式 */}
-            <div className="hidden md:flex items-center bg-slate-800/90 border border-slate-700 p-0.5 rounded-xl text-xs font-semibold">
+            <div className="hidden md:flex items-center bg-[var(--app-surface-subtle)] border border-[var(--app-border)] p-0.5 rounded-[10px] text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setViewMode('wizard')}
-                className={`px-3 py-1 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
-                  viewMode === 'wizard' ? 'bg-amber-600 text-white font-bold shadow-xs' : 'text-slate-400 hover:text-white'
+                className={`px-3 py-1 rounded-[8px] transition cursor-pointer flex items-center gap-1.5 ${
+                  viewMode === 'wizard'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-text)] font-semibold shadow-2xs'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
               >
                 <Sliders className="w-3.5 h-3.5" />
@@ -658,8 +652,10 @@ export const OverdueEquipmentFilingModal: React.FC<OverdueEquipmentFilingModalPr
               <button
                 type="button"
                 onClick={() => setViewMode('dossier')}
-                className={`px-3 py-1 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
-                  viewMode === 'dossier' ? 'bg-indigo-600 text-white font-bold shadow-xs' : 'text-slate-400 hover:text-white'
+                className={`px-3 py-1 rounded-[8px] transition cursor-pointer flex items-center gap-1.5 ${
+                  viewMode === 'dossier'
+                    ? 'bg-[var(--app-surface)] text-[var(--app-text)] font-semibold shadow-2xs'
+                    : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
                 }`}
               >
                 <ListChecks className="w-3.5 h-3.5" />
@@ -670,19 +666,21 @@ export const OverdueEquipmentFilingModal: React.FC<OverdueEquipmentFilingModalPr
             <button
               type="button"
               onClick={handleLoadFullStandardPreset}
-              className="px-3.5 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 text-amber-200 border border-amber-400/40 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-              title="载入三甲医院标准整修、CMA检测报告与准用核定全套合规模板"
+              className="px-3 py-1.5 bg-[var(--app-accent-soft)] hover:opacity-90 active:scale-95 text-[var(--app-accent)] border border-[var(--app-accent-border)] rounded-[9px] text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
+              title="载入标准整修、检测报告与准用核定合规模板"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span className="hidden sm:inline">载入标准合规模板</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">载入合规模板</span>
             </button>
 
-            <button 
+            <button
+              type="button"
               onClick={onClose}
-              className="text-slate-400 hover:text-white p-1.5 rounded-xl hover:bg-white/10 transition cursor-pointer"
+              className="apple-close-btn"
               title="关闭窗口"
+              aria-label="关闭窗口"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>

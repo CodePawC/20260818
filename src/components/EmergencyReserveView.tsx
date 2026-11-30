@@ -57,7 +57,14 @@ import {
 } from 'lucide-react';
 import { MedicalEquipment, AuthUser, DepartmentMaster, StaffPersonMaster, EquipmentLoanRecord } from '../types';
 import { ApprovalApplication } from '../types/approvalTypes';
-import { EmergencyLoanRecord, loadEmergencyLoans, saveEmergencyLoans } from '../utils/emergencyReserveData';
+import {
+  EMERGENCY_LOAN_STORAGE_KEY,
+  EMERGENCY_LOANS_UPDATED_EVENT,
+  EmergencyLoanRecord,
+  isEmergencyPoolEquipment,
+  loadEmergencyLoans,
+  saveEmergencyLoans,
+} from '../utils/emergencyReserveData';
 import { getUserDepartment, isHeadNurse, isClinicalStaff, isHospitalWidePerspective } from '../utils/authUtils';
 import { getEquipmentPhoto } from '../utils/equipmentPhotoUtils';
 import { ImagePreviewModal } from './ImagePreviewModal';
@@ -217,10 +224,25 @@ export const EmergencyReserveView: React.FC<EmergencyReserveViewProps> = ({
   // 盘点工作站弹窗状态
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
 
-  // 借用记录
+  // 借用记录（监听同页与跨标签同步事件，与全院台账及实时大屏保持实时一致）
   const [loanRecords, setLoanRecords] = useState<EmergencyLoanRecord[]>(() => {
     return loadEmergencyLoans();
   });
+
+  useEffect(() => {
+    const syncLoans = () => setLoanRecords(loadEmergencyLoans());
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === EMERGENCY_LOAN_STORAGE_KEY) {
+        syncLoans();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(EMERGENCY_LOANS_UPDATED_EVENT, syncLoans);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(EMERGENCY_LOANS_UPDATED_EVENT, syncLoans);
+    };
+  }, []);
 
   // 标准跨科室/应急调配借还弹窗与凭证打印状态 (与设备资产台账保持100%对齐)
   const [borrowModalEquipment, setBorrowModalEquipment] = useState<MedicalEquipment | null>(null);
@@ -295,14 +317,9 @@ export const EmergencyReserveView: React.FC<EmergencyReserveViewProps> = ({
     }));
   };
 
-  // 筛选出所有属于“医疗设备应急库”或带有应急标识的设备
+  // 筛选出所有属于“医疗设备应急库”或带有应急标识的设备（与大屏统一口径）
   const emergencyInventory = useMemo(() => {
-    return equipmentList.filter(eq => 
-      eq.department === '医疗设备应急库' || 
-      eq.department?.includes('应急') ||
-      eq.location?.includes('应急') ||
-      eq.id.startsWith('EMG-')
-    );
+    return equipmentList.filter(eq => isEmergencyPoolEquipment(eq));
   }, [equipmentList, photoRefreshKey]);
 
   // 计算当前处于借出状态的设备映射

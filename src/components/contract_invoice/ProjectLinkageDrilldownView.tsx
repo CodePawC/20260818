@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
+import { DepartmentIndexedSelect } from '../common/DepartmentIndexedSelect';
 import {
   ChevronDown,
   ChevronRight,
@@ -278,19 +279,15 @@ export const ProjectLinkageDrilldownView: React.FC<ProjectLinkageDrilldownViewPr
                 </button>
               </div>
 
-              <select
+              <DepartmentIndexedSelect
                 value={departmentFilter}
-                onChange={e => setDepartmentFilter(e.target.value)}
-                aria-label="按归属科室筛选"
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              >
-                <option value="all">全部科室 ({departmentOptions.length})</option>
-                {departmentOptions.map(dept => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
+                onChange={setDepartmentFilter}
+                options={departmentOptions}
+                allValue="all"
+                allLabel={`全部科室 (${departmentOptions.length})`}
+                ariaLabel="按归属科室筛选"
+                className="max-w-[180px]"
+              />
             </>
           )}
 

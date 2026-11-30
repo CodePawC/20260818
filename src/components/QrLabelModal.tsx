@@ -157,28 +157,28 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-200">
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-lg"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-blue-100 text-blue-700 rounded-lg">
-              <QrCode className="w-5 h-5" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <QrCode className="w-4 h-4" />
             </div>
-            <div>
-              <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
-                医疗设备资产二维码二维码标签 (共 {equipmentList.length} 张)
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                标准的院级三联医疗设备固定资产标识贴，包含资产编号、归属科室、出厂SN及扫描校验二维码
-              </p>
-            </div>
+            <h3 className="font-semibold text-[var(--app-text)] text-[0.95rem] tracking-[-0.015em] truncate">
+              医疗设备资产标签 ({equipmentList.length})
+            </h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 transition cursor-pointer p-1.5 rounded-lg hover:bg-slate-200"
+            className="apple-close-btn"
+            aria-label="关闭"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 

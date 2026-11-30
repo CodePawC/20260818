@@ -1,26 +1,18 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  Zap, 
-  Wrench, 
-  Share2, 
-  Barcode, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Clock, 
-  Camera, 
-  Mic, 
-  User, 
-  Send, 
-  Smartphone, 
-  Layers, 
-  Check, 
-  RefreshCw,
+import React, { useState, useMemo, useEffect } from 'react';
+import { DepartmentIndexedSelect } from '../common/DepartmentIndexedSelect';
+import {
+  Zap,
+  Wrench,
+  Share2,
+  Barcode,
+  CheckCircle2,
+  AlertTriangle,
+  Send,
+  Layers,
   Search,
   Building,
-  Radio,
-  FileCheck2,
-  Calendar,
-  Sparkles
+  X,
+  ArrowRight
 } from 'lucide-react';
 import { MedicalEquipment, RepairRecord } from '../../types';
 
@@ -31,26 +23,39 @@ interface ClinicalQuickActionPortalProps {
   onOpenUdiModal: (equipment?: MedicalEquipment) => void;
 }
 
+const COMMON_FAULT_TAGS = [
+  '无法开机 / 通电无反应',
+  '报警鸣叫不停 / 代码异常',
+  '气路泄漏 / 管路接头漏气',
+  '屏幕闪烁 / 触摸失灵',
+  '输液堵塞 / 气泡反复报错',
+  '测量漂移 / 数值严重不准',
+  '外壳破损 / 电缆老化裸露',
+  '除颤放电能量未达标'
+];
+
 export const ClinicalQuickActionPortal: React.FC<ClinicalQuickActionPortalProps> = ({
   equipments,
   onAddRepair,
   onSwitchToEngineeringMode,
   onOpenUdiModal
 }) => {
-  const [activeAction, setActiveAction] = useState<'repair' | 'loan' | 'inspection' | 'udi'>('repair');
-  
-  // 选中的科室与设备
+  const [activeAction, setActiveAction] = useState<'repair' | 'udi' | 'loan' | 'inspection'>('repair');
+
   const departments = useMemo(() => {
     const list = Array.from(new Set(equipments.map(e => e.department).filter(Boolean)));
     return ['全部科室', ...list];
   }, [equipments]);
 
-  const [selectedDept, setSelectedDept] = useState('重症医学科(ICU)');
+  const [selectedDept, setSelectedDept] = useState(() => {
+    const hasIcu = equipments.some(e => e.department === '重症医学科(ICU)');
+    return hasIcu ? '重症医学科(ICU)' : '全部科室';
+  });
   const [selectedEquipmentId, setSelectedEquipmentId] = useState<string>('');
   const [searchEquipTerm, setSearchEquipTerm] = useState('');
 
   // 10秒报修表单项
-  const [selectedFaultTag, setSelectedFaultTag] = useState('无法开机/通电无反应');
+  const [selectedFaultTag, setSelectedFaultTag] = useState(COMMON_FAULT_TAGS[0]);
   const [customFaultNotes, setCustomFaultNotes] = useState('');
   const [reporterName, setReporterName] = useState('张护士 (ICU责任护士)');
   const [reporterPhone, setReporterPhone] = useState('13863309921');
@@ -74,7 +79,17 @@ export const ClinicalQuickActionPortal: React.FC<ClinicalQuickActionPortalProps>
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // 过滤科室设备
+  // ESC 键关闭悬浮窗
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onSwitchToEngineeringMode();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onSwitchToEngineeringMode]);
+
   const deptEquipments = useMemo(() => {
     return equipments.filter(e => {
       if (selectedDept !== '全部科室' && e.department !== selectedDept) return false;
@@ -83,7 +98,7 @@ export const ClinicalQuickActionPortal: React.FC<ClinicalQuickActionPortalProps>
         return (
           e.name.toLowerCase().includes(q) ||
           (e.model && e.model.toLowerCase().includes(q)) ||
-          e.id.includes(q) ||
+          e.id.toLowerCase().includes(q) ||
           (e.sn && e.sn.toLowerCase().includes(q))
         );
       }
@@ -91,9 +106,8 @@ export const ClinicalQuickActionPortal: React.FC<ClinicalQuickActionPortalProps>
     });
   }, [equipments, selectedDept, searchEquipTerm]);
 
-  // 自动选定首台设备
-  React.useEffect(() => {
-    if (deptEquipments.length > 0 && !selectedEquipmentId) {
+  useEffect(() => {
+    if (deptEquipments.length > 0 && !deptEquipments.some(e => e.id === selectedEquipmentId)) {
       setSelectedEquipmentId(deptEquipments[0].id);
     }
   }, [deptEquipments, selectedEquipmentId]);
@@ -102,22 +116,9 @@ export const ClinicalQuickActionPortal: React.FC<ClinicalQuickActionPortalProps>
     return equipments.find(e => e.id === selectedEquipmentId) || deptEquipments[0];
   }, [equipments, selectedEquipmentId, deptEquipments]);
 
-  // 常见极速故障标签
-  const COMMON_FAULT_TAGS = [
-    '无法开机/通电无反应',
-    '报警鸣叫不停/代码异常',
-    '气路泄漏/管路接头漏气',
-    '屏幕闪烁/触摸失灵',
-    '输液堵塞/气泡反复报错',
-    '测量漂移/数值严重不准',
-    '外壳破损/电缆老化裸露',
-    '除颤放电能量未达标'
-  ];
-
-  // 提交 10 秒极速报修
   const handleQuickSubmitRepair = () => {
     if (!currentEquipment) {
-      showToast('error', '请先选择需要报修的设备！');
+      showToast('error', '请先在左侧选择需要报修的设备。');
       return;
     }
 
@@ -125,7 +126,7 @@ export const ClinicalQuickActionPortal: React.FC<ClinicalQuickActionPortalProps>
     setTimeout(() => {
       const faultDesc = `${selectedFaultTag}${customFaultNotes ? '；补充：' + customFaultNotes : ''}`;
       const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
-      
+
       const newRepair: Partial<RepairRecord> = {
         id: `REP-CLINICAL-${Date.now().toString().slice(-6)}`,
         equipmentId: currentEquipment.id,
@@ -140,527 +141,483 @@ export const ClinicalQuickActionPortal: React.FC<ClinicalQuickActionPortalProps>
         resolution: '临床极速报修已直连医工微信/钉钉响应中枢',
         status: '处理中',
         department: currentEquipment.department,
-        reporterName: reporterName,
-        reporterPhone: reporterPhone,
+        reporterName,
+        reporterPhone,
         source: 'platform'
       };
 
       onAddRepair(currentEquipment.id, newRepair);
       setIsSubmitting(false);
-      showToast('success', `【10秒极速报修已发送】工单已推送至医工部值班工程师，预计 15 分钟内响应！`);
+      showToast('success', `极速报修已发送：【${currentEquipment.name}】已推送值班医工，预计 15 分钟内响应。`);
       setCustomFaultNotes('');
-    }, 400);
+    }, 350);
   };
 
-  // 提交 10 秒借调
   const handleQuickSubmitLoan = () => {
     if (!currentEquipment) return;
-    showToast('success', `【10秒应急借调完成】设备【${currentEquipment.name}】已成功出借至【${targetBorrowDept}】，交接无纸化归档！`);
+    showToast('success', `应急借调已完成：【${currentEquipment.name}】已出借至【${targetBorrowDept}】并电子归档。`);
   };
 
-  // 提交 10 秒点检
   const handleQuickSubmitInspection = () => {
     if (!currentEquipment) return;
-    showToast('success', `【10秒巡检打卡完成】设备【${currentEquipment.name}】当班点检全部合格，状态正常！`);
+    showToast('success', `当班点检已打卡：【${currentEquipment.name}】状态完好，合规留痕。`);
   };
 
+  const ACTION_TABS = [
+    { key: 'repair' as const, label: '10秒极速报修', sub: '直推值班医工', icon: Wrench, accent: 'text-[#D70015] dark:text-[#FF6961]' },
+    { key: 'udi' as const, label: 'UDI 专耗挂靠', sub: '白名单防错配', icon: Barcode, accent: 'text-[var(--app-accent)]' },
+    { key: 'loan' as const, label: '应急跨科借调', sub: '抢救一键出库', icon: Share2, accent: 'text-amber-600 dark:text-amber-400' },
+    { key: 'inspection' as const, label: '当班巡检打卡', sub: '设备待命确认', icon: CheckCircle2, accent: 'text-emerald-600 dark:text-emerald-400' }
+  ];
+
   return (
-    <div className="space-y-6">
-      
-      {/* 顶部临床极简欢迎与双轨切换指示条 */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-cyan-950/60 border border-slate-700/80 p-5 shadow-lg flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-cyan-500/20 border border-cyan-400 text-cyan-300">
-            <Zap className="w-6 h-6 animate-pulse" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold text-white tracking-wide">
-                临床极简极速工作台 (10-Second Quick Portal)
-              </h1>
-              <span className="px-2 py-0.5 text-xs font-mono bg-cyan-950 text-cyan-300 border border-cyan-800">
-                双轨模式 · 临床专属
-              </span>
+    <div
+      className="apple-modal-backdrop"
+      onClick={onSwitchToEngineeringMode}
+      role="dialog"
+      aria-modal="true"
+      aria-label="临床极速流工作台"
+    >
+      <div
+        className="apple-modal-panel apple-modal-lg"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* 顶部 Apple 毛玻璃标题栏 */}
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-[11px] bg-[var(--app-accent-soft)] border border-[var(--app-accent-border)] text-[var(--app-accent)] flex items-center justify-center shrink-0">
+              <Zap className="w-4.5 h-4.5" strokeWidth={2} />
             </div>
-            <p className="text-xs text-slate-400 mt-1">
-              五莲县人民医院临床护士与值班医师直达窗口 · 10 秒完成扫码报修、应急借调、专耗挂靠与当班打卡
-            </p>
+            <div className="min-w-0">
+              <h2 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+                临床极速流
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onSwitchToEngineeringMode}
+              className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] text-xs font-medium bg-[var(--app-surface)] hover:bg-[var(--app-surface-hover)] text-[var(--app-text-secondary)] border border-[var(--app-border)] transition-colors cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5 text-[var(--app-accent)]" />
+              <span>返回医工台账</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSwitchToEngineeringMode}
+              className="apple-close-btn"
+              title="关闭 (ESC)"
+              aria-label="关闭临床极速流"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onSwitchToEngineeringMode}
-            className="flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 transition-colors cursor-pointer"
-          >
-            <Layers className="w-4 h-4 text-cyan-400" />
-            切换至【医工全能深度台账】
-          </button>
-        </div>
-      </div>
-
-      {/* 消息提示条 */}
-      {toastMessage && (
-        <div className={`p-4 text-xs font-medium flex items-center justify-between border ${
-          toastMessage.type === 'success' 
-            ? 'bg-emerald-950/80 border-emerald-700 text-emerald-200' 
-            : 'bg-rose-950/80 border-rose-700 text-rose-200'
-        }`}>
-          <span className="flex items-center gap-2">
-            {toastMessage.type === 'success' ? <CheckCircle2 className="w-5 h-5 text-emerald-400" /> : <AlertTriangle className="w-5 h-5 text-rose-400" />}
-            {toastMessage.text}
-          </span>
-          <button onClick={() => setToastMessage(null)} className="text-slate-400 hover:text-white">
-            ✕
-          </button>
-        </div>
-      )}
-
-      {/* 核心功能选项卡 */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <button
-          onClick={() => setActiveAction('repair')}
-          className={`p-4 border text-left transition-colors cursor-pointer ${
-            activeAction === 'repair'
-              ? 'bg-rose-950/50 border-rose-600 text-white shadow-md'
-              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className="p-2 bg-rose-900/50 text-rose-300 border border-rose-700/60">
-              <Wrench className="w-5 h-5" />
-            </span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 bg-black/40 text-rose-400 border border-rose-900">
-              10秒完成
-            </span>
-          </div>
-          <div className="text-sm font-bold text-white">10秒极速报修</div>
-          <p className="text-xs text-slate-400 mt-1">点选常见故障标签，直推值班医工</p>
-        </button>
-
-        <button
-          onClick={() => setActiveAction('udi')}
-          className={`p-4 border text-left transition-colors cursor-pointer ${
-            activeAction === 'udi'
-              ? 'bg-cyan-950/50 border-cyan-500 text-white shadow-md'
-              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className="p-2 bg-cyan-900/50 text-cyan-300 border border-cyan-700/60">
-              <Barcode className="w-5 h-5" />
-            </span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 bg-black/40 text-cyan-400 border border-cyan-900">
-              UDI 追溯
-            </span>
-          </div>
-          <div className="text-sm font-bold text-white">专机专耗扫码挂靠</div>
-          <p className="text-xs text-slate-400 mt-1">防错配白名单核验，病案穿透关联</p>
-        </button>
-
-        <button
-          onClick={() => setActiveAction('loan')}
-          className={`p-4 border text-left transition-colors cursor-pointer ${
-            activeAction === 'loan'
-              ? 'bg-amber-950/50 border-amber-600 text-white shadow-md'
-              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className="p-2 bg-amber-900/50 text-amber-300 border border-amber-700/60">
-              <Share2 className="w-5 h-5" />
-            </span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 bg-black/40 text-amber-400 border border-amber-900">
-              应急调拨
-            </span>
-          </div>
-          <div className="text-sm font-bold text-white">10秒跨科借调</div>
-          <p className="text-xs text-slate-400 mt-1">抢救应急出库交接，一键电子签署</p>
-        </button>
-
-        <button
-          onClick={() => setActiveAction('inspection')}
-          className={`p-4 border text-left transition-colors cursor-pointer ${
-            activeAction === 'inspection'
-              ? 'bg-emerald-950/50 border-emerald-500 text-white shadow-md'
-              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-          }`}
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className="p-2 bg-emerald-900/50 text-emerald-300 border border-emerald-700/60">
-              <CheckCircle2 className="w-5 h-5" />
-            </span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 bg-black/40 text-emerald-400 border border-emerald-900">
-              班次点检
-            </span>
-          </div>
-          <div className="text-sm font-bold text-white">10秒巡检打卡</div>
-          <p className="text-xs text-slate-400 mt-1">设备完好状态确认，异常直转工单</p>
-        </button>
-      </div>
-
-      {/* 主工作区 */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* 左侧：目标设备极简选择卡 */}
-        <div className="lg:col-span-5 space-y-4">
-          <div className="bg-slate-900 border border-slate-800 p-4 space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                <Building className="w-4 h-4 text-cyan-400" />
-                当前所在科室设备列表
-              </span>
-              <select
-                value={selectedDept}
-                onChange={(e) => setSelectedDept(e.target.value)}
-                className="px-2 py-1 text-xs bg-slate-950 border border-slate-700 text-slate-200 focus:outline-hidden"
-              >
-                {departments.map(d => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
-              <input
-                type="text"
-                value={searchEquipTerm}
-                onChange={(e) => setSearchEquipTerm(e.target.value)}
-                placeholder="快速筛选设备名称、型号或序列号..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-950 border border-slate-700 text-slate-200 focus:outline-hidden rounded-none"
-              />
-            </div>
-
-            <div className="max-h-[380px] overflow-y-auto space-y-2 pr-1">
-              {deptEquipments.map(equip => {
-                const isSelected = equip.id === selectedEquipmentId;
-                return (
-                  <div
-                    key={equip.id}
-                    onClick={() => setSelectedEquipmentId(equip.id)}
-                    className={`p-3 border cursor-pointer transition-all ${
-                      isSelected
-                        ? 'bg-cyan-950/40 border-cyan-500 shadow-sm'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                          {equip.name}
-                          {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>}
-                        </div>
-                        <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                          型号: {equip.model || '无型号'} · SN: {equip.sn || '-'}
-                        </div>
-                      </div>
-                      <span className={`px-2 py-0.5 text-[10px] font-mono ${
-                        equip.status === '正常运行' 
-                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' 
-                          : equip.status === '故障待修'
-                          ? 'bg-rose-950 text-rose-300 border border-rose-800'
-                          : 'bg-amber-950 text-amber-300 border border-amber-800'
-                      }`}>
-                        {equip.status}
-                      </span>
+        {/* 苹果分段式功能切换轨 */}
+        <div className="px-5 py-3 border-b border-[var(--app-border)] bg-[var(--app-surface-subtle)]/55 shrink-0">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {ACTION_TABS.map(tab => {
+              const Icon = tab.icon;
+              const isActive = activeAction === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveAction(tab.key)}
+                  className={`px-3 py-2.5 rounded-[12px] text-left border transition-all cursor-pointer flex items-center gap-2.5 ${
+                    isActive
+                      ? 'bg-[var(--app-surface)] border-[var(--app-accent-border)] shadow-xs'
+                      : 'bg-transparent border-transparent hover:bg-[var(--app-surface)]/70 hover:border-[var(--app-border)]'
+                  }`}
+                >
+                  <div className={`w-8 h-8 rounded-[9px] flex items-center justify-center shrink-0 ${
+                    isActive ? 'bg-[var(--app-accent-soft)]' : 'bg-[var(--app-surface-subtle)]'
+                  }`}>
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-[var(--app-accent)]' : tab.accent}`} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className={`text-[12.5px] font-semibold truncate ${
+                      isActive ? 'text-[var(--app-text)]' : 'text-[var(--app-text-secondary)]'
+                    }`}>
+                      {tab.label}
                     </div>
-
-                    <div className="mt-2 text-[10px] text-slate-500 flex items-center justify-between font-mono border-t border-slate-800/80 pt-1.5">
-                      <span>位置: {equip.location || equip.department}</span>
-                      <span>内部编号: {equip.internalNo || equip.id}</span>
+                    <div className="text-[11px] text-[var(--app-text-muted)] truncate">
+                      {tab.sub}
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* 右侧：10秒动作表单面板 */}
-        <div className="lg:col-span-7">
-          
-          {/* 1. 10秒极速报修 */}
-          {activeAction === 'repair' && (
-            <div className="bg-slate-900 border border-slate-800 p-5 space-y-5">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-rose-950 text-rose-400 border border-rose-800">
-                    <Wrench className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">10 秒极速报修直通车</h3>
-                    <p className="text-[11px] text-slate-400">一键点选常见故障，自动填报设备信息与位置</p>
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isUrgent}
-                    onChange={(e) => setIsUrgent(e.target.checked)}
-                    className="accent-rose-500"
-                  />
-                  <span className={isUrgent ? 'text-rose-400 animate-pulse font-bold' : 'text-slate-400'}>
-                    紧急抢救设备 (特急响优先)
-                  </span>
-                </label>
-              </div>
-
-              {currentEquipment && (
-                <div className="p-3 bg-slate-950 border border-slate-800 text-xs text-slate-300 flex items-center justify-between font-mono">
-                  <div>报修目标: <strong className="text-white font-sans">{currentEquipment.name}</strong> ({currentEquipment.model})</div>
-                  <div>科室: {currentEquipment.department}</div>
-                </div>
+        {/* 内联反馈提示条 */}
+        {toastMessage && (
+          <div className={`px-5 py-2.5 text-xs font-medium flex items-center justify-between border-b shrink-0 ${
+            toastMessage.type === 'success'
+              ? 'bg-emerald-50/90 dark:bg-emerald-500/15 border-emerald-200/80 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+              : 'bg-rose-50/90 dark:bg-rose-500/15 border-rose-200/80 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
+          }`}>
+            <span className="flex items-center gap-2">
+              {toastMessage.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
               )}
+              <span>{toastMessage.text}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setToastMessage(null)}
+              className="opacity-70 hover:opacity-100 p-0.5 cursor-pointer"
+              aria-label="关闭提示"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
-              {/* 常见故障标签选择 */}
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-2">
-                  点选现场故障表现 (单选即刻预填):
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {COMMON_FAULT_TAGS.map(tag => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => setSelectedFaultTag(tag)}
-                      className={`p-2.5 text-xs text-left border transition-all cursor-pointer ${
-                        selectedFaultTag === tag
-                          ? 'bg-rose-950/60 border-rose-500 text-rose-200 font-medium'
-                          : 'bg-slate-950/80 border-slate-800 text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      • {tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 补充现场说明 */}
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
-                  <span>现场补充描述 (可选，支持语音转文字):</span>
-                  <span className="text-[11px] text-slate-500 font-mono">非必填</span>
-                </label>
-                <textarea
-                  rows={2}
-                  value={customFaultNotes}
-                  onChange={(e) => setCustomFaultNotes(e.target.value)}
-                  placeholder="如：插上电源无任何蜂鸣提示，电源线接头处稍有松脱，急需协助..."
-                  className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-700 text-slate-100 rounded-none focus:outline-hidden focus:border-rose-500"
+        {/* 主体左右分栏：左侧科室设备快选 + 右侧极速操作面板 */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+          {/* 左侧：所在科室设备列表 */}
+          <div className="lg:col-span-5 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-[var(--app-border)] bg-[var(--app-surface-subtle)]/35">
+            <div className="p-3.5 space-y-2.5 border-b border-[var(--app-border)] shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--app-text)] flex items-center gap-1.5">
+                  <Building className="w-3.5 h-3.5 text-[var(--app-accent)]" />
+                  <span>科室设备</span>
+                  <span className="text-[11px] font-mono tabular-nums text-[var(--app-text-muted)]">
+                    ({deptEquipments.length})
+                  </span>
+                </span>
+                <DepartmentIndexedSelect
+                  value={selectedDept}
+                  onChange={setSelectedDept}
+                  options={departments}
+                  hideAllOption={true}
+                  allowClear={false}
+                  ariaLabel="切换临床科室"
+                  className="max-w-[190px]"
                 />
               </div>
 
-              {/* 报修人联系方式 */}
-              <div className="grid grid-cols-2 gap-4 text-xs">
-                <div>
-                  <label className="block text-slate-400 mb-1">报修医护姓名</label>
-                  <input
-                    type="text"
-                    value={reporterName}
-                    onChange={(e) => setReporterName(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 text-white rounded-none focus:outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">现场联系电话 (座机/手机)</label>
-                  <input
-                    type="text"
-                    value={reporterPhone}
-                    onChange={(e) => setReporterPhone(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 text-white rounded-none focus:outline-hidden font-mono"
-                  />
-                </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[var(--app-text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchEquipTerm}
+                  onChange={e => setSearchEquipTerm(e.target.value)}
+                  placeholder="筛选设备名称、型号或序列号..."
+                  className="w-full h-8.5 pl-8.5 pr-3 text-xs bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text)] placeholder:text-[var(--app-text-muted)] rounded-[10px] focus:outline-none"
+                />
               </div>
-
-              {/* 提交按钮 */}
-              <button
-                onClick={handleQuickSubmitRepair}
-                disabled={isSubmitting}
-                className="w-full py-3 text-xs font-bold uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white border border-rose-400 transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-lg"
-              >
-                <Send className="w-4 h-4" />
-                {isSubmitting ? '正在极速派单并推送企业微信...' : '一键极速报修 (自动指派当班医工)'}
-              </button>
             </div>
-          )}
 
-          {/* 2. UDI 专机专耗扫码挂靠 */}
-          {activeAction === 'udi' && (
-            <div className="bg-slate-900 border border-slate-800 p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-cyan-950 text-cyan-400 border border-cyan-800">
-                    <Barcode className="w-4 h-4" />
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5 custom-scrollbar">
+              {deptEquipments.length === 0 ? (
+                <div className="py-12 text-center text-xs text-[var(--app-text-muted)]">
+                  当前筛选条件下暂无设备
+                </div>
+              ) : (
+                deptEquipments.map(equip => {
+                  const isSelected = equip.id === currentEquipment?.id;
+                  return (
+                    <button
+                      key={equip.id}
+                      type="button"
+                      onClick={() => setSelectedEquipmentId(equip.id)}
+                      className={`w-full text-left p-3 rounded-[12px] border transition-all cursor-pointer ${
+                        isSelected
+                          ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] shadow-2xs'
+                          : 'bg-[var(--app-surface)] border-[var(--app-border-subtle)] hover:border-[var(--app-border-strong)]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-semibold text-[var(--app-text)] truncate">
+                            {equip.name}
+                          </div>
+                          <div className="text-[11px] text-[var(--app-text-muted)] font-mono tabular-nums truncate mt-0.5">
+                            {equip.model || '标准型'} · SN {equip.sn || '-'}
+                          </div>
+                        </div>
+                        <span className={`text-[11px] font-medium shrink-0 ${
+                          equip.status === '正常运行'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : equip.status === '故障待修'
+                            ? 'text-[#D70015] dark:text-[#FF6961]'
+                            : 'text-amber-600 dark:text-amber-400'
+                        }`}>
+                          {equip.status}
+                        </span>
+                      </div>
+                      <div className="mt-2 pt-1.5 border-t border-[var(--app-border-subtle)] flex items-center justify-between text-[10.5px] text-[var(--app-text-muted)] font-mono tabular-nums">
+                        <span className="truncate font-sans">{equip.usageLocation || equip.location || equip.department}</span>
+                        <span className="shrink-0">{equip.internalNo || equip.id}</span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* 右侧：10 秒动作表单面板 */}
+          <div className="lg:col-span-7 flex-1 min-h-0 overflow-y-auto p-5 custom-scrollbar">
+            {/* 当前选中设备上下文条 */}
+            {currentEquipment && (
+              <div className="mb-4 px-3.5 py-2.5 rounded-[12px] bg-[var(--app-surface-subtle)] border border-[var(--app-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <span className="text-[var(--app-text-muted)]">当前设备：</span>
+                  <strong className="font-semibold text-[var(--app-text)]">{currentEquipment.name}</strong>
+                  <span className="text-[var(--app-text-muted)] font-mono ml-1.5">
+                    ({currentEquipment.model || '标准型'})
+                  </span>
+                </div>
+                <span className="text-[11px] text-[var(--app-text-secondary)] font-medium">
+                  {currentEquipment.department}
+                </span>
+              </div>
+            )}
+
+            {/* 1. 10秒极速报修 */}
+            {activeAction === 'repair' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--app-text)]">10 秒极速报修</h3>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none px-3 py-1.5 rounded-[10px] border border-[var(--app-border)] bg-[var(--app-surface-subtle)]">
+                    <input
+                      type="checkbox"
+                      checked={isUrgent}
+                      onChange={e => setIsUrgent(e.target.checked)}
+                      className="accent-[#FF3B30] w-3.5 h-3.5"
+                    />
+                    <span className={isUrgent ? 'text-[#D70015] dark:text-[#FF6961] font-semibold' : 'text-[var(--app-text-secondary)]'}>
+                      急救生命支持优先 (P1)
+                    </span>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[var(--app-text-secondary)] mb-2">
+                    现场常见故障表现
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {COMMON_FAULT_TAGS.map(tag => {
+                      const active = selectedFaultTag === tag;
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => setSelectedFaultTag(tag)}
+                          className={`px-3 py-2.5 rounded-[10px] text-xs text-left border transition-all cursor-pointer ${
+                            active
+                              ? 'bg-[#FF3B30]/[0.08] border-[#FF3B30]/40 text-[#D70015] dark:text-[#FF6961] font-semibold'
+                              : 'bg-[var(--app-surface)] border-[var(--app-border)] text-[var(--app-text-secondary)] hover:border-[var(--app-border-strong)] hover:text-[var(--app-text)]'
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-medium text-[var(--app-text-secondary)]">
+                      现场补充说明
+                    </label>
+                    <span className="text-[11px] text-[var(--app-text-muted)]">选填</span>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={customFaultNotes}
+                    onChange={e => setCustomFaultNotes(e.target.value)}
+                    placeholder="例如：插上电源无蜂鸣提示、电源线接头松脱、屏幕上报错代码等..."
+                    className="w-full px-3 py-2 text-xs bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text)] placeholder:text-[var(--app-text-muted)] rounded-[10px] resize-none focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block text-[var(--app-text-secondary)] font-medium mb-1">
+                      报修医护姓名
+                    </label>
+                    <input
+                      type="text"
+                      value={reporterName}
+                      onChange={e => setReporterName(e.target.value)}
+                      className="w-full h-9 px-3 bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text)] rounded-[10px] focus:outline-none"
+                    />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-white">专机专用耗材极速扫码挂靠</h3>
-                    <p className="text-[11px] text-slate-400">上机前自动校验耗材与主机白名单，阻断非兼容/过期耗材</p>
+                    <label className="block text-[var(--app-text-secondary)] font-medium mb-1">
+                      现场联系电话
+                    </label>
+                    <input
+                      type="text"
+                      value={reporterPhone}
+                      onChange={e => setReporterPhone(e.target.value)}
+                      className="w-full h-9 px-3 bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text)] rounded-[10px] font-mono tabular-nums focus:outline-none"
+                    />
                   </div>
                 </div>
-              </div>
 
-              <div className="p-4 bg-slate-950 border border-slate-800 space-y-3">
-                <div className="text-xs text-slate-300">
-                  当前选定挂靠设备: <strong className="text-cyan-400 font-sans">{currentEquipment?.name}</strong>
-                  <span className="text-slate-500 font-mono ml-2">({currentEquipment?.model || '标准型'})</span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  请使用扫码枪对准耗材外包装箱上的 UDI 二维码进行扫码。系统将自动解析出 DI 编码、批号 LOT 及有效期，并完成专机防错配核验。
-                </p>
-                <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={handleQuickSubmitRepair}
+                  disabled={isSubmitting}
+                  className="w-full h-10 rounded-[12px] text-xs font-semibold bg-[#FF3B30] hover:bg-[#E02D23] disabled:opacity-60 text-white transition-all cursor-pointer flex items-center justify-center gap-2 shadow-xs active:scale-[0.99]"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{isSubmitting ? '正在极速派单并通知当班医工...' : '一键极速报修（自动通知当班医工）'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* 2. UDI 专机专耗扫码挂靠 */}
+            {activeAction === 'udi' && (
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-[var(--app-text)]">专机专耗扫码挂靠</h3>
+                <div className="p-4 rounded-[14px] bg-[var(--app-surface-subtle)] border border-[var(--app-border)] flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs text-[var(--app-text-secondary)]">
+                    目标主机：<strong className="text-[var(--app-text)] font-semibold">{currentEquipment?.name || '未选择'}</strong>
+                  </div>
                   <button
-                    onClick={() => onOpenUdiModal(currentEquipment)}
-                    className="px-5 py-2.5 text-xs font-bold bg-cyan-600 hover:bg-cyan-500 text-slate-950 border border-cyan-400 transition-colors cursor-pointer flex items-center gap-2"
+                    type="button"
+                    onClick={() => {
+                      onSwitchToEngineeringMode();
+                      onOpenUdiModal(currentEquipment);
+                    }}
+                    className="h-9 px-4 rounded-[10px] text-xs font-semibold bg-[var(--app-accent-solid)] hover:bg-[var(--app-accent-hover)] text-white transition-colors cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <Barcode className="w-4 h-4" />
-                    进入 UDI 扫码配伍与全生命周期工作台
+                    <span>打开 UDI 工作台</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* 3. 10秒应急借调 */}
-          {activeAction === 'loan' && (
-            <div className="bg-slate-900 border border-slate-800 p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-amber-950 text-amber-400 border border-amber-800">
-                    <Share2 className="w-4 h-4" />
+            {/* 3. 10秒应急跨科借调 */}
+            {activeAction === 'loan' && (
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-[var(--app-text)]">应急跨科借调</h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block text-[var(--app-text-secondary)] font-medium mb-1">
+                      借用接收科室
+                    </label>
+                    <select
+                      value={targetBorrowDept}
+                      onChange={e => setTargetBorrowDept(e.target.value)}
+                      className="w-full h-9 px-3 bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text)] rounded-[10px] focus:outline-none"
+                    >
+                      <option value="急诊抢救室">急诊抢救室</option>
+                      <option value="重症医学科(ICU)">重症医学科(ICU)</option>
+                      <option value="手术室">手术室</option>
+                      <option value="新生儿科">新生儿科</option>
+                      <option value="心内科CCU">心内科CCU</option>
+                    </select>
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-white">10 秒应急跨科借调交接</h3>
-                    <p className="text-[11px] text-slate-400">急抢救专用设备即刻出库，无纸化电子归档</p>
+                    <label className="block text-[var(--app-text-secondary)] font-medium mb-1">
+                      借调经手人
+                    </label>
+                    <input
+                      type="text"
+                      value={borrowerName}
+                      onChange={e => setBorrowerName(e.target.value)}
+                      className="w-full h-9 px-3 bg-[var(--app-surface)] border border-[var(--app-border)] text-[var(--app-text)] rounded-[10px] focus:outline-none"
+                    />
                   </div>
                 </div>
-              </div>
 
-              {currentEquipment && (
-                <div className="p-3 bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono">
-                  出借设备: <strong className="text-white font-sans">{currentEquipment.name}</strong> · 产权科室: {currentEquipment.department}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-4 text-xs">
-                <div>
-                  <label className="block text-slate-400 mb-1">借用接收科室</label>
-                  <select
-                    value={targetBorrowDept}
-                    onChange={(e) => setTargetBorrowDept(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 text-white rounded-none focus:outline-hidden"
-                  >
-                    <option value="急诊抢救室">急诊抢救室</option>
-                    <option value="重症医学科(ICU)">重症医学科(ICU)</option>
-                    <option value="手术室">手术室</option>
-                    <option value="新生儿科">新生儿科</option>
-                    <option value="心内科CCU">心内科CCU</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">借调经手人</label>
-                  <input
-                    type="text"
-                    value={borrowerName}
-                    onChange={(e) => setBorrowerName(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 text-white rounded-none focus:outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div className="p-3 bg-slate-950 border border-slate-800 text-xs text-slate-400 space-y-1">
-                <div className="font-semibold text-slate-300">随借附件快速核查:</div>
-                <div className="flex gap-4">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="accent-amber-500" /> 主机电源线
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="accent-amber-500" /> 传感器/导联
-                  </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="accent-amber-500" /> 备用电池
-                  </label>
-                </div>
-              </div>
-
-              <button
-                onClick={handleQuickSubmitLoan}
-                className="w-full py-2.5 text-xs font-bold uppercase tracking-wider bg-amber-600 hover:bg-amber-500 text-slate-950 border border-amber-400 transition-colors cursor-pointer flex items-center justify-center gap-2"
-              >
-                <Share2 className="w-4 h-4" />
-                确认借出并生成电子存证交接单
-              </button>
-            </div>
-          )}
-
-          {/* 4. 10秒当班巡检打卡 */}
-          {activeAction === 'inspection' && (
-            <div className="bg-slate-900 border border-slate-800 p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-emerald-950 text-emerald-400 border border-emerald-800">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">10 秒当班日常点检打卡</h3>
-                    <p className="text-[11px] text-slate-400">护士站快速确认待命状态，合规留痕</p>
+                <div className="p-3.5 rounded-[12px] bg-[var(--app-surface-subtle)] border border-[var(--app-border)] text-xs space-y-2">
+                  <div className="font-medium text-[var(--app-text)]">随借附件快速核查</div>
+                  <div className="flex flex-wrap gap-4 text-[var(--app-text-secondary)]">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" defaultChecked className="accent-[var(--app-accent-solid)]" />
+                      <span>主机电源线</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" defaultChecked className="accent-[var(--app-accent-solid)]" />
+                      <span>传感器 / 导联</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" defaultChecked className="accent-[var(--app-accent-solid)]" />
+                      <span>备用电池</span>
+                    </label>
                   </div>
                 </div>
-              </div>
 
-              {currentEquipment && (
-                <div className="p-3 bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono">
-                  点检设备: <strong className="text-white font-sans">{currentEquipment.name}</strong> ({currentEquipment.model})
+                <button
+                  type="button"
+                  onClick={handleQuickSubmitLoan}
+                  className="w-full h-10 rounded-[12px] text-xs font-semibold bg-[var(--app-accent-solid)] hover:bg-[var(--app-accent-hover)] text-white transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>确认借出并生成电子存证交接单</span>
+                </button>
+              </div>
+            )}
+
+            {/* 4. 10秒当班巡检打卡 */}
+            {activeAction === 'inspection' && (
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-[var(--app-text)]">当班日常点检打卡</h3>
+
+                <div className="space-y-2">
+                  {[
+                    { label: '1. 设备外观洁净，无破损、裂纹及液体泼溅', checked: checkAppearance, onChange: setCheckAppearance },
+                    { label: '2. 电源指示灯正常，开机自检通过，无报警鸣叫', checked: checkPower, onChange: setCheckPower },
+                    { label: '3. 标配附件齐全（探头 / 管路 / 导联），无缺失', checked: checkAccessories, onChange: setCheckAccessories }
+                  ].map(item => (
+                    <label
+                      key={item.label}
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-[12px] bg-[var(--app-surface-subtle)] border border-[var(--app-border)] text-xs cursor-pointer hover:border-[var(--app-border-strong)] transition-colors"
+                    >
+                      <span className="text-[var(--app-text)]">{item.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={item.checked}
+                        onChange={e => item.onChange(e.target.checked)}
+                        className="accent-emerald-600 w-4 h-4 shrink-0"
+                      />
+                    </label>
+                  ))}
                 </div>
-              )}
 
-              <div className="space-y-2.5">
-                <label className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 text-xs cursor-pointer hover:border-slate-700">
-                  <span className="text-slate-200">1. 设备外观洁净，无破损、裂纹及液体泼溅</span>
-                  <input
-                    type="checkbox"
-                    checked={checkAppearance}
-                    onChange={(e) => setCheckAppearance(e.target.checked)}
-                    className="accent-emerald-500 w-4 h-4"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 text-xs cursor-pointer hover:border-slate-700">
-                  <span className="text-slate-200">2. 电源指示灯正常，开机自检通过，无报警鸣叫</span>
-                  <input
-                    type="checkbox"
-                    checked={checkPower}
-                    onChange={(e) => setCheckPower(e.target.checked)}
-                    className="accent-emerald-500 w-4 h-4"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 text-xs cursor-pointer hover:border-slate-700">
-                  <span className="text-slate-200">3. 标配附件齐全（探头/管路/导联），无缺失</span>
-                  <input
-                    type="checkbox"
-                    checked={checkAccessories}
-                    onChange={(e) => setCheckAccessories(e.target.checked)}
-                    className="accent-emerald-500 w-4 h-4"
-                  />
-                </label>
+                <button
+                  type="button"
+                  onClick={handleQuickSubmitInspection}
+                  className="w-full h-10 rounded-[12px] text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99]"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>点检合格，一键完成当班打卡</span>
+                </button>
               </div>
-
-              <button
-                onClick={handleQuickSubmitInspection}
-                className="w-full py-2.5 text-xs font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-slate-950 border border-emerald-400 transition-colors cursor-pointer flex items-center justify-center gap-2"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                点检合格，一键完成当班打卡
-              </button>
-            </div>
-          )}
-
+            )}
+          </div>
         </div>
 
+        {/* 底部操作栏 */}
+        <div className="apple-modal-footer justify-end text-xs">
+          <button
+            type="button"
+            onClick={onSwitchToEngineeringMode}
+            className="h-8 px-3.5 rounded-[10px] text-xs font-medium bg-[var(--app-surface)] hover:bg-[var(--app-surface-hover)] text-[var(--app-text)] border border-[var(--app-border)] transition-colors cursor-pointer"
+          >
+            关闭
+          </button>
+        </div>
       </div>
-
     </div>
   );
 };

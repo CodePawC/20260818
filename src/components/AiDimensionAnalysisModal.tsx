@@ -461,49 +461,41 @@ ${batchResult.prioritizedDevices.map((d, i) => `${i + 1}. [${d.equipmentId}] ${d
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-6xl rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[92vh] overflow-hidden my-auto">
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-xl h-[88vh]"
+        onClick={e => e.stopPropagation()}
+      >
         {/* 1. Modal Top Bar */}
-        <div className="px-5 py-3.5 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between shrink-0 shadow-md">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-gradient-to-tr from-cyan-500 to-indigo-500 rounded-xl shadow-md text-white flex items-center justify-center">
-              <Sparkles className="w-5 h-5" />
+        <div className="apple-modal-header flex-wrap gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <Sparkles className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold tracking-tight text-white flex items-center gap-2">
-                  <span>医疗装备多维智能研判与决策</span>
-                </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 flex items-center gap-1">
-                  <Bot className="w-3 h-3 text-cyan-300" />
-                  <span>临床工程与资产运营专家 AI</span>
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 mt-0.5">
-                支持单台深度推演与多台设备群体横向比对，围绕出厂年限、有效到期日、维保止损与运营效益全周期赋能
-              </p>
-            </div>
+            <h2 className="text-[0.95rem] font-semibold tracking-[-0.015em] text-[var(--app-text)] truncate">
+              医疗装备多维研判与决策
+            </h2>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
             {analysisScope === 'single' ? (
               <>
                 <button
                   type="button"
                   onClick={() => setShowPdfPreview(true)}
-                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 border border-blue-400/30"
+                  className="px-3 py-1.5 bg-[var(--app-accent-solid)] hover:bg-[var(--app-accent-hover)] text-white rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer active:scale-95"
                   title="预览并导出标准 A4 PDF 健康分析报告"
                 >
-                  <FileText className="w-3.5 h-3.5 text-blue-100" />
+                  <FileText className="w-3.5 h-3.5" />
                   <span>PDF 报告预览</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleCopySingleReport}
-                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer border border-white/10 active:scale-95"
+                  className="px-3 py-1.5 bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text)] rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer border border-[var(--app-border)] active:scale-95"
                   title="复制健康分析报告文本"
                 >
-                  {copiedText ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-slate-300" />}
+                  {copiedText ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />}
                   <span>{copiedText ? '已复制' : '复制文本'}</span>
                 </button>
               </>
@@ -512,76 +504,74 @@ ${batchResult.prioritizedDevices.map((d, i) => `${i + 1}. [${d.equipmentId}] ${d
                 <button
                   type="button"
                   onClick={() => setShowPdfPreview(true)}
-                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 border border-blue-400/30"
+                  className="px-3 py-1.5 bg-[var(--app-accent-solid)] hover:bg-[var(--app-accent-hover)] text-white rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer active:scale-95"
                   title="在同一个标准 A4 PDF 报告中汇总包含所有选中的多台设备"
                 >
-                  <FileText className="w-3.5 h-3.5 text-blue-100" />
-                  <span>PDF 群体报告预览 ({candidateDevices.length}台汇总)</span>
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>PDF 群体报告 ({candidateDevices.length}台)</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleExportBatchCsv}
-                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 border border-emerald-400/30"
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer active:scale-95"
                   title="导出选中的所有设备群体研判数据台账"
                 >
-                  <Download className="w-3.5 h-3.5 text-emerald-100" />
-                  <span>导出批量台账 (CSV)</span>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>导出 CSV</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleCopyBatchReport}
-                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer border border-white/10 active:scale-95"
+                  className="px-3 py-1.5 bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text)] rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer border border-[var(--app-border)] active:scale-95"
                   title="复制群体多台设备综合研判报告"
                 >
-                  {copiedText ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-slate-300" />}
-                  <span>{copiedText ? '已复制' : '复制群体报告'}</span>
+                  {copiedText ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />}
+                  <span>{copiedText ? '已复制' : '复制报告'}</span>
                 </button>
               </>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition cursor-pointer"
+              className="apple-close-btn"
               title="关闭"
+              aria-label="关闭"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* 1.5 Mode Switcher Tabs */}
-        <div className="px-5 py-2.5 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2">
+        <div className="px-5 py-2.5 bg-[var(--app-surface-subtle)]/75 border-b border-[var(--app-border)] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="inline-flex items-center gap-1 p-0.5 bg-[var(--app-surface)] border border-[var(--app-border)] rounded-[10px]">
             <button
               type="button"
               onClick={() => setAnalysisScope('batch')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-[8px] text-xs font-medium transition flex items-center gap-1.5 cursor-pointer ${
                 analysisScope === 'batch'
-                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md border border-blue-400/40'
-                  : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700'
+                  ? 'bg-[var(--app-accent-soft)] text-[var(--app-accent)] font-semibold'
+                  : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
               }`}
             >
-              <Layers className="w-4 h-4 text-cyan-300" />
-              <span>多台设备群体研判与资产决策</span>
-              <span className="px-2 py-0.5 text-[10.5px] rounded-full bg-white/20 text-white font-mono font-bold">
-                {candidateDevices.length} 台
-              </span>
+              <Layers className="w-3.5 h-3.5" />
+              <span>多台设备群体研判 ({candidateDevices.length}台)</span>
             </button>
 
             <button
               type="button"
               onClick={() => setAnalysisScope('single')}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-[8px] text-xs font-medium transition flex items-center gap-1.5 cursor-pointer ${
                 analysisScope === 'single'
-                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md border border-blue-400/40'
-                  : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700'
+                  ? 'bg-[var(--app-accent-soft)] text-[var(--app-accent)] font-semibold'
+                  : 'text-[var(--app-text-secondary)] hover:text-[var(--app-text)]'
               }`}
             >
-              <Activity className="w-4 h-4 text-amber-300" />
-              <span>单台设备深度穿透推演</span>
+              <Activity className="w-3.5 h-3.5" />
+              <span>单台设备深度推演</span>
               {currentDevice && (
-                <span className="text-[11px] text-slate-300 font-normal truncate max-w-[140px]">
-                  ({currentDevice.name})
+                <span className="text-[11px] text-[var(--app-text-muted)] font-normal truncate max-w-[140px]">
+                  · {currentDevice.name}
                 </span>
               )}
             </button>
@@ -593,18 +583,18 @@ ${batchResult.prioritizedDevices.map((d, i) => `${i + 1}. [${d.equipmentId}] ${d
                 type="button"
                 onClick={runBatchAnalysis}
                 disabled={batchLoading}
-                className="px-3 py-1 bg-white/10 hover:bg-white/20 text-slate-200 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="px-3 py-1.5 bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text)] border border-[var(--app-border)] rounded-lg text-xs font-medium transition flex items-center gap-1.5 cursor-pointer active:scale-95"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${batchLoading ? 'animate-spin text-cyan-300' : 'text-slate-300'}`} />
-                <span>{batchLoading ? 'AI 正在研判中...' : '重新批量研判'}</span>
+                <RefreshCw className={`w-3.5 h-3.5 text-[var(--app-accent)] ${batchLoading ? 'animate-spin' : ''}`} />
+                <span>{batchLoading ? '正在研判中...' : '重新研判'}</span>
               </button>
             ) : (
               <div className="flex items-center gap-2">
-                <span className="text-[11px] text-slate-400">切换单机:</span>
+                <span className="text-xs text-[var(--app-text-muted)]">切换单机:</span>
                 <select
                   value={activeDeviceId}
                   onChange={(e) => setActiveDeviceId(e.target.value)}
-                  className="px-2.5 py-1 bg-slate-800 border border-slate-700 rounded-lg text-xs font-bold text-slate-200 shadow-2xs hover:border-blue-400 focus:ring-2 focus:ring-blue-400 cursor-pointer max-w-xs truncate"
+                  className="px-2.5 py-1 bg-[var(--app-surface)] border border-[var(--app-border)] rounded-lg text-xs font-medium text-[var(--app-text)] cursor-pointer max-w-xs truncate"
                 >
                   {candidateDevices.map((d) => (
                     <option key={d.id} value={d.id}>

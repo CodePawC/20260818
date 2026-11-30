@@ -135,22 +135,22 @@ export const ContractInvoiceDetailDrawer: React.FC<ContractInvoiceDetailDrawerPr
       previewUrl!.startsWith('data:application/pdf'));
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50" onClick={onClose}>
+    <div className="apple-drawer-backdrop" onClick={onClose}>
       <div
-        className="bg-white w-full max-w-4xl h-full border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+        className="apple-drawer-sheet apple-drawer-lg"
         onClick={e => e.stopPropagation()}
       >
         {/* Top Bar */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+        <div className="apple-modal-header">
           <div className="min-w-0">
-            <div className="text-xs text-slate-500 flex items-center gap-2">
+            <div className="text-xs text-[var(--app-text-muted)] flex items-center gap-2">
               <span>{mode === 'contract' ? '正式合同档案穿透' : '电子发票合规穿透'}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
                 {mode === 'contract' ? contract!.contractNo : invoice!.invoiceNumber}
               </span>
             </div>
-            <h3 className="text-base font-semibold text-slate-900 truncate mt-0.5">
+            <h3 className="text-[0.95rem] font-semibold text-[var(--app-text)] truncate mt-0.5">
               {mode === 'contract' ? contract!.contractName : `${invoice!.sellerName} · ${invoice!.remarks || invoice!.itemName}`}
             </h3>
           </div>
@@ -162,7 +162,7 @@ export const ContractInvoiceDetailDrawer: React.FC<ContractInvoiceDetailDrawerPr
                 onClose();
                 onJumpToProjectLedger(activeProjectId);
               }}
-              className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              className="h-8 px-3 text-xs font-medium text-[var(--app-accent)] bg-[var(--app-accent-soft)] hover:bg-[var(--app-accent-border)] rounded-[10px] transition inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
             >
               <span>穿透项目台账 #{activeProjectId}</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -170,7 +170,7 @@ export const ContractInvoiceDetailDrawer: React.FC<ContractInvoiceDetailDrawerPr
             <button
               type="button"
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+              className="apple-close-btn"
               aria-label="关闭抽屉"
             >
               <X className="w-4 h-4" />

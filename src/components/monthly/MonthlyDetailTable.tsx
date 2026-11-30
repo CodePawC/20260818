@@ -7,6 +7,7 @@ import {
 import { MonthlyFrameworkItem } from '../../types/vendorCollaborationTypes';
 import { DepartmentMaster } from '../../types';
 import { matchesDepartment } from '../../utils/masterData';
+import { DepartmentIndexedSelect } from '../common/DepartmentIndexedSelect';
 
 export interface FlattenedFrameworkItem extends MonthlyFrameworkItem {
   batchId: string;
@@ -132,16 +133,15 @@ export const MonthlyDetailTable: React.FC<MonthlyDetailTableProps> = ({
         </div>
 
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full md:w-auto shrink-0">
-          <select
+          <DepartmentIndexedSelect
             value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="flex-1 sm:flex-none bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-          >
-            <option value="">全部科室 ({availableDepts.length})</option>
-            {availableDepts.map(d => (
-              <option key={d} value={d}>{d}</option>
-            ))}
-          </select>
+            onChange={setDeptFilter}
+            options={availableDepts}
+            allValue=""
+            allLabel={`全部科室 (${availableDepts.length})`}
+            ariaLabel="按科室筛选月度明细"
+            className="flex-1 sm:flex-none max-w-[180px]"
+          />
 
           <select
             value={invoiceFilter}

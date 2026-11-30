@@ -450,20 +450,33 @@ export function evaluateTimelineTaskConflict(
 }
 
 /**
- * 确保未来 35 天所跨越的所有月份都已生成排班记录（不污染 localStorage，纯计算兜底）
+ * 确保给定窗口内跨越的所有月份都已生成排班记录（不污染 localStorage，纯计算兜底）
  */
 export function ensureTimelineWindowShifts(
   baseShifts: DutyShiftEntry[],
   engineers: BiomedicalEngineerProfile[],
   todayISO: string,
-  maxForwardDays: number
+  maxForwardDays: number,
+  windowStartISO?: string,
+  windowEndISO?: string
 ): DutyShiftEntry[] {
   const pmRules = loadCyclicPmRules();
   const neededMonths = new Set<string>();
-  for (let offset = -7; offset <= maxForwardDays + 7; offset += 5) {
-    neededMonths.add(addDaysISO(todayISO, offset).slice(0, 7));
+  const defaultStart = addDaysISO(todayISO, -7);
+  const defaultEnd = addDaysISO(todayISO, maxForwardDays + 7);
+  const effStart = windowStartISO && windowStartISO < defaultStart ? windowStartISO : defaultStart;
+  const effEnd = windowEndISO && windowEndISO > defaultEnd ? windowEndISO : defaultEnd;
+
+  let cursor = parseISODate(effStart);
+  const endDate = parseISODate(effEnd);
+  let guard = 0;
+  while (cursor <= endDate && guard < 400) {
+    neededMonths.add(formatDateISO(cursor).slice(0, 7));
+    cursor.setDate(cursor.getDate() + 10);
+    guard++;
   }
-  neededMonths.add(addDaysISO(todayISO, maxForwardDays).slice(0, 7));
+  neededMonths.add(effStart.slice(0, 7));
+  neededMonths.add(effEnd.slice(0, 7));
 
   let result = baseShifts;
   neededMonths.forEach(mk => {
@@ -645,6 +658,8 @@ export interface BuildTimelineParams {
   overrides: Record<string, TimelineTaskOverride>;
   todayISO?: string;
   maxForwardDays?: number;
+  windowStartISO?: string;
+  windowEndISO?: string;
 }
 
 /**
@@ -661,10 +676,23 @@ export function buildDepartmentTimelineTasks(
     manualTasks,
     overrides,
     todayISO = getTodayISO(),
-    maxForwardDays = 30
+    maxForwardDays = 30,
+    windowStartISO,
+    windowEndISO
   } = params;
 
-  const windowShifts = ensureTimelineWindowShifts(shifts, engineers, todayISO, maxForwardDays);
+  const effectiveForwardDays = windowEndISO
+    ? Math.max(maxForwardDays, diffDaysISO(windowEndISO, todayISO))
+    : maxForwardDays;
+
+  const windowShifts = ensureTimelineWindowShifts(
+    shifts,
+    engineers,
+    todayISO,
+    effectiveForwardDays,
+    windowStartISO,
+    windowEndISO
+  );
   const rawTasks: DepartmentTimelineTask[] = [];
   const seenIds = new Set<string>();
 
@@ -736,8 +764,9 @@ export function buildDepartmentTimelineTasks(
   };
 
   // ==================== 1. 排班 PM 专班 + 在办派工单 ====================
-  const pmStartISO = addDaysISO(todayISO, -7);
-  const pmEndISO = addDaysISO(todayISO, maxForwardDays);
+  const defaultPmStart = addDaysISO(todayISO, -7);
+  const pmStartISO = windowStartISO && windowStartISO < defaultPmStart ? windowStartISO : defaultPmStart;
+  const pmEndISO = addDaysISO(todayISO, effectiveForwardDays);
   windowShifts.forEach(sh => {
     if (sh.shiftType !== 'pm_maintenance') return;
     if (sh.date < pmStartISO || sh.date > pmEndISO) return;
@@ -762,7 +791,7 @@ export function buildDepartmentTimelineTasks(
     if (wo.status === 'closed' || wo.status === 'cancelled') return;
     const rawDate = normalizeDateISO(wo.reportTime) || todayISO;
     const diff = diffDaysISO(rawDate, todayISO);
-    if (diff > maxForwardDays) return;
+    if (diff > effectiveForwardDays) return;
     const prio: TimelineTaskPriority =
       wo.priority === 'P1_CRITICAL' || wo.priority === 'P2_URGENT'
         ? 'critical'
@@ -810,7 +839,7 @@ export function buildDepartmentTimelineTasks(
       const nextISO = normalizeDateISO(cal.nextDate);
       if (nextISO) {
         const diff = diffDaysISO(nextISO, todayISO);
-        if (diff >= -120 && diff <= maxForwardDays) {
+        if (diff >= -120 && diff <= effectiveForwardDays) {
           metrologyCandidates.push({
             eq,
             nextDate: nextISO,
@@ -831,7 +860,7 @@ export function buildDepartmentTimelineTasks(
           const dueISO = normalizeDateISO(st.nextDueDate);
           if (!dueISO) return;
           const diff = diffDaysISO(dueISO, todayISO);
-          if (diff >= -90 && diff <= maxForwardDays) {
+          if (diff >= -90 && diff <= effectiveForwardDays) {
             const owner = inferGroupAndEngineer(
               eq.department || '麻醉手术科',
               `${eq.name} 层流净化`,
@@ -890,7 +919,7 @@ export function buildDepartmentTimelineTasks(
     const dueISO = normalizeDateISO(rec.nextDueDate);
     if (!dueISO) return;
     const diff = diffDaysISO(dueISO, todayISO);
-    if (diff < -180 || diff > maxForwardDays) return;
+    if (diff < -180 || diff > effectiveForwardDays) return;
     const owner = inferGroupAndEngineer(rec.department, `${rec.roomName} 层流`, engineers);
     pushTask({
       id: `TL-LAM-ANN-${rec.id}`,
@@ -914,7 +943,7 @@ export function buildDepartmentTimelineTasks(
     const dueISO = normalizeDateISO(sp.nextInspectDate);
     if (!dueISO) return;
     const diff = diffDaysISO(dueISO, todayISO);
-    if (diff < -180 || diff > maxForwardDays) return;
+    if (diff < -180 || diff > effectiveForwardDays) return;
     const owner = inferGroupAndEngineer(sp.department, `${sp.assetName} ${sp.category}`, engineers, sp.safetyManager);
     pushTask({
       id: `TL-SP-${sp.id}`,
@@ -936,7 +965,7 @@ export function buildDepartmentTimelineTasks(
     const dueISO = normalizeDateISO(acc.nextCalDate);
     if (!dueISO) return;
     const diff = diffDaysISO(dueISO, todayISO);
-    if (diff < -180 || diff > maxForwardDays) return;
+    if (diff < -180 || diff > effectiveForwardDays) return;
     const typeLabel = acc.accessoryType === 'safety_valve' ? '安全阀校验' : '压力表强检';
     const owner = inferGroupAndEngineer(acc.department, `${acc.parentDeviceName} 安全阀`, engineers);
     pushTask({
@@ -961,7 +990,7 @@ export function buildDepartmentTimelineTasks(
     const dueISO = normalizeDateISO(dev.nextStabilityTestDate);
     if (!dueISO) return;
     const diff = diffDaysISO(dueISO, todayISO);
-    if (diff < -180 || diff > maxForwardDays) return;
+    if (diff < -180 || diff > effectiveForwardDays) return;
     const owner = inferGroupAndEngineer(dev.department, `${dev.deviceName} 射线`, engineers);
     pushTask({
       id: `TL-RDEV-${dev.id}`,
@@ -983,7 +1012,7 @@ export function buildDepartmentTimelineTasks(
     const dueISO = normalizeDateISO(rm.nextShieldingTestDate);
     if (!dueISO) return;
     const diff = diffDaysISO(dueISO, todayISO);
-    if (diff < -180 || diff > maxForwardDays) return;
+    if (diff < -180 || diff > effectiveForwardDays) return;
     const owner = inferGroupAndEngineer(rm.department, `${rm.roomName} 射线机房`, engineers);
     pushTask({
       id: `TL-RRM-${rm.id}`,
@@ -1005,7 +1034,7 @@ export function buildDepartmentTimelineTasks(
     const checkISO = normalizeDateISO(lic.nextAnnualCheckDate) || normalizeDateISO(lic.expiryDate);
     if (!checkISO) return;
     const diff = diffDaysISO(checkISO, todayISO);
-    if (diff < -180 || diff > maxForwardDays) return;
+    if (diff < -180 || diff > effectiveForwardDays) return;
     const owner = inferGroupAndEngineer('医学影像科', `${lic.licenseName} 放射`, engineers);
     pushTask({
       id: `TL-RLIC-${lic.id}`,
@@ -1027,7 +1056,7 @@ export function buildDepartmentTimelineTasks(
     const examISO = normalizeDateISO(dose.nextHealthExamDate);
     if (!examISO) return;
     const diff = diffDaysISO(examISO, todayISO);
-    if (diff < -180 || diff > maxForwardDays) return;
+    if (diff < -180 || diff > effectiveForwardDays) return;
     const owner = inferGroupAndEngineer(dose.department, '放射工作人员体检', engineers);
     pushTask({
       id: `TL-RDOSE-${dose.id}`,
@@ -1051,7 +1080,7 @@ export function buildDepartmentTimelineTasks(
     const endISO = normalizeDateISO(ct.endDate);
     if (!endISO) return;
     const diff = diffDaysISO(endISO, todayISO);
-    if (diff < -90 || diff > maxForwardDays) return;
+    if (diff < -90 || diff > effectiveForwardDays) return;
     const owner = inferGroupAndEngineer(ct.department, ct.contractName, engineers);
     pushTask({
       id: `TL-CT-${ct.id}`,
@@ -1075,7 +1104,7 @@ export function buildDepartmentTimelineTasks(
     const wISO = normalizeDateISO(eq.warrantyUntil);
     if (!wISO) return;
     const diff = diffDaysISO(wISO, todayISO);
-    if (diff >= -30 && diff <= maxForwardDays) {
+    if (diff >= -30 && diff <= effectiveForwardDays) {
       warrantyCandidates.push({ eq, dueISO: wISO, days: diff });
     }
   });
@@ -1105,7 +1134,7 @@ export function buildDepartmentTimelineTasks(
   manualTasks.forEach(mt => {
     const dateISO = normalizeDateISO(mt.date) || todayISO;
     const diff = diffDaysISO(dateISO, todayISO);
-    if (diff > maxForwardDays) return;
+    if (diff > effectiveForwardDays) return;
     pushTask({
       id: mt.id,
       source: 'manual',
@@ -1236,3 +1265,116 @@ export function buildTimelineDayBuckets(
 
   return { overdueTasks, dayBuckets };
 }
+
+// ==================== 日历月视图 / 周视图网格与每日值班摘要辅助 ====================
+
+export interface CalendarCellMeta {
+  dateISO: string;
+  dayNumber: number;
+  isCurrentMonth: boolean;
+  isToday: boolean;
+  weekdayLabel: string;
+  calendarInfo: ChinaCalendarDayInfo;
+}
+
+/**
+ * 构建中国标准周一至周日的月历网格（35 格或 42 格）
+ */
+export function buildCalendarMonthGrid(
+  year: number,
+  monthIndex0: number,
+  todayISO: string
+): CalendarCellMeta[] {
+  const firstOfMonth = new Date(year, monthIndex0, 1);
+  const lastOfMonth = new Date(year, monthIndex0 + 1, 0);
+  const firstDow = firstOfMonth.getDay(); // 0=周日, 1=周一...
+  const leadingDays = firstDow === 0 ? 6 : firstDow - 1;
+  const totalDaysInMonth = lastOfMonth.getDate();
+  const totalCells = leadingDays + totalDaysInMonth > 35 ? 42 : 35;
+
+  const startDate = new Date(year, monthIndex0, 1 - leadingDays);
+  const cells: CalendarCellMeta[] = [];
+
+  for (let i = 0; i < totalCells; i++) {
+    const d = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
+    const dateISO = formatDateISO(d);
+    cells.push({
+      dateISO,
+      dayNumber: d.getDate(),
+      isCurrentMonth: d.getMonth() === monthIndex0 && d.getFullYear() === year,
+      isToday: dateISO === todayISO,
+      weekdayLabel: WEEKDAY_LABELS[d.getDay()],
+      calendarInfo: getChinaCalendarDayInfo(dateISO)
+    });
+  }
+
+  return cells;
+}
+
+/**
+ * 构建包含锚点日期的周一至周日 7 天周历网格
+ */
+export function buildCalendarWeekGrid(anchorISO: string, todayISO: string): CalendarCellMeta[] {
+  const anchor = parseISODate(anchorISO);
+  const dow = anchor.getDay();
+  const mondayOffset = dow === 0 ? -6 : 1 - dow;
+  const monday = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + mondayOffset);
+  const anchorMonth = anchor.getMonth();
+
+  const cells: CalendarCellMeta[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+    const dateISO = formatDateISO(d);
+    cells.push({
+      dateISO,
+      dayNumber: d.getDate(),
+      isCurrentMonth: d.getMonth() === anchorMonth,
+      isToday: dateISO === todayISO,
+      weekdayLabel: WEEKDAY_LABELS[d.getDay()],
+      calendarInfo: getChinaCalendarDayInfo(dateISO)
+    });
+  }
+  return cells;
+}
+
+export interface DayRosterBrief {
+  primaryOncallName: string;
+  primaryOncallPhone?: string;
+  primaryOncallShiftLabel: string;
+  backupOncallName: string;
+  onDutyCount: number;
+  restCount: number;
+}
+
+/**
+ * 获取任意日期的 24H 主值、备班及在岗人数简报（供日历格子与右侧详情抽屉展示）
+ */
+export function getDayRosterBrief(
+  dateISO: string,
+  windowShifts: DutyShiftEntry[],
+  engineers: BiomedicalEngineerProfile[]
+): DayRosterBrief {
+  const dayShifts = windowShifts.filter(s => s.date === dateISO);
+  const primaryShift =
+    dayShifts.find(s => s.shiftType === 'weekend_duty') ||
+    dayShifts.find(s => s.shiftType === 'night_oncall') ||
+    dayShifts.find(s => s.shiftType === 'day_patrol');
+  const backupShift = dayShifts.find(
+    s => s.shiftType === 'specialist_backup' && s.engineerId !== primaryShift?.engineerId
+  );
+  const primaryEng = primaryShift
+    ? engineers.find(e => e.id === primaryShift.engineerId)
+    : undefined;
+  const onDutyCount = dayShifts.filter(s => SHIFT_TYPE_META[s.shiftType]?.isWorking).length;
+  const restCount = Math.max(0, engineers.length - onDutyCount);
+
+  return {
+    primaryOncallName: primaryShift?.engineerName || '待排',
+    primaryOncallPhone: primaryEng?.phone,
+    primaryOncallShiftLabel: primaryShift ? SHIFT_TYPE_META[primaryShift.shiftType].shortLabel : '值班',
+    backupOncallName: backupShift?.engineerName || '待排',
+    onDutyCount,
+    restCount
+  };
+}
+

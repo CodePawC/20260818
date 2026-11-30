@@ -852,15 +852,15 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
   };
 
   return (
-    <div className={`fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center transition-all duration-150 ${isFullscreen ? 'p-0' : 'p-2 sm:p-4'}`}>
-      <div className={`bg-white shadow-2xl border border-slate-200/90 flex flex-col overflow-hidden transition-all duration-200 animate-in fade-in zoom-in duration-150 ${
+    <div className={`${isFullscreen ? 'fixed inset-0 z-50 p-0' : 'apple-modal-backdrop'} transition-all duration-150`}>
+      <div className={`flex flex-col overflow-hidden transition-all duration-200 ${
         isFullscreen
-          ? 'fixed inset-0 w-full h-full max-w-none max-h-none rounded-none z-50'
-          : 'rounded-2xl w-full max-w-[96vw] xl:max-w-[1600px] 2xl:max-w-[1760px] max-h-[96vh] h-[96vh]'
+          ? 'fixed inset-0 w-full h-full max-w-none max-h-none rounded-none z-50 bg-[var(--app-surface)]'
+          : 'apple-modal-panel apple-modal-xl h-[88vh]'
       }`}>
         
-        {/* ===================== 顶部精简主信息栏 (Streamlined Header) ===================== */}
-        <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/95 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        {/* ===================== 顶部精简主信息栏 ===================== */}
+        <div className="apple-modal-header flex-wrap gap-3 !py-3">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             {/* 设备高清实物头像 */}
             <div
@@ -1030,18 +1030,21 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
             <button
               type="button"
               onClick={() => setIsFullscreen(!isFullscreen)}
-              className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/80 rounded-lg transition cursor-pointer"
+              className="apple-close-btn"
               title={isFullscreen ? "还原窗口大小" : "全屏最大化显示"}
+              aria-label={isFullscreen ? "还原窗口大小" : "全屏最大化显示"}
             >
-              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/80 rounded-lg transition cursor-pointer"
+              className="apple-close-btn"
               title="关闭视窗"
+              aria-label="关闭视窗"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -3389,7 +3392,7 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
           {/* ---------------- Tab 3: 状态变动审计 (Logs) ---------------- */}
           {activeTab === 'logs' && (
             <div className="space-y-4">
-              <p className="text-xs text-slate-500">运行状态变动审计日志（实时追踪全生命周期轨迹）：</p>
+              <p className="text-xs text-slate-500">运行状态变动日志：</p>
               {(!equipment.statusLogs || equipment.statusLogs.length === 0) ? (
                 <div className="p-12 text-center bg-white rounded-xl border border-slate-200 text-slate-400 text-xs">
                   暂无状态变更履历。
@@ -4154,12 +4157,11 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
                       {' · '}风量 {equipment.laminarFilterConfig?.airVolumeM3h || 12000} m³/h
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500">
-                    非医特殊设备专属台账追踪（99类 · 免医疗强检），支持移动端扫码换网并强制拍照上传存证
-                    {equipment.laminarFilterConfig?.servedRoomNames && equipment.laminarFilterConfig.servedRoomNames.length > 0 && (
-                      <> · 联动保障手术室：<strong className="text-slate-700">{equipment.laminarFilterConfig.servedRoomNames.join('、')}</strong></>
-                    )}
-                  </p>
+                  {equipment.laminarFilterConfig?.servedRoomNames && equipment.laminarFilterConfig.servedRoomNames.length > 0 && (
+                    <p className="text-xs text-slate-500">
+                      保障手术室：<strong className="text-slate-700">{equipment.laminarFilterConfig.servedRoomNames.join('、')}</strong>
+                    </p>
+                  )}
                 </div>
 
                 {onOpenLaminarScan && (
@@ -4319,27 +4321,22 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
           {/* ===================== TAB 10: 草料活码信息与设备管理标识牌 ===================== */}
           {activeTab === 'caoliao_badge' && (
             <div className="space-y-4 animate-in fade-in duration-150">
-              <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <h3 className="text-sm font-bold text-slate-900">
-                      草料活码元数据与医院设备管理标识牌
-                    </h3>
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    实时读取草料官方 RDS 中的活码链接、注册证号、设备实景图与使用手册，并按医院标准版式生成可扫码设备管理标识牌（支持上传原图标识存档与解码匹配）
-                  </p>
+              <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <h3 className="text-sm font-semibold text-slate-900 truncate">
+                    草料活码与设备管理标识牌
+                  </h3>
                 </div>
 
                 <button
                   type="button"
                   onClick={handleSyncSingleDeviceCaoliaoMeta}
                   disabled={isSyncingBadgeMeta}
-                  className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                  className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isSyncingBadgeMeta ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingBadgeMeta ? '正在同步草料 RDS...' : '刷新同步草料活码全量信息'}</span>
+                  <span>{isSyncingBadgeMeta ? '同步中...' : '同步活码'}</span>
                 </button>
               </div>
 
@@ -4354,7 +4351,7 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
                 {/* 左侧：五莲县人民医院设备管理标识牌 */}
                 <div className="xl:col-span-7 bg-white rounded-xl border border-slate-200 p-4 space-y-3">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                    <span className="text-xs font-bold text-slate-900">现场张贴设备管理标识牌（微信/扫码直达草料活码）</span>
+                    <span className="text-xs font-semibold text-slate-900">设备管理标识牌</span>
                     <span className="text-xs font-mono text-slate-500">
                       {equipment.caoliaoStatus || '状态正常'}
                     </span>

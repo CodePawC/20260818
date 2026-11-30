@@ -16,6 +16,7 @@ import {
 import { SingleDeviceTrajectoryModal } from './trajectory/SingleDeviceTrajectoryModal';
 import { TrajectoryAuditReportModal } from './trajectory/TrajectoryAuditReportModal';
 import { Pagination } from './Pagination';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   Activity, 
   MapPin, 
@@ -378,16 +379,15 @@ export const TrackingView: React.FC<TrackingViewProps> = ({
               <option value="initial_commissioning">验收入库投运</option>
             </select>
 
-            <select
+            <DepartmentIndexedSelect
               value={selectedDepartment}
-              onChange={(e) => setSelectedDepartment(e.target.value)}
-              className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-md text-xs font-medium text-slate-700 outline-none min-w-0 max-w-full sm:max-w-[170px]"
-            >
-              <option value="all">全部流转科室</option>
-              {uniqueDepartments.map(dept => (
-                <option key={dept} value={dept}>{dept}</option>
-              ))}
-            </select>
+              onChange={setSelectedDepartment}
+              options={uniqueDepartments}
+              allValue="all"
+              allLabel="全部流转科室"
+              ariaLabel="按流转科室筛选"
+              className="min-w-0 max-w-full sm:max-w-[180px]"
+            />
           </div>
         )}
       </div>

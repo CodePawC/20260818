@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   Plus, X, Receipt, Landmark, CheckCircle2, ShieldCheck, 
   Download, Calendar, Layers, Clock, ArrowRight, FileSpreadsheet, 
@@ -705,22 +706,23 @@ export const MonthlyFrameworkWorkspace: React.FC<MonthlyFrameworkWorkspaceProps>
           ))}
 
           {/* 切换其他科室下拉框 */}
-          <select
-            id="select-framework-dept-scope"
+          <DepartmentIndexedSelect
             value={deptFilter}
-            onChange={(e) => {
-              setDeptFilter(e.target.value);
-              setDeptScopeMode(e.target.value === effectiveUserDept ? 'DEPT' : 'ALL');
+            onChange={(val) => {
+              setDeptFilter(val);
+              setDeptScopeMode(val === effectiveUserDept ? 'DEPT' : 'ALL');
             }}
-            className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs text-slate-700 font-medium focus:ring-1 focus:ring-blue-500 focus:outline-none cursor-pointer"
-          >
-            <option value="">更多科室选择 ({availableDepts.length})</option>
-            {availableDepts.map(d => (
-              <option key={d} value={d}>
-                {d} {deptItemCounts[d] ? `(${deptItemCounts[d]}项)` : ''} {d === effectiveUserDept ? '★当前登录' : ''}
-              </option>
-            ))}
-          </select>
+            options={availableDepts.map(d => ({
+              value: d,
+              label: d,
+              sublabel: d === effectiveUserDept ? '当前登录' : undefined,
+              count: deptItemCounts[d] || undefined,
+            }))}
+            allValue=""
+            allLabel={`更多科室选择 (${availableDepts.length})`}
+            ariaLabel="切换科室视角"
+            className="max-w-[185px]"
+          />
         </div>
       </div>
 

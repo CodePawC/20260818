@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { StaffPersonMaster, DepartmentMaster, StaffRoleDefinition, StakeholderCluster } from '../types';
 import { 
   DEFAULT_STAFF_ROLES, 
@@ -476,16 +477,15 @@ export const StaffMasterTab: React.FC<StaffMasterTabProps> = ({
           </select>
 
           {/* Dept Filter */}
-          <select
+          <DepartmentIndexedSelect
             value={selectedDept}
-            onChange={(e) => setSelectedDept(e.target.value)}
-            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 font-medium cursor-pointer"
-          >
-            <option value="ALL">全部科室 ({departments.length})</option>
-            {departments.map(d => (
-              <option key={d.id} value={d.id}>{d.name}</option>
-            ))}
-          </select>
+            onChange={setSelectedDept}
+            options={departments.map(d => ({ value: d.id, label: d.name }))}
+            allValue="ALL"
+            allLabel={`全部科室 (${departments.length})`}
+            ariaLabel="按科室筛选人员主数据"
+            className="max-w-[180px]"
+          />
 
           {/* Emergency Tier Filter */}
           <select

@@ -373,33 +373,28 @@ export const BorrowEquipmentModal: React.FC<BorrowEquipmentModalProps> = ({
   if (!isOpen || !equipment) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-      <div className="relative w-full max-w-4xl lg:max-w-5xl bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
-        
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-xl"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-teal-500/20 text-teal-300 flex items-center justify-center border border-teal-500/30 shrink-0">
-              <ArrowRightLeft className="w-5 h-5" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-teal-500/12 text-teal-600 dark:text-teal-400 border border-teal-500/25 flex items-center justify-center shrink-0">
+              <ArrowRightLeft className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <h2 className="text-base font-bold tracking-tight text-white flex items-center gap-2 flex-wrap">
-                <span>医疗设备跨科室借用 / 调配出借登记</span>
-                <span className="text-xs font-normal px-2 py-0.5 rounded bg-teal-950 text-teal-300 border border-teal-800/60">
-                  科室人员精准匹配
-                </span>
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                出借产权科室与借入科室经办人员下拉限定、智能附件匹配及纸质交接单打印
-              </p>
-            </div>
+            <h2 className="text-[0.95rem] font-semibold tracking-[-0.015em] text-[var(--app-text)] truncate">
+              设备跨科室借用与调配登记
+            </h2>
           </div>
           <button
             onClick={onClose}
             type="button"
-            className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer shrink-0 ml-2"
+            className="apple-close-btn"
+            aria-label="关闭"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 

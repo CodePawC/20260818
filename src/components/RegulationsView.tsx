@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   Search, 
   BookOpen, 
@@ -808,21 +809,24 @@ export const RegulationsView: React.FC<RegulationsViewProps> = ({
             </select>
 
             {/* 适用科室筛选 */}
-            <select
+            <DepartmentIndexedSelect
               value={filters.department}
-              onChange={e => setFilters(prev => ({ ...prev, department: e.target.value }))}
-              className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-2xs"
-            >
-              <option value="all">全部责任科室</option>
-              <option value="医学工程保障中心">医学工程保障中心</option>
-              <option value="全院临床科室">全院临床科室</option>
-              <option value="急诊重症监护室">急危重症监护中心</option>
-              <option value="手术麻醉中心">手术麻醉中心</option>
-              <option value="医学影像科">医学影像科</option>
-              <option value="检验科">医学检验中心</option>
-              <option value="财务科">财务资产部门</option>
-              <option value="招标采购办公室">招标采购管理</option>
-            </select>
+              onChange={(val) => setFilters(prev => ({ ...prev, department: val }))}
+              options={[
+                { value: '医学工程保障中心', label: '医学工程保障中心' },
+                { value: '全院临床科室', label: '全院临床科室' },
+                { value: '急诊重症监护室', label: '急危重症监护中心' },
+                { value: '手术麻醉中心', label: '手术麻醉中心' },
+                { value: '医学影像科', label: '医学影像科' },
+                { value: '检验科', label: '医学检验中心' },
+                { value: '财务科', label: '财务资产部门' },
+                { value: '招标采购办公室', label: '招标采购管理' },
+              ]}
+              allValue="all"
+              allLabel="全部责任科室"
+              ariaLabel="按责任科室筛选法规制度"
+              className="max-w-[185px]"
+            />
 
             {/* 排序方式 */}
             <select

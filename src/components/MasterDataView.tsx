@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { 
   Building2, 
   MapPin, 
@@ -1181,16 +1182,15 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 </select>
 
                 {/* 归属科室 */}
-                <select
+                <DepartmentIndexedSelect
                   value={selectedWorkplaceDept}
-                  onChange={(e) => setSelectedWorkplaceDept(e.target.value)}
-                  className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-medium max-w-[160px] truncate"
-                >
-                  <option value="all">全部归属科室</option>
-                  {departments.map(d => (
-                    <option key={d.id} value={d.name}>{d.name}</option>
-                  ))}
-                </select>
+                  onChange={setSelectedWorkplaceDept}
+                  options={departments.map(d => ({ value: d.name, label: d.name }))}
+                  allValue="all"
+                  allLabel="全部归属科室"
+                  ariaLabel="按归属科室筛选空间档案"
+                  className="max-w-[175px]"
+                />
 
                 {/* 仅看有电话 */}
                 <button

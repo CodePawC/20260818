@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { MedicalEquipment } from '../types';
 import {
   calculateEquipmentBudgetProfile,
@@ -402,16 +403,15 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
           </div>
 
           {/* 科室筛选 */}
-          <select
+          <DepartmentIndexedSelect
             value={selectedDepartment}
-            onChange={(e) => setSelectedDepartment(e.target.value)}
-            className="text-xs font-medium py-1.5 px-2 bg-white border border-slate-200 rounded-md focus:outline-hidden cursor-pointer"
-          >
-            <option value="all">全院所有科室</option>
-            {departmentOptions.map(dept => (
-              <option key={dept} value={dept}>{dept}</option>
-            ))}
-          </select>
+            onChange={setSelectedDepartment}
+            options={departmentOptions}
+            allValue="all"
+            allLabel="全院所有科室"
+            ariaLabel="按科室筛选预算执行预警"
+            className="max-w-[175px]"
+          />
 
           {/* 排序规则 */}
           <select

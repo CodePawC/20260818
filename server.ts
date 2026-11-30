@@ -122,6 +122,7 @@ const LAMINAR_TOPOLOGY_FILE = path.join(DATA_DIR, 'laminar_topology.json');
 const CONTRACTS_FILE = path.join(DATA_DIR, 'procurement_contracts_store.json');
 const INVOICES_FILE = path.join(DATA_DIR, 'procurement_invoices_store.json');
 const REGULATORY_PLATFORMS_FILE = path.join(DATA_DIR, 'regulatory_platforms_store.json');
+const WALLBOARD_SETTINGS_FILE = path.join(DATA_DIR, 'wallboard_settings_store.json');
 const REGULATORY_UPLOADS_DIR = path.join(DATA_DIR, 'regulatory_uploads');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 
@@ -2200,6 +2201,49 @@ async function startServer() {
       res.json({ success: true, data: adverseEventsStore[idx] });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // ==================== 实时指挥大屏显示配置持久化 API ====================
+  app.get('/api/wallboard-settings', (_req, res) => {
+    try {
+      if (!fs.existsSync(WALLBOARD_SETTINGS_FILE)) {
+        return res.json({ success: true, data: null });
+      }
+      const raw = fs.readFileSync(WALLBOARD_SETTINGS_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return res.json({ success: true, data: parsed });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  app.post('/api/wallboard-settings', (req, res) => {
+    try {
+      const payload = req.body;
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return res.status(400).json({ success: false, error: '无效的大屏配置数据格式' });
+      }
+      if (typeof payload.logoDataUrl === 'string' && payload.logoDataUrl.length > 0) {
+        const validImagePrefix = /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(
+          payload.logoDataUrl
+        );
+        if (!validImagePrefix || payload.logoDataUrl.length > 3_500_000) {
+          return res.status(400).json({
+            success: false,
+            error: 'Logo 图片格式不受支持或体积超限（仅支持 PNG/JPG/WebP/GIF/SVG 且不超过 2MB）',
+          });
+        }
+      }
+      const toSave = {
+        ...payload,
+        updatedAt: new Date().toISOString(),
+      };
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(WALLBOARD_SETTINGS_FILE, JSON.stringify(toSave, null, 2), 'utf-8');
+      return res.json({ success: true, data: toSave });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err.message });
     }
   });
 
@@ -9727,6 +9771,431 @@ ${userQuestion}
     } catch (err: any) {
       console.error('[AI Deep Troubleshoot Error]', err);
       res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 20.6 大屏 AI 态势感知面板：全院设备故障高发趋势与区域健康风险研判
+  const wallboardAiCache = new Map<string, { expiresAt: number; payload: any }>();
+  const wallboardModelCooldown = new Map<string, number>();
+
+  const parseRetryCooldownMs = (errMsg: string): number => {
+    const isDailyLimit = /per day|RequestsPerDay/i.test(errMsg);
+    const delayMatch = errMsg.match(/retryDelay["']?\s*[:=]\s*["']?(\d+)s/i);
+    if (delayMatch) {
+      const secs = Number(delayMatch[1]);
+      if (Number.isFinite(secs) && secs > 0) {
+        return Math.min(secs * 1000, 6 * 60 * 60 * 1000);
+      }
+    }
+    return isDailyLimit ? 60 * 60 * 1000 : 5 * 60 * 1000;
+  };
+
+  app.post('/api/ai/wallboard-situational-analysis', async (req, res) => {
+    try {
+      const {
+        hospitalName = '五莲县人民医院',
+        totalCount = 0,
+        intactRate = 100,
+        faultCount = 0,
+        p1Count = 0,
+        highRiskCount = 0,
+        avgHealthScore = 92,
+        holidayConflictCount = 0,
+        trendSeries = [],
+        trendDeltaPct = 0,
+        topFaultCategories = [],
+        topFaultDepartments = [],
+        zoneRisks = [],
+      } = req.body || {};
+
+      const cacheKey = JSON.stringify({
+        v: 2,
+        totalCount,
+        faultCount,
+        p1Count,
+        trendDeltaPct,
+        topCats: (Array.isArray(topFaultCategories) ? topFaultCategories : [])
+          .slice(0, 3)
+          .map((c: any) => `${c.name}:${c.count}:${c.activeFaults || 0}`),
+        zones: (Array.isArray(zoneRisks) ? zoneRisks : []).map((z: any) => `${z.key}:${z.riskLevel}`),
+      });
+
+      const cached = wallboardAiCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return res.json(cached.payload);
+      }
+
+      const safeCategories = Array.isArray(topFaultCategories) ? topFaultCategories.slice(0, 3) : [];
+      const safeDepts = Array.isArray(topFaultDepartments) ? topFaultDepartments.slice(0, 3) : [];
+      const safeZones = Array.isArray(zoneRisks) ? zoneRisks.slice(0, 6) : [];
+      const safeSeries = Array.isArray(trendSeries) ? trendSeries.slice(-6) : [];
+
+      const topCatName = safeCategories[0]?.name || '生命支持设备';
+      const topDeptName = safeDepts[0]?.name || '重症医学科';
+      const riskiestZone = [...safeZones].sort((a: any, b: any) => (b.riskScore || 0) - (a.riskScore || 0))[0];
+
+      const buildFallback = () => {
+        const direction: 'rising' | 'stable' | 'declining' =
+          trendDeltaPct > 8 ? 'rising' : trendDeltaPct < -8 ? 'declining' : 'stable';
+        const trendDesc =
+          direction === 'rising'
+            ? `环比上升 ${Math.abs(trendDeltaPct)}%`
+            : direction === 'declining'
+              ? `环比回落 ${Math.abs(trendDeltaPct)}%`
+              : '保持基线平稳';
+
+        const defaultCats =
+          safeCategories.length > 0
+            ? safeCategories
+            : [
+                { name: '生命支持类（呼吸/监护）', count: Math.max(2, faultCount), sharePct: 45, activeFaults: p1Count, departments: [topDeptName] },
+                { name: '医学影像与超声类', count: 2, sharePct: 31, activeFaults: 0, departments: ['医学影像科', '超声医学科'] },
+                { name: '输注与检验类设备', count: 1, sharePct: 24, activeFaults: 0, departments: ['医学检验科', '病房临床'] },
+              ];
+
+        return {
+          trendHeadline: `全院近6期故障趋势${trendDesc}，高发焦点集中于「${topCatName}」及${topDeptName}，当前故障待修 ${faultCount} 台${p1Count > 0 ? `（含 ${p1Count} 项 P1 急修）` : ''}。`,
+          trendDirection: direction,
+          riskForecast:
+            highRiskCount > 0
+              ? `预测未来7日 ${highRiskCount} 台高龄/高负荷设备存在停机风险，建议优先安排预防性检测与备用机前置。`
+              : `全院 ${totalCount} 台在册设备完好率 ${intactRate}%，短期运行风险可控，维持常规巡检即可。`,
+          zoneAdvisory: riskiestZone
+            ? `${riskiestZone.title}为当前最高关注片区（健康度 ${riskiestZone.healthScore}%），建议重点核查核心供电与气路。`
+            : '六大临床片区健康风险总体受控。',
+          surgeDrivers: defaultCats.map((c: any, idx: number) => {
+            const catName = String(c.name || '临床设备');
+            const isLife = /生命|呼吸|监护|除颤|麻醉|急救|抢救/.test(catName);
+            const isImg = /影像|超声|放射|CT|MRI|内镜/i.test(catName);
+            const deptList = Array.isArray(c.departments) && c.departments.length > 0
+              ? c.departments.slice(0, 2).join('/')
+              : idx === 0
+                ? topDeptName
+                : idx === 1
+                  ? '影像/超声科'
+                  : '检验/血透/临床';
+            const activeNum = Number(c.activeFaults || 0);
+            const symptomHint = Array.isArray(c.sampleSymptoms) && c.sampleSymptoms[0]
+              ? String(c.sampleSymptoms[0]).slice(0, 22)
+              : '';
+
+            return {
+              target: catName,
+              metricTag: `${c.count || 1}起 · ${c.sharePct ?? Math.max(15, 45 - idx * 12)}%`,
+              urgency: activeNum > 0 || idx === 0 ? 'immediate' : idx === 1 ? 'this_week' : 'preventive',
+              impactScope: `${deptList}${activeNum > 0 ? ` · 在修${activeNum}台` : ' · 高频复发'}`,
+              rootCause: symptomHint
+                ? `主因：${symptomHint}，叠加高负荷连续运转致核心传感/电源衰减`
+                : isLife
+                  ? '高负荷连续运转致氧电池/流量传感器漂移，电源滤波与备用电池衰减'
+                  : isImg
+                    ? '探头高频插拔致接口氧化接触不良，散热风道积尘引发温升保护'
+                    : '管路密封件与蠕动泵片磨损老化，高频启停导致压力/光路基线偏移',
+              action: isLife
+                ? '携校验仪现场复测潮气量/氧浓度，超2h立即启用应急库同型备机置换'
+                : isImg
+                  ? '优先清洗散热滤网并检测探头阵元阻抗，错峰安排安规漏电流抽检'
+                  : '更换易损密封件与管路并执行零点标定，同步核查科室操作与清洁频次',
+              spareParts: isLife
+                ? '氧电池 · 流量传感器 · 呼吸机校验仪'
+                : isImg
+                  ? '接口清洁剂 · 防尘滤网 · 电气安规仪'
+                  : '硅胶密封圈 · 蠕动泵管 · 标定液/试纸',
+              slaTarget:
+                activeNum > 0 || idx === 0
+                  ? '建议 2–4h 闭环 · 复测合格率100%'
+                  : idx === 1
+                    ? '本周错峰排查 · 降低复发率'
+                    : '7日内补齐备件 · 纳入月度PM',
+            };
+          }),
+        };
+      };
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (apiKey) {
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+
+        const prompt = `你是${hospitalName}医学装备部资深临床医学工程师与AI态势感知引擎。请基于以下全院实时运行遥测与真实故障数据，生成高度实用、可直接指导值班工程师现场排险、且适合医院领导与评审专家在大屏阅读的中文态势研判（不要空话套话、不要Markdown标记）：
+
+【全院总览】在册设备 ${totalCount} 台，完好率 ${intactRate}%，当前故障 ${faultCount} 台，P1急修 ${p1Count} 项，超期老旧高危 ${highRiskCount} 台，AI健康均值 ${avgHealthScore} 分。
+【近6期故障趋势】${safeSeries.map((s: any) => `${s.label}:${s.faults}起`).join(' / ') || '平稳'}（环比变化 ${trendDeltaPct}%）。
+【高发故障类别及真实故障线索】${safeCategories.map((c: any) => `${c.name}(累计${c.count}次,占比${c.sharePct}%,在修${c.activeFaults || 0}台,波及科室:${(c.departments || []).join('/') || '多科室'},典型故障:${(c.sampleSymptoms || []).join(';') || '常规报修'})`).join('；') || '暂无集中类别'}。
+【高发故障科室】${safeDepts.map((d: any) => `${d.name}(累计${d.count}次,在修${d.activeFaults}台)`).join('、') || '分布均匀'}。
+【六大片区健康风险】${safeZones.map((z: any) => `${z.title}:健康度${z.healthScore}%,风险级别=${z.riskLevel},故障${z.fault}台`).join('；') || '总体平稳'}。
+
+要求：
+1. trendHeadline：38字以内，点明全院故障趋势方向、最高发设备类别/科室与当前态势。
+2. trendDirection：只能是 rising、stable、declining 之一。
+3. riskForecast：36字以内，给出未来7日最值得关注的潜在风险与预防性建议。
+4. zoneAdvisory：26字以内，指出扫描雷达上最需关注的片区及原因。
+5. surgeDrivers：返回恰好3条高发故障归因与实战排险建议，必须具体落地：
+   - target：高发设备类别，不超过12字
+   - metricTag：如 "5起 · 42%"
+   - urgency：immediate（立即干预）、this_week（本周专项）、preventive（预防备件）三选一
+   - impactScope：波及科室与在修/高危数量，不超过18字（如 "重症ICU/急诊 · 在修2台"）
+   - rootCause：精准到具体故障部件或工程诱因，18-32字
+   - action：可直接执行的现场排查/置换/校准动作，18-34字
+   - spareParts：建议随行携带的备件或检测工具，用" · "分隔，不超过20字
+   - slaTarget：处置时限与验收闭环标准，不超过18字（如 "2h内闭环 · 校准误差≤5%"）`;
+
+        const responseSchema = {
+          type: Type.OBJECT,
+          properties: {
+            trendHeadline: { type: Type.STRING },
+            trendDirection: { type: Type.STRING },
+            riskForecast: { type: Type.STRING },
+            zoneAdvisory: { type: Type.STRING },
+            surgeDrivers: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  target: { type: Type.STRING },
+                  metricTag: { type: Type.STRING },
+                  urgency: { type: Type.STRING },
+                  impactScope: { type: Type.STRING },
+                  rootCause: { type: Type.STRING },
+                  action: { type: Type.STRING },
+                  spareParts: { type: Type.STRING },
+                  slaTarget: { type: Type.STRING },
+                },
+                required: [
+                  'target',
+                  'metricTag',
+                  'urgency',
+                  'impactScope',
+                  'rootCause',
+                  'action',
+                  'spareParts',
+                  'slaTarget',
+                ],
+              },
+            },
+          },
+          required: ['trendHeadline', 'trendDirection', 'riskForecast', 'zoneAdvisory', 'surgeDrivers'],
+        };
+
+        // 优先使用高配额、低延迟的 gemini-3.1-flash-lite 执行大屏定时态势聚合，避免消耗 gemini-4-hydrogen 每日免费限额
+        const models = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+        let quotaExhausted = false;
+
+        for (const model of models) {
+          const cooldownUntil = wallboardModelCooldown.get(model) || 0;
+          if (cooldownUntil > Date.now()) {
+            quotaExhausted = true;
+            continue;
+          }
+
+          try {
+            const timeoutPromise = new Promise<null>((_, reject) =>
+              setTimeout(() => reject(new Error('Wallboard AI timeout')), 9000)
+            );
+            const callPromise = ai.models.generateContent({
+              model,
+              contents: prompt,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema,
+              },
+            });
+            const response = (await Promise.race([callPromise, timeoutPromise])) as any;
+            if (response?.text) {
+              const parsed = JSON.parse(response.text);
+              if (parsed?.trendHeadline && Array.isArray(parsed?.surgeDrivers)) {
+                const payload = {
+                  success: true,
+                  data: {
+                    trendHeadline: String(parsed.trendHeadline),
+                    trendDirection:
+                      parsed.trendDirection === 'rising' || parsed.trendDirection === 'declining'
+                        ? parsed.trendDirection
+                        : 'stable',
+                    riskForecast: String(parsed.riskForecast || ''),
+                    zoneAdvisory: String(parsed.zoneAdvisory || ''),
+                    surgeDrivers: parsed.surgeDrivers.slice(0, 3),
+                  },
+                  source: model,
+                  analyzedAt: new Date().toISOString(),
+                };
+                wallboardAiCache.set(cacheKey, {
+                  expiresAt: Date.now() + 10 * 60_000,
+                  payload,
+                });
+                return res.json(payload);
+              }
+            }
+          } catch (aiErr: any) {
+            const errText = String(aiErr?.message || aiErr || '');
+            const status = Number(aiErr?.status || aiErr?.code || 0);
+            const isQuotaOrRateLimit =
+              status === 429 || /429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(errText);
+            if (isQuotaOrRateLimit) {
+              quotaExhausted = true;
+              wallboardModelCooldown.set(model, Date.now() + parseRetryCooldownMs(errText));
+            } else {
+              wallboardModelCooldown.set(model, Date.now() + 60_000);
+            }
+          }
+        }
+
+        if (quotaExhausted) {
+          const fallbackPayload = {
+            success: true,
+            data: buildFallback(),
+            source: 'local-statistical-engine',
+            quotaLimited: true,
+            analyzedAt: new Date().toISOString(),
+          };
+          wallboardAiCache.set(cacheKey, {
+            expiresAt: Date.now() + 5 * 60_000,
+            payload: fallbackPayload,
+          });
+          return res.json(fallbackPayload);
+        }
+      }
+
+      const fallbackPayload = {
+        success: true,
+        data: buildFallback(),
+        source: 'local-statistical-engine',
+        analyzedAt: new Date().toISOString(),
+      };
+      wallboardAiCache.set(cacheKey, {
+        expiresAt: Date.now() + 3 * 60_000,
+        payload: fallbackPayload,
+      });
+      return res.json(fallbackPayload);
+    } catch (err: any) {
+      console.error('[Wallboard AI Analysis Error]', err);
+      res.status(500).json({ success: false, error: err?.message || 'Internal error' });
+    }
+  });
+
+  app.post('/api/ai/adverse-event-draft', async (req, res) => {
+    try {
+      const {
+        hospitalName = '五莲县人民医院',
+        equipmentName = '临床医疗设备',
+        equipmentModel = '',
+        department = '临床科室',
+        deviceRiskClass = 'III',
+        faultSummary = '',
+        triggerSignals = [],
+        severity = 'potential_serious_harm',
+      } = req.body || {};
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(503).json({
+          success: false,
+          error: '未检测到 GEMINI_API_KEY 服务端密钥，请在 Settings > Secrets 中配置后再使用 AI 深度拟稿，或直接编辑下方结构化初稿提交。',
+        });
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const prompt = `你是${hospitalName}医学装备部医疗器械不良事件（MDR）质控专家。请严格依据《医疗器械不良事件监测和再评价管理办法》，根据以下实时监测到的疑似风险信号，生成规范、客观、可直接用于院内审核及国家监测网（NMPA）初报的中文结构化医疗器械不良事件报告草稿（不要使用Markdown）：
+
+【涉及科室】${department}
+【器械名称与型号】${equipmentName}（${equipmentModel || '标准型'}），管理类别：${deviceRiskClass}类
+【实时监测故障/异常线索】${faultSummary || '设备运行异常报警'}
+【AI 嗅探触发特征】${Array.isArray(triggerSignals) ? triggerSignals.join('、') : '运行风险触发'}
+【初步严重程度参考】${severity}
+
+字段要求：
+1. title：规范简明的不良事件标题（不超过32字）。
+2. severity：只能为 serious_injury、potential_serious_harm、other 之一。
+3. harmDescription：客观描述临床潜在伤害或险失情景（45-95字），明确是否造成患者实质伤害。
+4. faultPhenomenon：专业工程化描述设备异常现象（30-75字）。
+5. immediateAction：现场应急停用、隔离、备机置换及实物留存处置（30-75字）。
+6. causalityConclusion：只能为 definite、probable、possible 之一。
+7. capaTitle：针对同型号设备的纠偏与预防措施标题（15-30字）。
+8. capaDescription：具体可落地的排查、校准或培训方案（30-70字）。`;
+
+      const responseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          severity: { type: Type.STRING },
+          harmDescription: { type: Type.STRING },
+          faultPhenomenon: { type: Type.STRING },
+          immediateAction: { type: Type.STRING },
+          causalityConclusion: { type: Type.STRING },
+          capaTitle: { type: Type.STRING },
+          capaDescription: { type: Type.STRING },
+        },
+        required: [
+          'title',
+          'severity',
+          'harmDescription',
+          'faultPhenomenon',
+          'immediateAction',
+          'causalityConclusion',
+          'capaTitle',
+          'capaDescription',
+        ],
+      };
+
+      const model = 'gemini-4-hydrogen';
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema,
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      if (!rawText) {
+        return res.status(502).json({
+          success: false,
+          error: 'AI 拟稿返回为空，请重试或直接编辑结构化初稿提交。',
+        });
+      }
+
+      const parsed = JSON.parse(rawText);
+      return res.json({
+        success: true,
+        model,
+        data: {
+          title: String(parsed.title || ''),
+          severity:
+            parsed.severity === 'serious_injury' ||
+            parsed.severity === 'potential_serious_harm' ||
+            parsed.severity === 'other'
+              ? parsed.severity
+              : 'potential_serious_harm',
+          harmDescription: String(parsed.harmDescription || ''),
+          faultPhenomenon: String(parsed.faultPhenomenon || ''),
+          immediateAction: String(parsed.immediateAction || ''),
+          causalityConclusion:
+            parsed.causalityConclusion === 'definite' ||
+            parsed.causalityConclusion === 'probable' ||
+            parsed.causalityConclusion === 'possible'
+              ? parsed.causalityConclusion
+              : 'probable',
+          capaTitle: String(parsed.capaTitle || ''),
+          capaDescription: String(parsed.capaDescription || ''),
+        },
+      });
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      const status = Number(err?.status || err?.code || 500);
+      return res.status(status >= 400 && status < 600 ? status : 500).json({
+        success: false,
+        error:
+          status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)
+            ? 'AI 模型调用配额暂满，请稍后再试，或直接编辑下方结构化初稿提交。'
+            : `AI 拟稿调用失败：${msg.slice(0, 120)}`,
+      });
     }
   });
 

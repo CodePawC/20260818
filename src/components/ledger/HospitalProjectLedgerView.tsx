@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { DepartmentIndexedSelect } from '../common/DepartmentIndexedSelect';
 import {
   FileSpreadsheet,
   Search,
@@ -921,21 +922,18 @@ export const HospitalProjectLedgerView: React.FC<HospitalProjectLedgerViewProps>
               </div>
 
               {/* Department Dropdown */}
-              <select
+              <DepartmentIndexedSelect
                 value={filters.department}
-                onChange={(e) => {
-                  setFilters((prev) => ({ ...prev, department: e.target.value }));
+                onChange={(val) => {
+                  setFilters((prev) => ({ ...prev, department: val }));
                   setCurrentPage(1);
                 }}
-                className="py-1.5 px-2.5 border border-slate-200 rounded-md text-xs sm:text-sm text-slate-700 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-              >
-                <option value="">全部科室 ({departmentOptions.length})</option>
-                {departmentOptions.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
+                options={departmentOptions}
+                allValue=""
+                allLabel={`全部科室 (${departmentOptions.length})`}
+                ariaLabel="按科室筛选项目台账"
+                className="max-w-[180px]"
+              />
 
               {/* Category Dropdown */}
               <select

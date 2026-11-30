@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import {
   ResponsiveContainer,
   ScatterChart,
@@ -1192,17 +1193,16 @@ export const EquipmentRiskHeatmapCard: React.FC<EquipmentRiskHeatmapCardProps> =
           {!isDeptView && (
             <div className="flex items-center gap-1 text-xs">
               <span className="text-slate-400">科室:</span>
-              <select
+              <DepartmentIndexedSelect
                 value={selectedDeptFilter}
-                onChange={e => setSelectedDeptFilter(e.target.value)}
-                aria-label="筛选科室"
-                className="text-xs bg-white border border-slate-200 rounded-lg px-2 py-1 text-slate-700 font-medium focus:ring-1 focus:ring-rose-500 focus:outline-hidden"
-              >
-                <option value="all">全院所有科室</option>
-                {departmentOptions.map(dept => (
-                  <option key={dept} value={dept}>{dept}</option>
-                ))}
-              </select>
+                onChange={setSelectedDeptFilter}
+                options={departmentOptions}
+                allValue="all"
+                allLabel="全院所有科室"
+                size="xs"
+                ariaLabel="筛选科室"
+                className="max-w-[165px]"
+              />
             </div>
           )}
 

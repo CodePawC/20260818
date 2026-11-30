@@ -219,56 +219,45 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 transition-all">
+    <div className={`${isFullScreen ? 'fixed inset-0 z-50 p-0' : 'apple-modal-backdrop'} transition-all`}>
       <div
-        className={`bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200/90 transition-all duration-200 ${
+        className={`flex flex-col overflow-hidden transition-all duration-200 ${
           isFullScreen
-            ? 'w-full h-full max-w-none max-h-none rounded-none'
-            : 'w-full max-w-7xl max-h-[94vh]'
+            ? 'fixed inset-0 w-full h-full max-w-none max-h-none rounded-none bg-[var(--app-surface)]'
+            : 'apple-modal-panel apple-modal-xl'
         }`}
       >
         {/* ===================== Header ===================== */}
-        <div className="px-6 py-3.5 border-b border-slate-200 flex items-center justify-between bg-linear-to-r from-slate-50 to-slate-100/70">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-blue-100/90 text-blue-700 rounded-xl shadow-2xs">
-              <Upload className="w-5 h-5" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)] border border-[var(--app-accent-border)] flex items-center justify-center shrink-0">
+              <Upload className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h3 className="font-bold text-slate-900 text-base">
-                  批量导入设备台账数据
-                </h3>
-                <span className="text-[11px] font-bold px-2.5 py-0.5 bg-blue-50 text-blue-800 rounded-full border border-blue-200 font-mono">
-                  TSV / Excel 智能多维映射
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {step === 'input' && '第一步：复制粘贴表格文本或上传导出的 TSV / CSV 数据文件'}
-                {step === 'preview' && '第二步：全景核对解析出的 18 维设备台账数据、校验准确性并选择写入模式'}
-                {step === 'importing' && '第三步：正在高并发写入系统数据库与同步关联科室档案...'}
-                {step === 'complete' && '第四步：导入完成，台账已实时更新入库'}
-              </p>
-            </div>
+            <h3 className="font-semibold text-[var(--app-text)] text-[0.95rem] tracking-[-0.015em] truncate">
+              批量导入设备台账
+            </h3>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Fullscreen Toggle */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIsFullScreen(!isFullScreen)}
-              className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 rounded-lg transition cursor-pointer"
-              title={isFullScreen ? '退出全屏' : '展开全屏查看数据全貌'}
+              className="apple-close-btn"
+              title={isFullScreen ? '退出全屏' : '展开全屏'}
+              aria-label={isFullScreen ? '退出全屏' : '展开全屏'}
             >
-              {isFullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              {isFullScreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>
 
             {step !== 'importing' && (
               <button
+                type="button"
                 onClick={onClose}
-                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg transition cursor-pointer"
+                className="apple-close-btn"
                 title="关闭视窗"
+                aria-label="关闭视窗"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>

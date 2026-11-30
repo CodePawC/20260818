@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import {
   X,
   FileSpreadsheet,
@@ -207,31 +208,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[92vh] border border-slate-200">
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-lg"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-emerald-100 text-emerald-700 rounded-lg">
-              <FileSpreadsheet className="w-5 h-5" />
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 flex items-center justify-center shrink-0">
+              <FileSpreadsheet className="w-4 h-4" />
             </div>
-            <div>
-              <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
-                高级条件导出与列字段定制
-                <span className="text-[11px] font-semibold px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-full border border-emerald-200">
-                  可定制字段 / 按条件精准导出
-                </span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                支持自由勾选字段维度、设置价格/科室/状态组合条件，并生成 UTF-8 Excel 兼容电子表格
-              </p>
-            </div>
+            <h3 className="font-semibold text-[var(--app-text)] text-[0.95rem] tracking-[-0.015em] truncate">
+              条件导出与字段定制
+            </h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 transition cursor-pointer p-1.5 rounded-lg hover:bg-slate-200"
+            className="apple-close-btn"
+            aria-label="关闭"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -352,16 +350,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">使用科室条件</label>
-                <select
+                <DepartmentIndexedSelect
                   value={deptFilter}
-                  onChange={(e) => setDeptFilter(e.target.value)}
-                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium focus:ring-2 focus:ring-emerald-200 outline-hidden"
-                >
-                  <option value="">全部科室</option>
-                  {DEPARTMENTS.filter(d => d !== '全院科室').map(d => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
+                  onChange={setDeptFilter}
+                  options={DEPARTMENTS.filter(d => d !== '全院科室')}
+                  allValue=""
+                  allLabel="全部科室"
+                  size="md"
+                  ariaLabel="按使用科室条件筛选导出"
+                  className="w-full"
+                />
               </div>
 
               <div>

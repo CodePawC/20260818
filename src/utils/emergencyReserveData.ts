@@ -599,6 +599,7 @@ export const INITIAL_EMERGENCY_LOANS: EmergencyLoanRecord[] = [
 ];
 
 export const EMERGENCY_LOAN_STORAGE_KEY = 'hospital_emergency_loan_records_v1';
+export const EMERGENCY_LOANS_UPDATED_EVENT = 'hospital-emergency-loans-updated';
 
 export function loadEmergencyLoans(): EmergencyLoanRecord[] {
   try {
@@ -607,8 +608,8 @@ export function loadEmergencyLoans(): EmergencyLoanRecord[] {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
         // 自动补充合并科室借调样例
-        const existingIds = new Set(parsed.map(r => r.id));
-        const missing = INITIAL_EMERGENCY_LOANS.filter(r => !existingIds.has(r.id));
+        const existingIds = new Set(parsed.map((r: EmergencyLoanRecord) => r.id));
+        const missing = INITIAL_EMERGENCY_LOANS.filter((r) => !existingIds.has(r.id));
         if (missing.length > 0) {
           const merged = [...missing, ...parsed];
           saveEmergencyLoans(merged);
@@ -626,7 +627,311 @@ export function loadEmergencyLoans(): EmergencyLoanRecord[] {
 export function saveEmergencyLoans(records: EmergencyLoanRecord[]) {
   try {
     localStorage.setItem(EMERGENCY_LOAN_STORAGE_KEY, JSON.stringify(records));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(EMERGENCY_LOANS_UPDATED_EVENT));
+    }
   } catch (err) {
     console.warn('Failed to save emergency loans to localStorage', err);
   }
 }
+
+/** 统一判定设备是否属于「应急调配中心」储备池（与 EmergencyReserveView 口径 100% 一致） */
+export function isEmergencyPoolEquipment(eq: MedicalEquipment): boolean {
+  if (eq.status === '停用/报废') return false;
+  return (
+    eq.department === '医疗设备应急库' ||
+    Boolean(eq.department?.includes('应急')) ||
+    Boolean(eq.location?.includes('应急')) ||
+    eq.id.startsWith('EMG-')
+  );
+}
+
+export function getEmergencyPoolEquipment(equipmentList: MedicalEquipment[]): MedicalEquipment[] {
+  const poolMap = new Map<string, MedicalEquipment>();
+  for (const eq of equipmentList) {
+    if (isEmergencyPoolEquipment(eq)) {
+      poolMap.set(eq.id, eq);
+    }
+  }
+  if (poolMap.size === 0) {
+    for (const seed of INITIAL_EMERGENCY_EQUIPMENT) {
+      poolMap.set(seed.id, seed);
+    }
+  }
+  return Array.from(poolMap.values());
+}
+
+export interface ActiveEmergencyLoanSnapshot {
+  device: MedicalEquipment;
+  loan: EmergencyLoanRecord;
+  daysElapsed: number;
+  isOverdue: boolean;
+  daysOverdue: number;
+  isLongTerm: boolean;
+}
+
+export interface EmergencyDepartmentLoanGroup {
+  department: string;
+  count: number;
+  overdueCount: number;
+  maxDaysOverdue: number;
+  items: ActiveEmergencyLoanSnapshot[];
+}
+
+export interface EmergencyReserveSnapshot {
+  pool: MedicalEquipment[];
+  activeLoanByEqId: Map<string, EmergencyLoanRecord>;
+  readyDevices: MedicalEquipment[];
+  lentDevices: ActiveEmergencyLoanSnapshot[];
+  maintenanceDevices: MedicalEquipment[];
+  departmentGroups: EmergencyDepartmentLoanGroup[];
+  stats: {
+    total: number;
+    available: number;
+    borrowed: number;
+    maintenance: number;
+    overdueCount: number;
+    longTermCount: number;
+    lentDeptsCount: number;
+  };
+}
+
+/**
+ * 计算应急调配池统一实时快照（供「应急调配中心」与「实时运维大屏」共用，保证数据 100% 同源）
+ */
+export function computeEmergencyReserveSnapshot(
+  equipmentList: MedicalEquipment[],
+  loanRecords: EmergencyLoanRecord[],
+  nowMs: number = Date.now()
+): EmergencyReserveSnapshot {
+  const pool = getEmergencyPoolEquipment(equipmentList);
+
+  const activeLoanByEqId = new Map<string, EmergencyLoanRecord>();
+  for (const rec of loanRecords) {
+    if (rec.status === 'borrowed' || rec.status === 'overdue') {
+      if (!activeLoanByEqId.has(rec.equipmentId)) {
+        activeLoanByEqId.set(rec.equipmentId, rec);
+      }
+    }
+  }
+
+  // 兜底合并设备台账上直接发起的活跃借调单（尚未写入应急库流水时）
+  for (const eq of pool) {
+    if (
+      eq.currentLoan &&
+      eq.currentLoan.loanStatus !== 'returned' &&
+      !activeLoanByEqId.has(eq.id)
+    ) {
+      activeLoanByEqId.set(eq.id, {
+        id: eq.currentLoan.id,
+        equipmentId: eq.id,
+        equipmentName: eq.name,
+        equipmentModel: eq.model,
+        equipmentSn: eq.sn,
+        category: eq.category || '急救设备',
+        borrowingDepartment: eq.currentLoan.borrowingDepartment,
+        borrowerName: eq.currentLoan.borrowerName,
+        borrowerPhone: eq.currentLoan.borrowerPhone || '',
+        borrowReason: eq.currentLoan.borrowReason,
+        borrowTime: eq.currentLoan.borrowTime,
+        expectedReturnTime: eq.currentLoan.expectedReturnTime,
+        status: eq.currentLoan.loanStatus === 'overdue' ? 'overdue' : 'borrowed',
+        approver: eq.currentLoan.lenderName || '李强 (库管员)',
+        dispatchLocation: eq.location || '1号楼1F医学工程保障中心 应急周转库',
+        accessoriesIncluded: eq.currentLoan.accessories || [],
+        qualityCheckPassed: true,
+        notes: eq.currentLoan.handoverNotes,
+      });
+    }
+  }
+
+  const readyDevices: MedicalEquipment[] = [];
+  const lentDevices: ActiveEmergencyLoanSnapshot[] = [];
+  const maintenanceDevices: MedicalEquipment[] = [];
+
+  for (const eq of pool) {
+    const loan = activeLoanByEqId.get(eq.id);
+    if (loan) {
+      const borrowMs = new Date((loan.borrowTime || '').replace(' ', 'T')).getTime() || nowMs;
+      const expectedMs =
+        new Date((loan.expectedReturnTime || '').replace(' ', 'T')).getTime() || nowMs;
+      const daysElapsed = Math.max(1, Math.ceil((nowMs - borrowMs) / (1000 * 3600 * 24)));
+      const isOverdue = loan.status === 'overdue' || nowMs > expectedMs;
+      const daysOverdue = isOverdue
+        ? Math.max(1, Math.ceil((nowMs - expectedMs) / (1000 * 3600 * 24)))
+        : 0;
+      const isLongTerm = daysElapsed >= 7;
+      lentDevices.push({
+        device: eq,
+        loan,
+        daysElapsed,
+        isOverdue,
+        daysOverdue,
+        isLongTerm,
+      });
+    } else if (eq.status === '维护保养中' || eq.status === '故障待修') {
+      maintenanceDevices.push(eq);
+    } else {
+      readyDevices.push(eq);
+    }
+  }
+
+  // 按超期优先、已借用天数降序排列
+  lentDevices.sort((a, b) => {
+    if (Number(b.isOverdue) !== Number(a.isOverdue)) return Number(b.isOverdue) - Number(a.isOverdue);
+    if (b.daysOverdue !== a.daysOverdue) return b.daysOverdue - a.daysOverdue;
+    return b.daysElapsed - a.daysElapsed;
+  });
+
+  const deptMap = new Map<string, EmergencyDepartmentLoanGroup>();
+  for (const item of lentDevices) {
+    const dept = item.loan.borrowingDepartment || '未指定科室';
+    let grp = deptMap.get(dept);
+    if (!grp) {
+      grp = {
+        department: dept,
+        count: 0,
+        overdueCount: 0,
+        maxDaysOverdue: 0,
+        items: [],
+      };
+      deptMap.set(dept, grp);
+    }
+    grp.items.push(item);
+    grp.count += 1;
+    if (item.isOverdue) {
+      grp.overdueCount += 1;
+      if (item.daysOverdue > grp.maxDaysOverdue) grp.maxDaysOverdue = item.daysOverdue;
+    }
+  }
+
+  const departmentGroups = Array.from(deptMap.values()).sort((a, b) => {
+    if (b.overdueCount !== a.overdueCount) return b.overdueCount - a.overdueCount;
+    if (b.count !== a.count) return b.count - a.count;
+    return b.maxDaysOverdue - a.maxDaysOverdue;
+  });
+
+  const total = pool.length;
+  const borrowed = lentDevices.length;
+  const maintenance = maintenanceDevices.length;
+  const available = Math.max(0, readyDevices.length);
+  const overdueCount = lentDevices.filter((x) => x.isOverdue).length;
+  const longTermCount = lentDevices.filter((x) => x.isLongTerm).length;
+
+  return {
+    pool,
+    activeLoanByEqId,
+    readyDevices,
+    lentDevices,
+    maintenanceDevices,
+    departmentGroups,
+    stats: {
+      total,
+      available,
+      borrowed,
+      maintenance,
+      overdueCount,
+      longTermCount,
+      lentDeptsCount: departmentGroups.length,
+    },
+  };
+}
+
+/**
+ * 从资产台账办理应急库设备借出时，双向同步写入应急调配中心流转记录
+ */
+export function syncEquipmentBorrowToEmergencyLoans(
+  equipment: MedicalEquipment | undefined,
+  loanRecord: {
+    id?: string;
+    borrowingDepartment: string;
+    borrowerName: string;
+    borrowerPhone?: string;
+    borrowReason?: string;
+    borrowTime?: string;
+    expectedReturnTime: string;
+    lenderName?: string;
+    accessories?: string[];
+    handoverNotes?: string;
+  }
+) {
+  if (!equipment || !isEmergencyPoolEquipment(equipment)) return;
+  const existing = loadEmergencyLoans();
+  const alreadySynced = existing.some(
+    (r) =>
+      (loanRecord.id && r.id === loanRecord.id) ||
+      (r.equipmentId === equipment.id &&
+        (r.status === 'borrowed' || r.status === 'overdue') &&
+        r.borrowingDepartment === loanRecord.borrowingDepartment &&
+        r.borrowTime === loanRecord.borrowTime)
+  );
+  if (alreadySynced) return;
+
+  const nextRec: EmergencyLoanRecord = {
+    id:
+      loanRecord.id ||
+      `LOAN-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Date.now().toString().slice(-3)}`,
+    equipmentId: equipment.id,
+    equipmentName: equipment.name,
+    equipmentModel: equipment.model,
+    equipmentSn: equipment.sn,
+    category: equipment.category || '急救设备',
+    borrowingDepartment: loanRecord.borrowingDepartment,
+    borrowerName: loanRecord.borrowerName,
+    borrowerPhone: loanRecord.borrowerPhone || '',
+    borrowReason: loanRecord.borrowReason || '临床急救周转应急借用',
+    borrowTime: loanRecord.borrowTime || new Date().toLocaleString('zh-CN', { hour12: false }),
+    expectedReturnTime: loanRecord.expectedReturnTime,
+    status: 'borrowed',
+    approver: loanRecord.lenderName || '李强 (库管员)',
+    dispatchLocation: equipment.location || '1号楼1F医学工程保障中心 应急周转库',
+    accessoriesIncluded: loanRecord.accessories || [],
+    qualityCheckPassed: true,
+    notes: loanRecord.handoverNotes || '设备外观完好，通电自检正常。',
+  };
+
+  const updated = [
+    nextRec,
+    ...existing.filter(
+      (r) => !(r.equipmentId === equipment.id && (r.status === 'borrowed' || r.status === 'overdue'))
+    ),
+  ];
+  saveEmergencyLoans(updated);
+}
+
+/**
+ * 从资产台账办理应急库设备归还时，双向同步关闭应急调配中心活跃借调单
+ */
+export function syncEquipmentReturnToEmergencyLoans(
+  equipmentId: string,
+  returnDetails: {
+    actualReturnTime: string;
+    returnReceiverName: string;
+    returnNotes: string;
+    equipmentStatusAfterReturn: '正常运行' | '维护保养中' | '故障待修';
+  }
+) {
+  const existing = loadEmergencyLoans();
+  const hasActive = existing.some(
+    (r) => r.equipmentId === equipmentId && (r.status === 'borrowed' || r.status === 'overdue')
+  );
+  if (!hasActive) return;
+
+  const updated = existing.map((rec) => {
+    if (rec.equipmentId === equipmentId && (rec.status === 'borrowed' || rec.status === 'overdue')) {
+      return {
+        ...rec,
+        status: 'returned' as const,
+        actualReturnTime: returnDetails.actualReturnTime,
+        returnInspector: returnDetails.returnReceiverName,
+        returnCondition: (
+          returnDetails.equipmentStatusAfterReturn === '故障待修' ? 'faulty' : 'intact'
+        ) as 'intact' | 'needs_cleaning' | 'faulty',
+        notes: returnDetails.returnNotes,
+      };
+    }
+    return rec;
+  });
+  saveEmergencyLoans(updated);
+}
+

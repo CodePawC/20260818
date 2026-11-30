@@ -607,53 +607,55 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
   const isPreDispatched = localOrder.status === 'pre_dispatched';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-5xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[94vh]">
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      <div
+        className="apple-modal-panel apple-modal-xl"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
-        <div
-          className={`px-4 py-3 text-white flex items-center justify-between shrink-0 ${
-            isPreDispatched
-              ? 'bg-gradient-to-r from-violet-700 to-indigo-800'
-              : isP1
-              ? 'bg-gradient-to-r from-rose-600 to-red-700'
-              : isP2
-              ? 'bg-gradient-to-r from-amber-600 to-orange-700'
-              : 'bg-gradient-to-r from-blue-700 to-indigo-800'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+        <div className="apple-modal-header">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                isPreDispatched
+                  ? 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 border-indigo-500/25'
+                  : isP1
+                  ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/25'
+                  : isP2
+                  ? 'bg-amber-500/12 text-amber-600 dark:text-amber-400 border-amber-500/25'
+                  : 'bg-[var(--app-accent-soft)] text-[var(--app-accent)] border-[var(--app-accent-border)]'
+              }`}
+            >
               {isPreDispatched ? (
-                <Users className="w-4.5 h-4.5 text-white" />
+                <Users className="w-4.5 h-4.5" />
               ) : isP1 ? (
-                <ShieldAlert className="w-4.5 h-4.5 text-white animate-pulse" />
+                <ShieldAlert className="w-4.5 h-4.5" />
               ) : (
-                <UserCheck className="w-4.5 h-4.5 text-white" />
+                <UserCheck className="w-4.5 h-4.5" />
               )}
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-sm font-bold">
-                  {isPreDispatched ? '预派工内部讨论与正式确认台' : '医工调度中心 · 预派工与派工指派台'}
-                </h3>
-                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-white/20 text-white font-mono">
-                  {localOrder.id}
+            <div className="min-w-0 flex items-center gap-2 flex-wrap">
+              <h3 className="text-[0.95rem] font-semibold text-[var(--app-text)] tracking-[-0.015em] truncate">
+                {isPreDispatched ? '预派工确认' : '医工调度与派工'}
+              </h3>
+              <span className="text-xs font-mono text-[var(--app-text-muted)]">
+                {localOrder.id}
+              </span>
+              {localOrder.caoliaoRecordNo && (
+                <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400">
+                  · 草料单 {localOrder.caoliaoRecordNo}
                 </span>
-                {localOrder.caoliaoRecordNo && (
-                  <span className="px-1.5 py-0.2 rounded text-[10.5px] font-bold bg-emerald-500/90 text-white font-mono">
-                    草料单号: {localOrder.caoliaoRecordNo}
-                  </span>
-                )}
-                <span className="text-2xs text-white/90">
-                  (响应SLA限: {localOrder.slaResponseLimitMinutes || 15}分钟 | 修复SLA限: {localOrder.slaRepairLimitHours || 2}h)
-                </span>
-              </div>
+              )}
+              <span className="text-xs text-[var(--app-text-muted)]">
+                · 响应 SLA {localOrder.slaResponseLimitMinutes || 15}分钟 / 修复 {localOrder.slaRepairLimitHours || 2}h
+              </span>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-lg hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+            className="apple-close-btn"
+            aria-label="关闭"
           >
             <X className="w-4 h-4" />
           </button>
