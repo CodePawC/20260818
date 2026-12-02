@@ -36,7 +36,9 @@ import {
   BookOpen,
   MessageSquare,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Calendar,
+  LayoutList
 } from 'lucide-react';
 import { CaoliaoRepairIntegrationOverview } from './CaoliaoRepairIntegrationOverview';
 import { ActiveTab } from '../types';
@@ -146,9 +148,51 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
   const [overThresholdOnly, setOverThresholdOnly] = useState<boolean>(false);
+  const [datePreset, setDatePreset] = useState<'ALL' | 'TODAY' | '7D' | 'MONTH' | 'QUARTER' | 'YEAR' | 'CUSTOM'>('ALL');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [isFinanceModalOpen, setIsFinanceModalOpen] = useState(false);
+
+  const normalizeYmdDate = (raw?: string): string => {
+    if (!raw) return '';
+    const m = String(raw).trim().match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+    if (!m) return '';
+    return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  };
+
+  const applyDatePreset = (preset: 'ALL' | 'TODAY' | '7D' | 'MONTH' | 'QUARTER' | 'YEAR') => {
+    setDatePreset(preset);
+    if (preset === 'ALL') {
+      setDateFrom('');
+      setDateTo('');
+      return;
+    }
+    const now = new Date();
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayStr = fmt(now);
+    if (preset === 'TODAY') {
+      setDateFrom(todayStr);
+      setDateTo(todayStr);
+    } else if (preset === '7D') {
+      const start = new Date(now);
+      start.setDate(now.getDate() - 6);
+      setDateFrom(fmt(start));
+      setDateTo(todayStr);
+    } else if (preset === 'MONTH') {
+      setDateFrom(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`);
+      setDateTo(todayStr);
+    } else if (preset === 'QUARTER') {
+      const qStartMonth = Math.floor(now.getMonth() / 3) * 3 + 1;
+      setDateFrom(`${now.getFullYear()}-${String(qStartMonth).padStart(2, '0')}-01`);
+      setDateTo(todayStr);
+    } else if (preset === 'YEAR') {
+      setDateFrom(`${now.getFullYear()}-01-01`);
+      setDateTo(todayStr);
+    }
+  };
 
   // 零修验签凭单模态框
   const [selectedSignItem, setSelectedSignItem] = useState<FlattenedFrameworkItem | null>(null);
@@ -512,97 +556,82 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
     });
   }, [equipmentList, frameworkBatches, liveWorkOrders, isNurse, userDept]);
 
-  // 匹配选定记录的外协协同订单数据 (用于5阶段横向时序进度展示)
+  // 优先匹配选定记录对应的院内调度工单（准确区分院内自修与外协协同）
+  const trackingMatchedWorkOrder = useMemo(() => {
+    if (!selectedTrackingRecord) return null;
+    const recId = selectedTrackingRecord.id;
+    const recNo = selectedTrackingRecord.recordNo;
+    const found = liveWorkOrders.find(
+      wo =>
+        wo.id === recId ||
+        (recNo && wo.caoliaoRecordNo && wo.caoliaoRecordNo === recNo)
+    );
+    if (found) return found;
+    return {
+      id: recId,
+      equipmentId: selectedTrackingRecord.equipmentId || '',
+      equipmentName: selectedTrackingRecord.equipmentName,
+      equipmentModel: selectedTrackingRecord.equipmentModel || '',
+      equipmentSn: selectedTrackingRecord.equipmentSn || '',
+      department: selectedTrackingRecord.department || '临床科室',
+      location: selectedTrackingRecord.equipmentOriginal?.location || '',
+      reporterName: selectedTrackingRecord.reporterName || '临床医护',
+      reporterPhone: selectedTrackingRecord.reporterPhone || '',
+      reportTime: selectedTrackingRecord.faultTimestamp || selectedTrackingRecord.faultDate || '',
+      priority: selectedTrackingRecord.repairType?.includes('急') ? 'P2_URGENT' : 'P3_STANDARD',
+      workOrderType: 'emergency_breakdown',
+      faultDescription: selectedTrackingRecord.faultDescription || '',
+      status:
+        selectedTrackingRecord.status === '已完成'
+          ? 'closed'
+          : selectedTrackingRecord.status === '待配件'
+          ? 'waiting_parts'
+          : selectedTrackingRecord.technician && !selectedTrackingRecord.technician.includes('待')
+          ? 'dispatched'
+          : 'pending_dispatch',
+      assignedEngineerName:
+        selectedTrackingRecord.technician && !selectedTrackingRecord.technician.startsWith('外协:')
+          ? selectedTrackingRecord.technician
+          : undefined,
+      biomedicalGroup: '医学工程科',
+      dispatchChannel: selectedTrackingRecord.technician?.startsWith('外协:') ? 'outsourced' : 'internal',
+      repairAction: selectedTrackingRecord.resolution,
+      acceptanceStaffName: selectedTrackingRecord.clinicalSignee,
+      acceptanceTime: selectedTrackingRecord.clinicalSignatureTime || selectedTrackingRecord.completionDate,
+      partsReplaced: [],
+      totalRepairCost: selectedTrackingRecord.cost || 0,
+      totalDowntimeHours: 0,
+      slaResponseLimitMinutes: 30,
+      slaRepairLimitHours: 4,
+      isSlaResponseMet: true,
+      isSlaRepairMet: true
+    } as any;
+  }, [selectedTrackingRecord, liveWorkOrders]);
+
+  // 仅当该记录明确为外协派工时才匹配对应的外协协同订单（避免院内自修误挂载同设备历史外协记录或虚构外协单）
   const trackingMatchedOrder = useMemo((): VendorCollaborationOrder | null => {
     if (!selectedTrackingRecord) return null;
+    const isExplicitlyOutsourced = Boolean(
+      trackingMatchedWorkOrder?.dispatchChannel === 'outsourced' ||
+        trackingMatchedWorkOrder?.externalPartner ||
+        trackingMatchedWorkOrder?.linkedVendorOrderId ||
+        selectedTrackingRecord.technician?.startsWith('外协:')
+    );
+    if (!isExplicitlyOutsourced) return null;
     try {
       const all = getVendorCollaborationOrders();
-      const found = all.find(o => 
-        (selectedTrackingRecord.equipmentId && o.equipmentId === selectedTrackingRecord.equipmentId) ||
-        (selectedTrackingRecord.equipmentSn && o.equipmentSerialNo === selectedTrackingRecord.equipmentSn) ||
-        (selectedTrackingRecord.equipmentName && o.equipmentName && o.equipmentName.includes(selectedTrackingRecord.equipmentName)) ||
-        o.workOrderId === selectedTrackingRecord.id
+      return (
+        all.find(
+          o =>
+            (trackingMatchedWorkOrder?.linkedVendorOrderId && o.id === trackingMatchedWorkOrder.linkedVendorOrderId) ||
+            o.workOrderId === selectedTrackingRecord.id ||
+            (trackingMatchedWorkOrder?.id && o.workOrderId === trackingMatchedWorkOrder.id)
+        ) || null
       );
-      if (found) return found;
-
-      // 动态合成外协协同单，支持全流程穿透与进度展示
-      const isUrgent = selectedTrackingRecord.repairType.includes('急') || (selectedTrackingRecord.cost || 0) > 3000;
-      const isComplete = selectedTrackingRecord.status === '已完成' || selectedTrackingRecord.clinicalReceiveStatus === 'SIGNED';
-      const isPendingConfirm = selectedTrackingRecord.status === '处理中' && selectedTrackingRecord.clinicalReceiveStatus !== 'SIGNED' && !!selectedTrackingRecord.resolution;
-
-      const synthStatus = isComplete
-        ? 'ARCHIVED'
-        : isPendingConfirm
-        ? 'COMPLETED_PENDING_INVOICE'
-        : selectedTrackingRecord.status === '待配件'
-        ? 'APPROVED_REPAIRING'
-        : selectedTrackingRecord.status === '处理中'
-        ? 'APPROVED_REPAIRING'
-        : 'PENDING_QUOTE';
-
-      const synth: VendorCollaborationOrder = {
-        id: `EXT-2026-${selectedTrackingRecord.id.replace(/\D/g, '').slice(-4) || '088'}`,
-        workOrderId: selectedTrackingRecord.id,
-        equipmentId: selectedTrackingRecord.equipmentId || 'EQ-SYNTH',
-        equipmentName: selectedTrackingRecord.equipmentName,
-        equipmentModel: selectedTrackingRecord.equipmentModel || '临床标准型',
-        equipmentSerialNo: selectedTrackingRecord.equipmentSn,
-        equipmentDept: selectedTrackingRecord.department,
-        faultDescription: selectedTrackingRecord.faultDescription || '设备报修与外协协同检修',
-        faultImages: [],
-        urgencyLevel: isUrgent ? 'HIGH' : 'NORMAL',
-        vendorId: 'VND-001',
-        vendorName: selectedTrackingRecord.technician || '通用电气医疗系统 (中国) 原厂技术服务站',
-        vendorContact: selectedTrackingRecord.technician?.split(' ')[0] || '程志远',
-        vendorPhone: '139-1088-2940',
-        status: synthStatus,
-        createdAt: selectedTrackingRecord.faultDate ? `${selectedTrackingRecord.faultDate} 08:30` : '2026-08-10 08:30',
-        quoteLaborCost: 800,
-        quoteTravelCost: 400,
-        quotePartsTotal: (selectedTrackingRecord.cost || 2800) - 1200 > 0 ? (selectedTrackingRecord.cost || 2800) - 1200 : 1600,
-        quoteGrandTotal: selectedTrackingRecord.cost || 2800,
-        quoteParts: [],
-        multiDeptOpinions: [],
-        negotiationRounds: [],
-        finalNegotiatedPrice: selectedTrackingRecord.cost || 2400,
-        savingsAmount: Math.round((selectedTrackingRecord.cost || 2800) * 0.15),
-        savingsRate: 15,
-        messages: [
-          {
-            id: 'MSG-01',
-            senderType: 'HOSPITAL',
-            senderName: '医学工程科调度室',
-            content: `收到【${selectedTrackingRecord.department}】报修申请：${selectedTrackingRecord.faultDescription || '设备报修'}，系统智能委外派单。`,
-            timestamp: selectedTrackingRecord.faultDate ? `${selectedTrackingRecord.faultDate} 08:35` : '2026-08-10 08:35'
-          },
-          {
-            id: 'MSG-02',
-            senderType: 'VENDOR',
-            senderName: selectedTrackingRecord.technician || '原厂技术服务工程师',
-            content: '已响应接单，调取设备运行日志与故障码比对，准备专车直达配件。',
-            timestamp: selectedTrackingRecord.faultDate ? `${selectedTrackingRecord.faultDate} 09:15` : '2026-08-10 09:15'
-          }
-        ],
-        isDossierArchived: isComplete,
-        completionReport: {
-          engineerName: selectedTrackingRecord.technician?.split(' ')[0] || '程志远',
-          engineerPhone: '139-1088-2940',
-          serviceStartTime: selectedTrackingRecord.faultDate ? `${selectedTrackingRecord.faultDate} 09:30` : '2026-08-10 09:30',
-          serviceEndTime: selectedTrackingRecord.completionDate ? `${selectedTrackingRecord.completionDate} 15:30` : '2026-08-10 15:30',
-          faultCauseAnalysis: selectedTrackingRecord.faultDescription || '日常磨损及电气参数偏移',
-          repairMeasuresSummary: selectedTrackingRecord.resolution || '现场检测、故障排除与功能校准测试，系统自检全部通过。',
-          replacedPartsSummary: selectedTrackingRecord.partsReplaced || '无',
-          oldPartsReturned: !!selectedTrackingRecord.oldPartsReturned,
-          clinicalAcceptorName: selectedTrackingRecord.clinicalSignee || (selectedTrackingRecord.clinicalReceiveStatus === 'SIGNED' ? '王芳（护士长）' : undefined),
-          clinicalAcceptDate: selectedTrackingRecord.clinicalSignatureTime || (selectedTrackingRecord.clinicalReceiveStatus === 'SIGNED' ? '2026-08-10 16:30' : undefined),
-          clinicalRating: 5
-        }
-      };
-      return synth;
     } catch {
       return null;
     }
-  }, [selectedTrackingRecord, currentUser]);
+  }, [selectedTrackingRecord, trackingMatchedWorkOrder]);
 
   // 统计指标与卡片徽标计数
   const statusCounts = useMemo(() => {
@@ -689,6 +718,14 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
         return false;
       }
 
+      // 5.5 报修日期范围筛选
+      if (dateFrom || dateTo) {
+        const recordDay = normalizeYmdDate(r.faultDate || r.faultTimestamp);
+        if (!recordDay) return false;
+        if (dateFrom && recordDay < dateFrom) return false;
+        if (dateTo && recordDay > dateTo) return false;
+      }
+
       // 6. 关键词检索（支持规范工单全码、草料单号、派工单号、报修人、联系电话、原系统流水号、设备名、零修项目、SN、工程师、处理方案、科室、签名人）
       const query = searchKey.trim().toLowerCase();
       if (query) {
@@ -716,12 +753,12 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
 
       return true;
     });
-  }, [allRepairs, selectedCategory, selectedStatus, selectedType, selectedDept, overThresholdOnly, searchKey, isNurse]);
+  }, [allRepairs, selectedCategory, selectedStatus, selectedType, selectedDept, overThresholdOnly, dateFrom, dateTo, searchKey, isNurse]);
 
   // 筛选条件变化时自动回退到第 1 页
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchKey, selectedCategory, selectedStatus, selectedType, selectedDept, overThresholdOnly]);
+  }, [searchKey, selectedCategory, selectedStatus, selectedType, selectedDept, overThresholdOnly, dateFrom, dateTo]);
 
   const paginatedRepairs = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -738,7 +775,9 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
     selectedStatus !== 'ALL' || 
     selectedType !== 'ALL' || 
     (!isNurse && selectedDept !== 'ALL') || 
-    overThresholdOnly;
+    overThresholdOnly ||
+    dateFrom !== '' ||
+    dateTo !== '';
 
   const handleResetFilters = () => {
     setSearchKey('');
@@ -747,6 +786,9 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
     setSelectedType('ALL');
     setSelectedDept('ALL');
     setOverThresholdOnly(false);
+    setDatePreset('ALL');
+    setDateFrom('');
+    setDateTo('');
   };
 
   // 处理零修单科室签名保存回调并持久化
@@ -1751,6 +1793,89 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
         </div>
       </div>
 
+      {/* Date Range Filter Ribbon */}
+      <div className="px-3 py-1.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs flex-none">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1 text-slate-500 font-medium whitespace-nowrap shrink-0">
+            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+            <span>报修日期</span>
+          </span>
+          <div className="flex items-center gap-0.5 bg-slate-50 p-0.5 rounded-md border border-slate-200">
+            {(
+              [
+                { key: 'ALL', label: '全部日期' },
+                { key: 'TODAY', label: '今天' },
+                { key: '7D', label: '近7天' },
+                { key: 'MONTH', label: '本月' },
+                { key: 'QUARTER', label: '本季度' },
+                { key: 'YEAR', label: '今年' }
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => applyDatePreset(opt.key)}
+                className={`px-2 py-0.5 rounded text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  datePreset === opt.key
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="date"
+              value={dateFrom}
+              aria-label="报修开始日期"
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+                setDatePreset(e.target.value || dateTo ? 'CUSTOM' : 'ALL');
+              }}
+              className="px-2 py-0.5 bg-white border border-slate-200 rounded text-xs font-mono tabular-nums text-slate-700 focus:outline-hidden focus:border-slate-500"
+            />
+            <span className="text-slate-400">至</span>
+            <input
+              type="date"
+              value={dateTo}
+              aria-label="报修结束日期"
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setDatePreset(dateFrom || e.target.value ? 'CUSTOM' : 'ALL');
+              }}
+              className="px-2 py-0.5 bg-white border border-slate-200 rounded text-xs font-mono tabular-nums text-slate-700 focus:outline-hidden focus:border-slate-500"
+            />
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => applyDatePreset('ALL')}
+                className="text-slate-400 hover:text-slate-700 px-1 py-0.5 transition cursor-pointer whitespace-nowrap"
+                title="清除日期范围"
+              >
+                清除
+              </button>
+            )}
+          </div>
+          <span className="text-slate-500 font-mono tabular-nums whitespace-nowrap">
+            共 {filteredRepairs.length} 条 · ¥{totalFilteredCost.toLocaleString('zh-CN')}
+          </span>
+        </div>
+
+        {onNavigateToTab && canAccessTab(currentUser, 'form_records_center') && (
+          <button
+            type="button"
+            onClick={() => onNavigateToTab('form_records_center')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <LayoutList className="w-3.5 h-3.5 text-slate-500" />
+            <span>全院表单记录中心（维修/维保/巡检/计量/草料）</span>
+            <ArrowUpRight className="w-3 h-3 text-slate-400" />
+          </button>
+        )}
+      </div>
+
       {/* Main Table Area (Scrollable within container) */}
       <div className="flex-1 min-h-0 overflow-auto">
         {filteredRepairs.length === 0 ? (
@@ -2317,11 +2442,12 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
               </button>
             </div>
 
-            {/* 基于外协协同数据的横向流程进度条 (Timeline): 报修受理 -> 外协派工 -> 维修处理中 -> 待科室确认 -> 归档验收 */}
+            {/* 横向流程进度条 (按院内自修 / 外协协同双轨精确展示) */}
             <div className="bg-slate-50/90 border-b border-slate-200 p-4 shrink-0">
               <RepairTrackingTimeline
                 order={trackingMatchedOrder}
                 equipment={selectedTrackingRecord.equipmentOriginal}
+                workOrder={trackingMatchedWorkOrder}
               />
             </div>
 
@@ -2373,29 +2499,45 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 mb-3">
                   <div className="flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-indigo-600" />
-                    <h4 className="text-sm font-bold text-slate-900">外协单位处理进度与技术反馈</h4>
+                    <h4 className="text-sm font-bold text-slate-900">
+                      {trackingMatchedOrder ? '外协单位处理进度与技术反馈' : '院内医工处理进度与技术反馈'}
+                    </h4>
                   </div>
-                  <span className="text-2xs text-slate-400">实时外协数据穿透</span>
+                  <span className="text-2xs text-slate-400">
+                    {trackingMatchedOrder ? '实时外协数据穿透' : '院内调度实时联动'}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3 text-xs">
                   <div className="p-3 rounded-lg bg-indigo-50/50 border border-indigo-100">
-                    <span className="text-2xs text-indigo-700 font-bold block mb-1">委外服务商及驻场团队</span>
-                    <p className="text-xs font-bold text-slate-900">{trackingMatchedOrder?.vendorName || '通用电气医疗系统 (中国) 原厂技术服务站'}</p>
+                    <span className="text-2xs text-indigo-700 font-bold block mb-1">
+                      {trackingMatchedOrder ? '委外服务商及驻场团队' : '院内责任技术组与工程师'}
+                    </span>
+                    <p className="text-xs font-bold text-slate-900">
+                      {trackingMatchedOrder
+                        ? trackingMatchedOrder.vendorName
+                        : trackingMatchedWorkOrder?.biomedicalGroup || '医学工程科（院内自修）'}
+                    </p>
                     <div className="flex items-center gap-3 mt-1.5 text-2xs text-slate-600">
                       <span className="flex items-center gap-1 font-medium">
                         <UserCheck className="w-3 h-3 text-indigo-600" />
-                        {trackingMatchedOrder?.vendorContact || selectedTrackingRecord.technician || '程志远'}
+                        {trackingMatchedOrder
+                          ? trackingMatchedOrder.vendorContact
+                          : trackingMatchedWorkOrder?.assignedEngineerName || selectedTrackingRecord.technician || '待指派工程师'}
                       </span>
-                      <span className="flex items-center gap-1 font-mono">
-                        <Phone className="w-3 h-3 text-slate-400" />
-                        {trackingMatchedOrder?.vendorPhone || '139-1088-2940'}
-                      </span>
+                      {(trackingMatchedOrder?.vendorPhone || trackingMatchedWorkOrder?.assignedEngineerPhone) && (
+                        <span className="flex items-center gap-1 font-mono">
+                          <Phone className="w-3 h-3 text-slate-400" />
+                          {trackingMatchedOrder?.vendorPhone || trackingMatchedWorkOrder?.assignedEngineerPhone}
+                        </span>
+                      )}
                     </div>
                   </div>
 
                   <div className="p-3 rounded-lg bg-emerald-50/50 border border-emerald-100">
-                    <span className="text-2xs text-emerald-800 font-bold block mb-1">审定价格与节资</span>
+                    <span className="text-2xs text-emerald-800 font-bold block mb-1">
+                      {trackingMatchedOrder ? '审定价格与节资' : '维修费用核算'}
+                    </span>
                     <div className="flex items-baseline gap-2">
                       <span className="text-base font-bold font-mono text-emerald-950">
                         ￥{(trackingMatchedOrder?.finalNegotiatedPrice || selectedTrackingRecord.cost || 0).toLocaleString()}
@@ -2406,7 +2548,9 @@ export const RepairLogsView: React.FC<RepairLogsViewProps> = ({
                         </span>
                       ) : null}
                     </div>
-                    <p className="text-2xs text-slate-500 mt-1">配件保真承诺 · 质保期 180 天</p>
+                    <p className="text-2xs text-slate-500 mt-1">
+                      {trackingMatchedOrder ? '配件保真承诺 · 质保期 180 天' : '院内自修工单 · 零外协服务费'}
+                    </p>
                   </div>
                 </div>
 

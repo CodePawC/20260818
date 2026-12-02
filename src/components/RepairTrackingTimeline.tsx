@@ -3,6 +3,11 @@ import { VendorCollaborationOrder, CollaborationMessage } from '../types/vendorC
 import { MedicalEquipment } from '../types';
 import { EngineeringWorkOrder } from '../types/dispatchTypes';
 import {
+  getFaultCauseMeta,
+  getFaultResponsibilityLabel,
+  getFaultSeverityLabel
+} from '../utils/faultCauseRegistry';
+import {
   FileText,
   Building2,
   Wrench,
@@ -33,7 +38,7 @@ export type RepairTimelineStage = 1 | 2 | 3 | 4 | 5;
 export interface RepairTimelineStageItem {
   stageNumber: RepairTimelineStage;
   stageKey: 'REPORT_ACCEPTED' | 'VENDOR_DISPATCHED' | 'REPAIR_IN_PROGRESS' | 'PENDING_CLINICAL' | 'ARCHIVED_CLOSED';
-  title: '报修受理' | '外协派工' | '维修处理中' | '待科室确认' | '归档验收';
+  title: '报修受理' | '院内派工' | '外协派工' | '维修处理中' | '待科室确认' | '归档验收';
   subtitle: string;
   responsibleParty: string;
   statusText: string;
@@ -168,10 +173,23 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
   // 判断是否触发 48 小时超时异常预警：处于‘维修处理中’（Stage 3）且停留时长超过 48 小时
   const isOverdue48h = forceShowOverdueAlert || simulateStayOverdue || (currentStage === 3 && inRepairStayHours >= 48);
 
-  // 关联的责任外协单位与维修负责人
-  const responsibleVendor = order?.vendorName || workOrder?.biomedicalGroup || '西门子医疗系统有限公司';
-  const responsibleEngineer = order?.completionReport?.engineerName || order?.vendorContact || workOrder?.assignedEngineerName || '王工 (现场资深维修主管)';
-  const responsiblePhone = order?.completionReport?.engineerPhone || order?.vendorPhone || workOrder?.assignedEngineerPhone || '13700112233';
+  // 区分院内医工自修与外协协同模式：只有存在外协协同单或工单明确标记为外协渠道时才按外协渲染
+  const isOutsourced = Boolean(
+    order ||
+      workOrder?.dispatchChannel === 'outsourced' ||
+      (workOrder?.externalPartner && workOrder.externalPartner.trim())
+  );
+
+  // 关联的责任执行单位与维修负责人
+  const responsibleVendor = isOutsourced
+    ? order?.vendorName || workOrder?.externalPartner || '外协原厂技术服务商'
+    : workOrder?.biomedicalGroup || '医学工程科';
+  const responsibleEngineer = isOutsourced
+    ? order?.completionReport?.engineerName || order?.vendorContact || workOrder?.externalVendorContact || workOrder?.assignedEngineerName || '外协技术工程师'
+    : workOrder?.assignedEngineerName || workOrder?.proposedEngineerName || '待指派院内工程师';
+  const responsiblePhone = isOutsourced
+    ? order?.completionReport?.engineerPhone || order?.vendorPhone || workOrder?.externalVendorPhone || workOrder?.assignedEngineerPhone || ''
+    : workOrder?.assignedEngineerPhone || workOrder?.proposedEngineerPhone || '';
 
   // 催办触发逻辑：向关联的维修负责人发送提醒消息
   const handleUrge = () => {
@@ -227,78 +245,205 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
     }, 500);
   };
 
-  // 鼠标悬停交互与节点透视管理
-  const [hoveredStage, setHoveredStage] = useState<RepairTimelineStage | null>(null);
+  // 节点点击选中与详情查看管理（禁用鼠标悬停弹窗，避免遮挡操作）
   const [pinnedStage, setPinnedStage] = useState<RepairTimelineStage | null>(null);
 
-  // 格式化各阶段节点数据（基于外协真实协同字段与高透明度实绩记录）
+  // 格式化各阶段节点数据（按院内自修 / 外协协同双轨精确呈现，杜绝将院内派工误显示为外协单位）
+  const deptName = order?.equipmentDept || workOrder?.department || equipment?.department || '临床科室';
+  const reporterDisplay = workOrder?.reporterName || '临床值班医护';
+  const reporterPhoneDisplay = workOrder?.reporterPhone || '院内分机';
+  const faultDescDisplay = order?.faultDescription || workOrder?.faultDescription || '设备运行异常，申请现场检修排查';
+  const woIdDisplay = order?.workOrderId || workOrder?.id || '待生成';
+  const internalEngineerName = workOrder?.assignedEngineerName || workOrder?.proposedEngineerName || '';
+  const internalEngineerPhone = workOrder?.assignedEngineerPhone || workOrder?.proposedEngineerPhone || '';
+  const dispatcherDisplay = workOrder?.dispatcherName || workOrder?.preDispatcherName || '医工调度中心';
+  const urgencyLabel =
+    order?.urgencyLevel === 'HIGH' || workOrder?.priority === 'P1_CRITICAL'
+      ? 'P1 特急保障'
+      : workOrder?.priority === 'P2_URGENT'
+      ? 'P2 紧急优先'
+      : '常规保障';
+
   const stages: RepairTimelineStageItem[] = [
     {
       stageNumber: 1,
       stageKey: 'REPORT_ACCEPTED',
       title: '报修受理',
       subtitle: '科室故障申报与医工受理',
-      responsibleParty: order?.equipmentDept || equipment?.department || '临床科室 / 医工中心',
+      responsibleParty: deptName,
       statusText: currentStage > 1 ? '已受理入库' : currentStage === 1 ? '受理审核中' : '待受理',
       timestamp: order?.createdAt || workOrder?.reportTime || equipment?.repairRecords?.[0]?.faultDate || '已登记',
-      keyInfo: order?.workOrderId ? `院内单号: ${order.workOrderId}` : (order?.faultDescription?.slice(0, 18) || '故障信息已录入'),
+      keyInfo: woIdDisplay !== '待生成' ? `院内单号: ${woIdDisplay}` : faultDescDisplay.slice(0, 18),
       actionHint: '科室提交报修，医工调度中心已建档受理',
-      operatorName: workOrder?.reportedBy || '李护士 (临床值班医护)',
-      operatorRole: `${order?.equipmentDept || equipment?.department || '放射科'} · 报修发起人 / 医学工程科调度中心`,
-      operatorPhone: '院内分机: 8201',
-      exactTime: order?.createdAt ? `${order.createdAt.length === 16 ? order.createdAt + ':15' : order.createdAt}` : (workOrder?.reportTime || '2026-09-17 08:30:15'),
-      processDescription: `临床使用科室在工作站提交报修申请，登记故障现象【${order?.faultDescription || workOrder?.faultDescription || '数字探测器多轴旋转导轨限位开关受潮阻值漂移，高压发生器无法闭合'}】。医学工程科调度中心快速受理并核定危急度为【${order?.urgencyLevel === 'HIGH' ? '高急保障' : '常规保障'}】，工单号【${order?.workOrderId || 'WO-2026-0922'}】，即时发起原厂外协协同流程。`,
+      operatorName: reporterDisplay,
+      operatorRole: `${deptName} · 报修发起人 / 医学工程科调度中心`,
+      operatorPhone: reporterPhoneDisplay,
+      exactTime: order?.createdAt || workOrder?.reportTime || equipment?.repairRecords?.[0]?.faultDate || '已登记',
+      processDescription: isOutsourced
+        ? `临床使用科室提交报修申请，登记故障现象【${faultDescDisplay}】。医学工程科调度中心核定危急度为【${urgencyLabel}】，工单号【${woIdDisplay}】，转入外协原厂协同处置流程。`
+        : `临床使用科室提交报修申请，登记故障现象【${faultDescDisplay}】。医学工程科调度中心已建档受理，核定危急度为【${urgencyLabel}】，工单号【${woIdDisplay}】，纳入院内医工技术组调度处置。`,
       keyDetails: [
-        { label: '受理单号', value: order?.workOrderId || workOrder?.id || 'WO-2026-0922' },
-        { label: '报修科室', value: order?.equipmentDept || equipment?.department || '放射科' },
-        { label: '紧急等级', value: order?.urgencyLevel === 'HIGH' ? '高急 (优先保障)' : '常规保障', highlight: true }
+        { label: '受理单号', value: woIdDisplay },
+        { label: '报修科室', value: deptName },
+        { label: '紧急等级', value: urgencyLabel, highlight: true }
       ]
     },
-    {
-      stageNumber: 2,
-      stageKey: 'VENDOR_DISPATCHED',
-      title: '外协派工',
-      subtitle: '原厂委外响应与联合审价',
-      responsibleParty: order?.vendorName ? (order.vendorName.length > 12 ? order.vendorName.slice(0, 12) + '...' : order.vendorName) : '原厂技术服务商',
-      statusText: currentStage > 2 ? '已派工定标' : currentStage === 2 ? '接单审价中' : '待委外派工',
-      timestamp: order?.createdAt ? `派工于 ${order.createdAt.slice(5, 16)}` : undefined,
-      keyInfo: order?.vendorContact ? `责任工程师: ${order.vendorContact}` : (order?.vendorName ? '已指定维保单位' : '匹配原厂维保商'),
-      actionHint: order?.finalNegotiatedPrice || order?.quoteGrandTotal
-        ? `审定报价: ¥${(order.finalNegotiatedPrice || order.quoteGrandTotal || 0).toLocaleString()}`
-        : '外协单位接收工单并出具原厂维修方案',
-      operatorName: order?.vendorContact ? `${order.vendorContact} (技术调度)` : '张工 (售后服务调度主管)',
-      operatorRole: `${order?.vendorName || '西门子医疗系统有限公司'} · 客户服务调度中心 / 多科室联合审价组`,
-      operatorPhone: order?.vendorPhone || '13700112233',
-      exactTime: order?.createdAt ? `${order.createdAt.slice(0, 10)} 09:15:30` : '2026-09-17 09:15:30',
-      processDescription: `签约维保商【${order?.vendorName || '西门子医疗系统有限公司'}】确认接单。医工科、财务科及放射科联合完成线上多科室阳光议价审价，审定成交价 ￥${(order?.finalNegotiatedPrice || order?.quoteGrandTotal || 23500).toLocaleString()}（审减节资 ¥${(order?.savingsAmount || 2500).toLocaleString()}，节资率 ${order?.savingsRate || 9.6}%）。派工外协资深维修主管【${order?.completionReport?.engineerName || order?.vendorContact || '王工'}】带料专车前往医院现场抢修。`,
-      keyDetails: [
-        { label: '外协维保商', value: order?.vendorName || '西门子医疗系统有限公司' },
-        { label: '派工工程师', value: order?.completionReport?.engineerName || order?.vendorContact || '王工 (现场资深维修主管)' },
-        { label: '审定成交价', value: `¥${(order?.finalNegotiatedPrice || order?.quoteGrandTotal || 23500).toLocaleString()}`, highlight: true },
-        { label: '阳光节资', value: `¥${(order?.savingsAmount || 2500).toLocaleString()}` }
-      ]
-    },
+    isOutsourced
+      ? {
+          stageNumber: 2,
+          stageKey: 'VENDOR_DISPATCHED',
+          title: '外协派工',
+          subtitle: '原厂委外响应与联合审价',
+          responsibleParty:
+            responsibleVendor.length > 12 ? `${responsibleVendor.slice(0, 12)}...` : responsibleVendor,
+          statusText: currentStage > 2 ? '已派工定标' : currentStage === 2 ? '接单审价中' : '待委外派工',
+          timestamp: order?.createdAt
+            ? `派工于 ${order.createdAt.slice(5, 16)}`
+            : workOrder?.vendorDispatchTime || workOrder?.dispatchTime,
+          keyInfo: `外协联系人: ${responsibleEngineer}`,
+          actionHint:
+            order?.finalNegotiatedPrice || order?.quoteGrandTotal
+              ? `审定报价: ¥${(order.finalNegotiatedPrice || order.quoteGrandTotal || 0).toLocaleString()}`
+              : '外协单位接收工单并出具原厂维修方案',
+          operatorName: `${responsibleEngineer} (外协对接)`,
+          operatorRole: `${responsibleVendor} · 客户服务调度中心${workOrder?.assignedEngineerName ? ` / 院内监护：${workOrder.assignedEngineerName}` : ''}`,
+          operatorPhone: responsiblePhone,
+          exactTime: order?.createdAt || workOrder?.vendorDispatchTime || workOrder?.dispatchTime || '已外协派工',
+          processDescription: `签约维保商【${responsibleVendor}】承接外协处置，对接人【${responsibleEngineer}】${workOrder?.assignedEngineerName ? `，院内监护工程师【${workOrder.assignedEngineerName}】` : ''}。${
+            order?.finalNegotiatedPrice || order?.quoteGrandTotal
+              ? `审定报价 ¥${(order.finalNegotiatedPrice || order.quoteGrandTotal || 0).toLocaleString()}。`
+              : workOrder?.dispatchNotes || '按规范安排原厂工程师进场检修。'
+          }`,
+          keyDetails: [
+            { label: '派工模式', value: '外协协同', highlight: true },
+            { label: '外协维保商', value: responsibleVendor },
+            { label: '外协联系人', value: responsibleEngineer },
+            ...(workOrder?.assignedEngineerName
+              ? [{ label: '院内监护', value: workOrder.assignedEngineerName }]
+              : [])
+          ]
+        }
+      : {
+          stageNumber: 2,
+          stageKey: 'VENDOR_DISPATCHED',
+          title: '院内派工',
+          subtitle: '医工调度指派与工程师响应',
+          responsibleParty: internalEngineerName || workOrder?.biomedicalGroup || '医学工程科',
+          statusText:
+            currentStage > 2
+              ? '已派工响应'
+              : workOrder?.status === 'pre_dispatched'
+              ? '预派工讨论中'
+              : currentStage === 2
+              ? '已派工待接单'
+              : '待调度派工',
+          timestamp: workOrder?.dispatchTime || workOrder?.preDispatchTime || undefined,
+          keyInfo: workOrder?.assignedEngineerName
+            ? `责任工程师: ${workOrder.assignedEngineerName}`
+            : workOrder?.proposedEngineerName
+            ? `拟定工程师: ${workOrder.proposedEngineerName}`
+            : '待调度室指派工程师',
+          actionHint: workOrder?.dispatchNotes
+            ? workOrder.dispatchNotes.slice(0, 32)
+            : '院内医学工程科指派专职工程师到场检修',
+          operatorName: internalEngineerName
+            ? `${internalEngineerName} (院内工程师)`
+            : dispatcherDisplay,
+          operatorRole: `${workOrder?.biomedicalGroup || '医学工程科'} · 院内自修责任工程师（签发调度：${dispatcherDisplay}）`,
+          operatorPhone: internalEngineerPhone,
+          exactTime: workOrder?.dispatchTime || workOrder?.preDispatchTime || '待调度派工',
+          processDescription: internalEngineerName
+            ? `医学工程科调度员【${dispatcherDisplay}】已将工单【${woIdDisplay}】${
+                workOrder?.status === 'pre_dispatched' ? '拟定预派工给' : '正式派工给'
+              }院内工程师【${internalEngineerName}】（${workOrder?.biomedicalGroup || '医学工程科'}）。${
+                workOrder?.dispatchNotes ? `调度指令：${workOrder.dispatchNotes}` : '请工程师按响应 SLA 及时接单并携带检测工具前往科室现场排查。'
+              }`
+            : '工单已进入医学工程科调度池，待调度员分派院内专职工程师。',
+          keyDetails: [
+            { label: '派工模式', value: '院内医工自修', highlight: true },
+            { label: '责任工程师', value: internalEngineerName || '待指派' },
+            { label: '专业技术组', value: workOrder?.biomedicalGroup || '医学工程科' },
+            { label: '签发调度', value: dispatcherDisplay }
+          ]
+        },
     {
       stageNumber: 3,
       stageKey: 'REPAIR_IN_PROGRESS',
       title: '维修处理中',
       subtitle: '现场排查与备件调换自检',
-      responsibleParty: order?.completionReport?.engineerName || order?.vendorContact || '驻场工程师',
+      responsibleParty: isOutsourced
+        ? responsibleEngineer
+        : internalEngineerName || '院内责任工程师',
       statusText: currentStage > 3 ? '检修试机合格' : currentStage === 3 ? '现场施工调试中' : '待到场施工',
-      timestamp: order?.completionReport?.serviceStartTime ? order.completionReport.serviceStartTime.slice(5, 16) : undefined,
-      keyInfo: order?.completionReport?.replacedPartsSummary
-        ? order.completionReport.replacedPartsSummary.slice(0, 20)
-        : (order?.quoteParts && order.quoteParts.length > 0 ? `${order.quoteParts.length} 项备件更换调试` : '电气与模块排查'),
-      actionHint: '工程师到场更换原厂备件并完成电气安全测试',
-      operatorName: order?.completionReport?.engineerName || order?.vendorContact || '王工 (现场资深维修主管)',
-      operatorRole: `${order?.vendorName || '西门子医疗系统有限公司'} · 认证驻场高级工程师`,
-      operatorPhone: order?.completionReport?.engineerPhone || order?.vendorPhone || '13700112233',
-      exactTime: order?.completionReport?.serviceStartTime ? `${order.completionReport.serviceStartTime}:00` : '2026-09-18 09:00:00',
-      processDescription: `现场工程师到场拆机检修排查，判定故障根因：${order?.completionReport?.faultCauseAnalysis || '限位光电传感器受潮阻值漂移引发CAN总线通讯超限'}。${order?.completionReport?.repairMeasuresSummary || '工程师完成原厂数字平板限位光电感应驱动总成更换，执行多轴旋转导轨平衡校准与高压发生器闭合调试。'}电气绝缘耐压与漏电流测试全部达标，完成自检无异常报警。`,
+      timestamp: isOutsourced
+        ? order?.completionReport?.serviceStartTime?.slice(5, 16) || workOrder?.arrivedTime || workOrder?.acceptedTime
+        : workOrder?.arrivedTime || workOrder?.acceptedTime || undefined,
+      keyInfo: isOutsourced
+        ? order?.completionReport?.replacedPartsSummary?.slice(0, 20) ||
+          (order?.quoteParts && order.quoteParts.length > 0 ? `${order.quoteParts.length} 项备件更换调试` : '外协现场排查检修')
+        : workOrder?.partsReplaced && workOrder.partsReplaced.length > 0
+        ? `更换 ${workOrder.partsReplaced.length} 项备件`
+        : workOrder?.repairAction?.slice(0, 18) || (internalEngineerName ? `${internalEngineerName} 现场排查中` : '电气与模块排查'),
+      actionHint: '工程师到场排查故障、更换配件并完成电气安全自检',
+      operatorName: isOutsourced
+        ? responsibleEngineer
+        : internalEngineerName
+        ? `${internalEngineerName} (院内工程师)`
+        : '院内值班工程师',
+      operatorRole: isOutsourced
+        ? `${responsibleVendor} · 驻场技术工程师`
+        : `${workOrder?.biomedicalGroup || '医学工程科'} · 院内现场维修工程师`,
+      operatorPhone: responsiblePhone,
+      exactTime: isOutsourced
+        ? order?.completionReport?.serviceStartTime || workOrder?.arrivedTime || workOrder?.acceptedTime || '待进场检修'
+        : workOrder?.arrivedTime || workOrder?.acceptedTime || (currentStage >= 3 ? '现场检修中' : '待工程师到场'),
+      processDescription: isOutsourced
+        ? `外协工程师【${responsibleEngineer}】到场拆机检修排查。${
+            order?.completionReport?.repairMeasuresSummary || workOrder?.repairAction || '正在执行故障定位、备件更换与电气安全检测。'
+          }`
+        : currentStage >= 3
+        ? `院内工程师【${internalEngineerName || '值班医工'}】已响应到场开展现场排查。${
+            workOrder?.repairAction || workOrder?.solutionDescription || '正在执行设备故障定位、功能调试与电气安全检测。'
+          }`
+        : `待院内工程师【${internalEngineerName || '指派工程师'}】接单到场后开展现场拆机排查、备件调换与自检测试。`,
       keyDetails: [
-        { label: '现场维修人', value: `${order?.completionReport?.engineerName || order?.vendorContact || '王工'}` },
-        { label: '配件更换', value: (order?.completionReport?.replacedPartsSummary || (order?.quoteParts?.[0]?.name ? `${order.quoteParts[0].name} 1套` : '原厂感应驱动总成')).slice(0, 18) },
-        { label: '自检结果', value: '电气安全与自检全PASS', highlight: true }
+        { label: '现场维修人', value: isOutsourced ? responsibleEngineer : internalEngineerName || '待到场' },
+        {
+          label: '故障原因归类',
+          value: workOrder?.faultCategory
+            ? `${getFaultCauseMeta(workOrder.faultCategory).shortLabel}${
+                workOrder.faultSubCauses?.length ? ` · ${workOrder.faultSubCauses[0]}` : ''
+              }`
+            : '现场排查定因中',
+          highlight: Boolean(workOrder?.faultCategory)
+        },
+        ...(workOrder?.faultSeverity || workOrder?.faultResponsibility
+          ? [
+              {
+                label: '影响与归因',
+                value: `${getFaultSeverityLabel(workOrder.faultSeverity)} / ${getFaultResponsibilityLabel(workOrder.faultResponsibility)}`
+              }
+            ]
+          : []),
+        ...(workOrder?.fieldMeasurements?.groundResistanceOhm || workOrder?.fieldMeasurements?.leakageCurrentMa
+          ? [
+              {
+                label: '质控实测数据',
+                value: `接地 ${workOrder.fieldMeasurements.groundResistanceOhm || '-'}Ω · 漏电 ${workOrder.fieldMeasurements.leakageCurrentMa || '-'}mA`
+              }
+            ]
+          : []),
+        {
+          label: '配件与工时',
+          value: isOutsourced
+            ? (order?.completionReport?.replacedPartsSummary || (order?.quoteParts?.[0]?.name ? `${order.quoteParts[0].name}` : '待核定')).slice(0, 18)
+            : `${
+                workOrder?.partsReplaced?.length
+                  ? `${workOrder.partsReplaced.map(p => p.partName).join('、').slice(0, 14)}`
+                  : '无需换件'
+              }${workOrder?.laborHours ? ` · ${workOrder.laborHours}h` : ''}`
+        },
+        { label: '执行状态', value: currentStage > 3 ? '检修自检合格' : currentStage === 3 ? '现场检修中' : '待到场', highlight: true }
       ]
     },
     {
@@ -306,26 +451,52 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
       stageKey: 'PENDING_CLINICAL',
       title: '待科室确认',
       subtitle: '上机带载试运行与复核签字',
-      responsibleParty: order?.equipmentDept ? `${order.equipmentDept}护士长/负责人` : '科室验收人',
+      responsibleParty: `${deptName}验收人`,
       statusText: currentStage > 4 ? '科室确认合格' : currentStage === 4 ? '等待临床试机复核' : '待完工验收',
-      timestamp: order?.completionReport?.clinicalAcceptDate ? order.completionReport.clinicalAcceptDate.slice(5, 16) : undefined,
-      keyInfo: order?.completionReport?.clinicalAcceptorName
-        ? `确认人: ${order.completionReport.clinicalAcceptorName}`
-        : (currentStage === 4 ? '💡 需科室上机试运行并电子签章' : '待试机就位'),
-      actionHint: '使用科室核查设备运行状态，交接旧件并签署验收意见',
-      operatorName: order?.completionReport?.clinicalAcceptorName || (order?.completionReport?.clinicalAcceptDate ? '王芳 (护士长)' : `${order?.equipmentDept || '放射科'} · 护士长/值班技师长`),
-      operatorRole: `${order?.equipmentDept || equipment?.department || '放射科'} · 临床复核人 / 设备使用负责人`,
-      operatorPhone: '院内护士站: 8202',
-      exactTime: order?.completionReport?.clinicalAcceptDate ? `${order.completionReport.clinicalAcceptDate.length === 16 ? order.completionReport.clinicalAcceptDate + ':00' : order.completionReport.clinicalAcceptDate}` : (currentStage >= 4 ? '2026-09-18 16:30:00' : '待工程师施工完工后发起'),
-      processDescription: currentStage >= 4
-        ? (order?.completionReport?.clinicalAcceptDate
-          ? `科室验收人会同维修工程师进行了实际临床开机带载试运行测试，透视胃肠图像信噪比与机械移动平稳性完全符合临床要求，清点旧件并完成电子签章验收确认（临床评价得分: ${order.completionReport.clinicalRating || 5}星满分满意）。`
-          : `工程师已完工并完成现场自检，现等待使用科室护士长或医生进行实际上机带载试运行核验、核实旧件交接并电子签字确认。`)
-        : '待工程师检修完毕后，由使用科室进行开机试运行测试，验证图像质量与机械运转，清点旧件交接并签署验收意见。',
+      timestamp:
+        order?.completionReport?.clinicalAcceptDate?.slice(5, 16) ||
+        workOrder?.acceptanceTime?.slice(5, 16) ||
+        undefined,
+      keyInfo:
+        order?.completionReport?.clinicalAcceptorName || workOrder?.acceptanceStaffName
+          ? `确认人: ${order?.completionReport?.clinicalAcceptorName || workOrder?.acceptanceStaffName}`
+          : currentStage === 4
+          ? '需科室上机试运行并电子签章'
+          : '待试机就位',
+      actionHint: '使用科室核查设备运行状态并签署验收意见',
+      operatorName:
+        order?.completionReport?.clinicalAcceptorName ||
+        workOrder?.acceptanceStaffName ||
+        `${deptName} · 护士长/设备负责人`,
+      operatorRole: `${deptName} · 临床复核人 / 设备使用负责人`,
+      operatorPhone: workOrder?.reporterPhone || '',
+      exactTime:
+        order?.completionReport?.clinicalAcceptDate ||
+        workOrder?.acceptanceTime ||
+        (currentStage >= 4 ? '待科室签收确认' : '待工程师施工完工后发起'),
+      processDescription:
+        currentStage >= 4
+          ? order?.completionReport?.clinicalAcceptDate || workOrder?.acceptanceTime
+            ? `使用科室【${deptName}】已完成开机带载试运行复核并签字确认验收合格${
+                workOrder?.clinicalFeedback ? `（科室反馈：${workOrder.clinicalFeedback}）` : ''
+              }。`
+            : `维修工程师已完工并完成自检，现等待【${deptName}】医护负责人上机试运行核验并签字确认。`
+          : `待工程师检修完毕后，由【${deptName}】进行开机试运行测试并签署临床验收意见。`,
       keyDetails: [
-        { label: '验收状态', value: order?.completionReport?.clinicalAcceptDate ? '已验收签署' : (currentStage === 4 ? '等待临床复核' : '待试机就位'), highlight: currentStage === 4 },
-        { label: '旧件退还', value: order?.completionReport?.oldPartsReturned ? '已现场清退' : '待交接清点' },
-        { label: '临床服务评价', value: `${order?.completionReport?.clinicalRating || 5} 星满分` }
+        {
+          label: '验收状态',
+          value:
+            order?.completionReport?.clinicalAcceptDate || workOrder?.acceptanceTime
+              ? '已验收签署'
+              : currentStage === 4
+              ? '等待临床复核'
+              : '待试机就位',
+          highlight: currentStage === 4
+        },
+        {
+          label: '临床评价',
+          value: `${order?.completionReport?.clinicalRating || workOrder?.ratingScore || 5} 星`
+        }
       ]
     },
     {
@@ -335,20 +506,31 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
       subtitle: '台账运行恢复与全案归档',
       responsibleParty: '医工质控与资产台账',
       statusText: currentStage === 5 ? '验收归档完成' : '待闭环归档',
-      timestamp: order?.completionReport?.clinicalAcceptDate ? order.completionReport.clinicalAcceptDate.slice(0, 10) : undefined,
+      timestamp:
+        order?.completionReport?.clinicalAcceptDate?.slice(0, 10) ||
+        workOrder?.acceptanceTime?.slice(0, 10) ||
+        undefined,
       keyInfo: currentStage === 5 ? '设备恢复【正常运行】' : '待全套资料合规入库',
-      actionHint: '发票、旧件退库单与验收评价入库，完成全生命周期闭环',
-      operatorName: order?.archivedBy || '张主任 (医学工程科质控组)',
-      operatorRole: '医学工程科 · 设备资产管理科 / 质控归档专员',
-      operatorPhone: '医工质控专线: 8306',
-      exactTime: order?.archivedAt ? `${order.archivedAt}:00` : (order?.isDossierArchived ? '2026-09-19 10:00:00' : (currentStage === 5 ? '2026-09-19 10:00:00' : '待全套资料合规核验后归档')),
-      processDescription: currentStage === 5 || order?.isDossierArchived
-        ? `外协单位维修完成报告单、阳光议价协议、供应商完工发票、旧件退库交接单及科室电子评价表等全套档案已通过医工质控审核。系统自动恢复该设备台账状态为【正常运行】，完成全生命周期维修闭环与质保建档。`
-        : '待临床完成验收签字后，外协维修全套档案（报告单、发票、旧件单等）提交医工质控组核验装订，系统自动将设备台账恢复为【正常运行】。',
+      actionHint: isOutsourced
+        ? '报告单、发票与验收评价入库，完成全生命周期闭环'
+        : '维修工单与临床验收记录入库，设备台账恢复正常运行',
+      operatorName: order?.archivedBy || '医学工程科质控归档组',
+      operatorRole: '医学工程科 · 设备资产管理与质控归档',
+      operatorPhone: '',
+      exactTime:
+        order?.archivedAt ||
+        workOrder?.auditArchivedAt ||
+        workOrder?.acceptanceTime ||
+        '待临床验收完成后归档',
+      processDescription:
+        currentStage === 5 || order?.isDossierArchived
+          ? isOutsourced
+            ? '外协维修完成报告单、费用结算资料及临床电子评价表等全套档案已通过医工质控审核，系统自动恢复设备台账状态为【正常运行】。'
+            : `院内工程师【${internalEngineerName || '责任医工'}】维修记录与【${deptName}】验收签字已合规入库，设备台账自动恢复【正常运行】状态。`
+          : '待临床科室完成试机验收签字后，维修全流程记录自动归档入库，设备台账恢复为【正常运行】。',
       keyDetails: [
-        { label: '台账运行状态', value: currentStage === 5 ? '已恢复【正常运行】' : '维修调试闭环中', highlight: currentStage === 5 },
-        { label: '归档审核人', value: order?.archivedBy || '医学工程科质控组' },
-        { label: '档案合规率', value: '100% 资料合规装订' }
+        { label: '台账状态', value: currentStage === 5 ? '已恢复【正常运行】' : '维修闭环中', highlight: currentStage === 5 },
+        { label: '归档审核', value: order?.archivedBy || '医学工程科质控组' }
       ]
     }
   ];
@@ -356,8 +538,8 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
   // 当前节点的引导文案
   const currentStageItem = stages.find(s => s.stageNumber === currentStage) || stages[0];
 
-  // 当前查看/悬停透视的节点（优先悬停，其次固定查看，再其次当前流转阶段）
-  const activeInspectStage = hoveredStage ?? pinnedStage ?? currentStage;
+  // 当前查看的节点（优先点击选中，否则默认当前流转阶段）
+  const activeInspectStage = pinnedStage ?? currentStage;
   const activeInspectItem = stages.find(s => s.stageNumber === activeInspectStage) || currentStageItem;
 
   return (
@@ -370,13 +552,20 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-bold tracking-wide">科室报修跟踪 · 外协协同流程进度</span>
+              <span className="text-xs font-bold tracking-wide">
+                {isOutsourced ? '科室报修跟踪 · 外协协同流程进度' : '科室报修跟踪 · 院内医工全流程进度'}
+              </span>
               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-500/30 text-indigo-200 border border-indigo-500/40">
-                5 阶段标准流转
+                {isOutsourced ? '外协协同 5 阶段' : '院内自修 5 阶段'}
               </span>
               {order?.id && (
                 <span className="font-mono text-[11px] text-slate-300">
                   协同号: {order.id}
+                </span>
+              )}
+              {!isOutsourced && internalEngineerName && (
+                <span className="text-[11px] text-emerald-300 font-medium">
+                  责任工程师: {internalEngineerName}
                 </span>
               )}
             </div>
@@ -421,13 +610,19 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
               {currentStage === 5 ? '已归档闭环' :
                currentStage === 4 ? '待科室试机确认' :
                currentStage === 3 ? '维修处理施工中' :
-               currentStage === 2 ? '外协响应派工中' : '报修已受理'}
+               currentStage === 2
+                 ? isOutsourced
+                   ? '外协响应派工中'
+                   : workOrder?.status === 'pre_dispatched'
+                   ? '预派工内部讨论中'
+                   : '院内派工待响应'
+                 : '报修已受理'}
             </span>
           </span>
         </div>
       </div>
 
-      {/* ⚠️ 异常预警提示区：若外协单位在‘维修处理中’阶段停留时间超过 48 小时，自动高亮提示并提供‘催办’按钮 */}
+      {/* ⚠️ 异常预警提示区：若在‘维修处理中’阶段停留时间超过 48 小时，自动高亮提示并提供‘催办’按钮 */}
       {isOverdue48h && (
         <div className="bg-gradient-to-r from-amber-50/95 via-rose-50/90 to-amber-50/95 border-b-2 border-rose-300 p-3.5 sm:p-4 text-slate-800 shadow-2xs animate-in fade-in slide-in-from-top-1 duration-300">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5">
@@ -443,7 +638,7 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
                     <span>超时异常预警</span>
                   </span>
                   <span className="text-xs font-bold text-slate-900">
-                    外协单位在「维修处理中」节点严重滞留
+                    {isOutsourced ? '外协单位' : '院内维修团队'}在「维修处理中」节点滞留超时
                   </span>
                   <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-rose-100 text-rose-800 border border-rose-300">
                     已滞留 {inRepairStayHours} 小时 · 超限 {Math.max(1, inRepairStayHours - 48)} 小时
@@ -453,10 +648,12 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed">
-                  外协单位在该环节停留已超过 <strong className="text-rose-700 font-bold">48 小时</strong>。
-                  责任服务商：<strong className="text-slate-900">{responsibleVendor}</strong>，
+                  当前环节停留已超过 <strong className="text-rose-700 font-bold">48 小时</strong>。
+                  {isOutsourced ? '责任服务商' : '责任技术组'}：<strong className="text-slate-900">{responsibleVendor}</strong>，
                   现场维修负责人：<strong className="text-indigo-950 font-bold">{responsibleEngineer}</strong>
-                  （联系电话：<span className="font-mono font-bold text-slate-900">{responsiblePhone}</span>）。
+                  {responsiblePhone ? (
+                    <>（联系电话：<span className="font-mono font-bold text-slate-900">{responsiblePhone}</span>）</>
+                  ) : null}。
                   为避免影响科室正常接诊与手术救治，科室可点击右侧「催办」按钮直接发送督办提醒！
                 </p>
                 {urgedFeedback && (
@@ -522,40 +719,34 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
               }}
             />
 
-            {/* 5个流程节点图标（支持鼠标悬停浮动透视） */}
+            {/* 5个流程节点图标（点击切换下方详情面板，不弹出悬停浮窗） */}
             {stages.map((st) => {
               const isPassed = currentStage > st.stageNumber;
               const isCurrent = currentStage === st.stageNumber;
-              const isUpcoming = currentStage < st.stageNumber;
-              const isHovered = hoveredStage === st.stageNumber;
               const isInspecting = activeInspectStage === st.stageNumber;
 
               return (
                 <div
                   key={st.stageNumber}
-                  onMouseEnter={() => setHoveredStage(st.stageNumber)}
-                  onMouseLeave={() => setHoveredStage(null)}
                   onClick={() => {
                     setPinnedStage(prev => prev === st.stageNumber ? null : st.stageNumber);
                     if (onStageClick) onStageClick(st.stageNumber, st.stageKey);
                   }}
-                  className="relative z-20 flex flex-col items-center group cursor-pointer"
-                  title={`鼠标悬停查看【${st.title}】阶段操作人、具体时间与处理简述`}
+                  className="relative z-20 flex flex-col items-center cursor-pointer"
+                  title={`点击查看【${st.title}】阶段操作人、具体时间与处理简述`}
                 >
                   {/* 节点圆圈 */}
                   <div
-                    className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-all duration-300 relative ${
-                      isHovered
-                        ? 'ring-4 ring-sky-400 scale-125 z-30 shadow-lg'
-                        : isInspecting
-                        ? 'ring-2 ring-indigo-400 scale-105'
+                    className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-colors duration-200 relative ${
+                      isInspecting
+                        ? 'ring-2 ring-indigo-400'
                         : ''
                     } ${
                       isPassed
-                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-200 group-hover:scale-110'
+                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-200'
                         : isCurrent
-                        ? 'bg-indigo-600 text-white ring-4 ring-indigo-200 shadow-md shadow-indigo-300 group-hover:scale-110 animate-bounce-subtle'
-                        : 'bg-white border-2 border-slate-300 text-slate-400 group-hover:border-slate-400'
+                        ? 'bg-indigo-600 text-white ring-4 ring-indigo-200 shadow-md shadow-indigo-300'
+                        : 'bg-white border-2 border-slate-300 text-slate-400 hover:border-slate-400'
                     }`}
                   >
                     {isPassed ? (
@@ -567,176 +758,37 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
 
                   {/* 节点序号与当前脉冲指示 */}
                   {isCurrent && (
-                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-rose-500 ring-2 ring-white animate-ping" />
-                  )}
-
-                  {/* 节点悬停浮动透视弹窗 (Tooltip Popover) */}
-                  {isHovered && (
-                    <div
-                      className={`absolute z-50 top-12 ${
-                        st.stageNumber === 1
-                          ? 'left-0 sm:-left-3'
-                          : st.stageNumber === 2
-                          ? 'left-1/2 -translate-x-1/4'
-                          : st.stageNumber === 3
-                          ? 'left-1/2 -translate-x-1/2'
-                          : st.stageNumber === 4
-                          ? 'right-1/2 translate-x-1/4'
-                          : 'right-0 sm:-right-3'
-                      } w-80 sm:w-96 bg-white/98 backdrop-blur-md rounded-xl shadow-2xl border-2 border-indigo-500/90 p-3.5 text-left text-slate-800 animate-in fade-in zoom-in-95 duration-150 pointer-events-auto`}
-                      style={{ filter: 'drop-shadow(0 12px 28px rgba(15, 23, 42, 0.25))' }}
-                      onMouseEnter={() => setHoveredStage(st.stageNumber)}
-                      onMouseLeave={() => setHoveredStage(null)}
-                    >
-                      {/* 顶部指示箭头 */}
-                      <div
-                        className={`absolute -top-2 w-3.5 h-3.5 bg-white border-t-2 border-l-2 border-indigo-500 rotate-45 ${
-                          st.stageNumber === 1
-                            ? 'left-4'
-                            : st.stageNumber === 5
-                            ? 'right-4'
-                            : 'left-1/2 -translate-x-1/2'
-                        }`}
-                      />
-
-                      {/* 头部：阶段名称与状态徽章 */}
-                      <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-150">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded text-2xs font-mono font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                            阶段 {st.stageNumber} / 5
-                          </span>
-                          <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                            <span>{st.title}</span>
-                            <span className="text-2xs font-normal text-slate-500 hidden sm:inline">（{st.subtitle}）</span>
-                          </h4>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-2xs font-bold ${
-                            isPassed
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                              : isCurrent
-                              ? 'bg-indigo-600 text-white shadow-2xs'
-                              : 'bg-slate-100 text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          {isPassed ? '✓ 节点已完成' : isCurrent ? '● 当前正在处理' : '○ 待到达节点'}
-                        </span>
-                      </div>
-
-                      {/* 三大关键透明度要素 */}
-                      <div className="space-y-2 text-xs">
-                        {/* 1. 操作人 */}
-                        <div className="bg-slate-50/90 p-2.5 rounded-lg border border-slate-200/90 flex items-start gap-2">
-                          <div className="w-6 h-6 rounded-md bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
-                            <UserCheck className="w-3.5 h-3.5" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="text-2xs font-bold text-slate-500 flex items-center justify-between">
-                              <span>操作人 / 责任主体</span>
-                              {st.operatorPhone && (
-                                <span className="font-mono text-indigo-700 font-semibold text-2xs">{st.operatorPhone}</span>
-                              )}
-                            </div>
-                            <div className="text-xs font-bold text-slate-900 mt-0.5">
-                              {st.operatorName}
-                            </div>
-                            <div className="text-2xs text-slate-500 mt-0.5 line-clamp-1" title={st.operatorRole}>
-                              {st.operatorRole}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* 2. 具体发生时间 */}
-                        <div className="bg-slate-50/90 p-2.5 rounded-lg border border-slate-200/90 flex items-start gap-2">
-                          <div className="w-6 h-6 rounded-md bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
-                            <Clock className="w-3.5 h-3.5" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="text-2xs font-bold text-slate-500">具体发生时间</div>
-                            <div className="text-xs font-mono font-bold text-slate-900 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                              <span>{st.exactTime}</span>
-                              <span className="text-2xs font-sans font-medium text-slate-500">
-                                ({st.statusText})
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* 3. 处理简要描述 */}
-                        <div className="bg-slate-50/90 p-2.5 rounded-lg border border-slate-200/90 flex items-start gap-2">
-                          <div className="w-6 h-6 rounded-md bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
-                            <FileText className="w-3.5 h-3.5" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="text-2xs font-bold text-slate-500">处理简要描述</div>
-                            <p className="text-xs text-slate-700 leading-relaxed mt-0.5 text-justify">
-                              {st.processDescription}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* 关联存证指标标签 */}
-                      {st.keyDetails && st.keyDetails.length > 0 && (
-                        <div className="mt-2.5 pt-2 border-t border-slate-150 flex flex-wrap items-center gap-1.5">
-                          {st.keyDetails.map((kd, idx) => (
-                            <span
-                              key={idx}
-                              className={`px-1.5 py-0.5 rounded text-2xs flex items-center gap-1 border ${
-                                kd.highlight
-                                  ? 'bg-indigo-50 border-indigo-200 text-indigo-900 font-bold'
-                                  : 'bg-white border-slate-200 text-slate-700'
-                              }`}
-                            >
-                              <span className="text-slate-400 font-normal">{kd.label}:</span>
-                              <span>{kd.value}</span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* 底部引导文案 */}
-                      <div className="mt-2 text-2xs text-indigo-600/80 font-medium flex items-center justify-between">
-                        <span>💡 点击可锁定常驻下方透明度明细看板</span>
-                        <span className="text-slate-400">移开鼠标自动收起</span>
-                      </div>
-                    </div>
+                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-rose-500 ring-2 ring-white animate-ping pointer-events-none" />
                   )}
                 </div>
               );
             })}
           </div>
 
-          {/* 5个阶段横向详情卡片（并列等宽栅格，支持悬停协同） */}
+          {/* 5个阶段横向详情卡片（点击切换查看明细） */}
           <div className="grid grid-cols-5 gap-2.5">
             {stages.map((st) => {
               const isPassed = currentStage > st.stageNumber;
               const isCurrent = currentStage === st.stageNumber;
-              const isUpcoming = currentStage < st.stageNumber;
-              const isHovered = hoveredStage === st.stageNumber;
               const isInspecting = activeInspectStage === st.stageNumber;
 
               return (
                 <div
                   key={st.stageNumber}
-                  onMouseEnter={() => setHoveredStage(st.stageNumber)}
-                  onMouseLeave={() => setHoveredStage(null)}
                   onClick={() => {
                     setPinnedStage(prev => prev === st.stageNumber ? null : st.stageNumber);
                     if (onStageClick) onStageClick(st.stageNumber, st.stageKey);
                   }}
-                  className={`p-3 rounded-xl border text-left transition-all relative cursor-pointer ${
-                    isHovered
-                      ? 'bg-indigo-50/95 border-indigo-400 ring-2 ring-indigo-300 shadow-md -translate-y-0.5'
-                      : isInspecting
-                      ? 'border-indigo-300 ring-1 ring-indigo-200 bg-indigo-50/70'
+                  className={`p-3 rounded-xl border text-left transition-colors relative cursor-pointer ${
+                    isInspecting
+                      ? 'border-indigo-400 ring-1 ring-indigo-300 bg-indigo-50/80'
                       : isPassed
                       ? 'bg-emerald-50/70 border-emerald-200 hover:bg-emerald-50 hover:border-emerald-300'
                       : isCurrent
-                      ? 'bg-indigo-50/90 border-indigo-300 ring-2 ring-indigo-200/80 shadow-xs'
-                      : 'bg-slate-50/60 border-slate-200/80 opacity-70 hover:opacity-90'
+                      ? 'bg-indigo-50/90 border-indigo-300 ring-1 ring-indigo-200/80 shadow-xs'
+                      : 'bg-slate-50/60 border-slate-200/80 opacity-75 hover:opacity-100'
                   }`}
-                  title={`点击或悬停查看【${st.title}】操作人、时间与处理描述`}
+                  title={`点击查看【${st.title}】操作人、时间与处理描述`}
                 >
                   {/* 阶段名称与状态标签 */}
                   <div className="flex items-center justify-between gap-1 mb-1">
@@ -792,9 +844,9 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
                     </div>
                   )}
 
-                  {/* 悬停透视交互提示标签 */}
+                  {/* 点击查看详情提示标签 */}
                   <div className="mt-1.5 pt-1 border-t border-slate-200/60 flex items-center justify-between text-[9.5px] text-indigo-600 font-medium">
-                    <span>{isHovered ? '正在透视明细' : '悬停查看详情'}</span>
+                    <span>{isInspecting ? '当前查看明细' : '点击查看详情'}</span>
                     <ArrowRight className="w-2.5 h-2.5 text-indigo-400" />
                   </div>
                 </div>
@@ -821,11 +873,6 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
                     }`}>
                       {currentStage > activeInspectItem.stageNumber ? '已通过' : currentStage === activeInspectItem.stageNumber ? '进行中' : '未到达'}
                     </span>
-                    {hoveredStage === activeInspectItem.stageNumber && (
-                      <span className="text-2xs text-sky-600 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200 font-medium animate-pulse">
-                        鼠标悬停即时透视
-                      </span>
-                    )}
                   </h4>
                   <p className="text-2xs text-slate-500 mt-0.5">
                     {activeInspectItem.subtitle} · 医工全生命周期合规存证
@@ -833,20 +880,17 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
                 </div>
               </div>
 
-              {/* 阶段快速切换按钮组 */}
+              {/* 阶段快速切换按钮组（仅点击切换） */}
               <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-200 shadow-2xs">
-                <span className="text-2xs text-slate-400 font-medium px-1.5 hidden sm:inline">快速查看节点:</span>
+                <span className="text-2xs text-slate-400 font-medium px-1.5 hidden sm:inline">点击切换节点:</span>
                 {stages.map((st) => (
                   <button
                     key={st.stageNumber}
                     type="button"
                     onClick={() => {
                       setPinnedStage(st.stageNumber);
-                      setHoveredStage(null);
                     }}
-                    onMouseEnter={() => setHoveredStage(st.stageNumber)}
-                    onMouseLeave={() => setHoveredStage(null)}
-                    className={`px-2 py-1 rounded text-2xs font-bold transition-all cursor-pointer ${
+                    className={`px-2 py-1 rounded text-2xs font-bold transition-colors cursor-pointer ${
                       activeInspectStage === st.stageNumber
                         ? 'bg-indigo-600 text-white shadow-2xs'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -946,7 +990,7 @@ export const RepairTrackingTimeline: React.FC<RepairTrackingTimelineProps> = ({
             <div className="mt-2.5 flex items-center justify-between text-2xs text-slate-500">
               <div className="flex items-center gap-1 text-indigo-700">
                 <Info className="w-3 h-3 text-indigo-500" />
-                <span>提示：鼠标悬停在上方任意节点（如「外协派工」），即可即时显示该阶段的操作人、具体时间与处理简要描述。</span>
+                <span>提示：点击上方任意阶段节点（如「{isOutsourced ? '外协派工' : '院内派工'}」）或右侧按钮，即可查看该阶段的操作人、具体时间与处理简要描述。</span>
               </div>
               {pinnedStage && (
                 <button

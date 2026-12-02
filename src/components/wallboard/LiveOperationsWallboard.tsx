@@ -5,6 +5,8 @@ import {
   ExternalLink,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
   Volume2,
   VolumeX,
   X,
@@ -39,11 +41,23 @@ import {
 } from '../../utils/specialRegulatoryStore';
 import { generateLocalBatchFleetAnalysis } from '../../utils/aiDimensionEngine';
 import { generateLocalRuleBasedDiagnosis } from '../../utils/aiBiomedicalEngine';
+import {
+  calculateAdverseEventMetrics,
+  loadStoredAdverseEvents,
+} from '../../utils/adverseEventData';
+import { senseSuspectedAdverseEvents } from '../../utils/aiAdverseEventSensor';
 import { AiSituationalAwarenessPanel } from './AiSituationalAwarenessPanel';
 import { MedicalGasMonitorPanel } from './MedicalGasMonitorPanel';
 import { LaminarRoomMonitorPanel } from './LaminarRoomMonitorPanel';
 import { FloorRepairDispatchPanel } from './FloorRepairDispatchPanel';
 import { EmergencyLifeSupportPanel } from './EmergencyLifeSupportPanel';
+import { WallboardPerspectiveSharedProps } from './WallboardPerspectiveCharts';
+import { DeanExecutivePerspective } from './perspectives/DeanExecutivePerspective';
+import { SupervisorOpsPerspective } from './perspectives/SupervisorOpsPerspective';
+import { ClinicalDepartmentPerspective } from './perspectives/ClinicalDepartmentPerspective';
+import { AnnualSummaryPerspective } from './perspectives/AnnualSummaryPerspective';
+import { AccreditationPerspective } from './perspectives/AccreditationPerspective';
+import { LargeEquipmentRoiPerspective } from './perspectives/LargeEquipmentRoiPerspective';
 import {
   EMERGENCY_LOANS_UPDATED_EVENT,
   computeEmergencyReserveSnapshot,
@@ -57,9 +71,14 @@ import {
 import {
   WALLBOARD_FONT_PRESETS,
   WALLBOARD_LAYOUT_PRESETS,
+  WALLBOARD_PERSPECTIVES,
+  WALLBOARD_PERSPECTIVE_MAP,
   WALLBOARD_SETTINGS_UPDATED_EVENT,
   WALLBOARD_THEME_PRESETS,
+  WallboardDepartmentMode,
+  WallboardPerspectiveId,
   WallboardSettings,
+  buildWallboardPerspectiveUrl,
   fetchWallboardSettingsFromServer,
   loadWallboardSettings,
 } from '../../utils/wallboardSettingsStore';
@@ -213,6 +232,46 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
   const [wallboardSettings, setWallboardSettings] = useState<WallboardSettings>(() =>
     loadWallboardSettings()
   );
+
+  // Parse URL multi-perspective & department overrides (?view=dean&dept=...&rotate=1)
+  const initialUrlOverrides = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return {
+        view: null as WallboardPerspectiveId | null,
+        dept: '',
+        rotate: null as boolean | null,
+      };
+    }
+    const params = new URLSearchParams(window.location.search);
+    const rawView = (params.get('view') || '').trim() as WallboardPerspectiveId;
+    const view = rawView && rawView in WALLBOARD_PERSPECTIVE_MAP ? rawView : null;
+    const dept = (params.get('dept') || '').trim();
+    const rawRotate = params.get('rotate');
+    const rotate =
+      rawRotate === '1' || rawRotate === 'true'
+        ? true
+        : rawRotate === '0' || rawRotate === 'false'
+          ? false
+          : null;
+    return { view, dept, rotate };
+  }, []);
+
+  const [activePerspective, setActivePerspective] = useState<WallboardPerspectiveId>(
+    () => initialUrlOverrides.view || loadWallboardSettings().defaultPerspective || 'engineer'
+  );
+  const [carouselPaused, setCarouselPaused] = useState(false);
+  const [carouselCountdownSec, setCarouselCountdownSec] = useState<number>(
+    () => loadWallboardSettings().carouselIntervalSec || 60
+  );
+  const [departmentMode, setDepartmentMode] = useState<WallboardDepartmentMode>(() =>
+    initialUrlOverrides.dept ? 'locked' : loadWallboardSettings().departmentMode || 'rotate_priority'
+  );
+  const [selectedDepartment, setSelectedDepartment] = useState<string>(
+    () => initialUrlOverrides.dept || loadWallboardSettings().lockedDepartment || ''
+  );
+  const [deptRotationIdx, setDeptRotationIdx] = useState(0);
+  const hasManualPerspectiveChangeRef = useRef<boolean>(Boolean(initialUrlOverrides.view));
+
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
   const [burnInOffset, setBurnInOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
@@ -259,6 +318,119 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
   const activeTheme = WALLBOARD_THEME_PRESETS[wallboardSettings.themePreset];
   const activeFont = WALLBOARD_FONT_PRESETS[wallboardSettings.fontFamily];
   const activeLayout = WALLBOARD_LAYOUT_PRESETS[wallboardSettings.columnLayout];
+
+  // Sync default perspective & department settings when updated remotely (unless overridden by URL or manual switch)
+  useEffect(() => {
+    if (!hasManualPerspectiveChangeRef.current && !initialUrlOverrides.view) {
+      setActivePerspective(wallboardSettings.defaultPerspective || 'engineer');
+    }
+    if (!initialUrlOverrides.dept) {
+      setDepartmentMode(wallboardSettings.departmentMode || 'rotate_priority');
+      if (wallboardSettings.lockedDepartment) {
+        setSelectedDepartment(wallboardSettings.lockedDepartment);
+      }
+    }
+  }, [
+    wallboardSettings.defaultPerspective,
+    wallboardSettings.departmentMode,
+    wallboardSettings.lockedDepartment,
+    initialUrlOverrides.view,
+    initialUrlOverrides.dept,
+  ]);
+
+  // Derived clinical department lists from real equipment fleet
+  const { availableDepartments, priorityDepartments } = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const eq of equipmentList) {
+      if (eq.status === '停用/报废') continue;
+      const d = (eq.department || '').trim();
+      if (!d || d === '医疗设备应急库') continue;
+      counts.set(d, (counts.get(d) || 0) + 1);
+    }
+    const sorted = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name]) => name);
+
+    const priorityPatterns = [
+      /重症|ICU/i,
+      /麻醉|手术/i,
+      /急诊/i,
+      /血液透析|血透/i,
+      /放射|影像|CT|核磁/i,
+      /检验|超声|心血管/i,
+    ];
+    const picked: string[] = [];
+    for (const pat of priorityPatterns) {
+      const match = sorted.find((name) => pat.test(name) && !picked.includes(name));
+      if (match) picked.push(match);
+    }
+    for (const name of sorted) {
+      if (picked.length >= 6) break;
+      if (!picked.includes(name)) picked.push(name);
+    }
+    return {
+      availableDepartments: sorted.length > 0 ? sorted : ['重症医学科', '麻醉手术科', '急诊科'],
+      priorityDepartments: picked.length > 0 ? picked : ['重症医学科', '麻醉手术科', '急诊科'],
+    };
+  }, [equipmentList]);
+
+  const effectiveTargetDepartment = useMemo(() => {
+    if (departmentMode === 'locked') {
+      return selectedDepartment || priorityDepartments[0] || availableDepartments[0] || '重症医学科';
+    }
+    return priorityDepartments[deptRotationIdx % Math.max(1, priorityDepartments.length)] || '重症医学科';
+  }, [departmentMode, selectedDepartment, priorityDepartments, availableDepartments, deptRotationIdx]);
+
+  // Auto-rotate priority clinical departments every 20s when in Clinical Department view
+  useEffect(() => {
+    if (activePerspective !== 'department' || departmentMode !== 'rotate_priority') return;
+    if (priorityDepartments.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setDeptRotationIdx((prev) => (prev + 1) % priorityDepartments.length);
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [activePerspective, departmentMode, priorityDepartments.length]);
+
+  // Multi-perspective automatic carousel engine
+  const isCarouselEnabled =
+    initialUrlOverrides.rotate !== null
+      ? initialUrlOverrides.rotate
+      : wallboardSettings.carouselEnabled;
+  const carouselQueue = useMemo(() => {
+    const list = wallboardSettings.carouselPerspectives;
+    return list && list.length > 1
+      ? list
+      : (['engineer', 'dean', 'supervisor', 'accreditation'] as WallboardPerspectiveId[]);
+  }, [wallboardSettings.carouselPerspectives]);
+
+  const carouselIntervalSec = wallboardSettings.carouselIntervalSec || 60;
+
+  useEffect(() => {
+    setCarouselCountdownSec(carouselIntervalSec);
+  }, [carouselIntervalSec, activePerspective, isCarouselEnabled]);
+
+  useEffect(() => {
+    if (!isCarouselEnabled || carouselPaused || carouselQueue.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setCarouselCountdownSec((prev) => {
+        if (prev <= 1) {
+          setActivePerspective((cur) => {
+            const idx = carouselQueue.indexOf(cur);
+            const nextIdx = idx >= 0 ? (idx + 1) % carouselQueue.length : 0;
+            return carouselQueue[nextIdx];
+          });
+          return carouselIntervalSec;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isCarouselEnabled, carouselPaused, carouselQueue, carouselIntervalSec]);
+
+  const handleSelectPerspective = useCallback((next: WallboardPerspectiveId) => {
+    hasManualPerspectiveChangeRef.current = true;
+    setActivePerspective(next);
+  }, []);
 
   useEffect(() => {
     setLogoLoadFailed(false);
@@ -385,12 +557,34 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
     };
   }, [wallboardSettings.keepScreenAwake]);
 
-  // Fullscreen state + ESC keyboard exit when launched from workbench
+  // Fullscreen state + keyboard navigation (ArrowLeft/ArrowRight switch view, Space pause carousel, ESC exit)
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     const onKeyDown = (e: KeyboardEvent) => {
+      const targetTag = (e.target as HTMLElement | null)?.tagName;
+      if (targetTag === 'INPUT' || targetTag === 'SELECT' || targetTag === 'TEXTAREA') return;
+
       if (e.key === 'Escape' && !isStandaloneMode && !document.fullscreenElement) {
         onExitWallboard();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        hasManualPerspectiveChangeRef.current = true;
+        setActivePerspective((cur) => {
+          const idx = WALLBOARD_PERSPECTIVES.findIndex((p) => p.id === cur);
+          return WALLBOARD_PERSPECTIVES[(idx + 1) % WALLBOARD_PERSPECTIVES.length].id;
+        });
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        hasManualPerspectiveChangeRef.current = true;
+        setActivePerspective((cur) => {
+          const idx = WALLBOARD_PERSPECTIVES.findIndex((p) => p.id === cur);
+          return WALLBOARD_PERSPECTIVES[
+            (idx - 1 + WALLBOARD_PERSPECTIVES.length) % WALLBOARD_PERSPECTIVES.length
+          ].id;
+        });
+      } else if (e.key === ' ' && isCarouselEnabled) {
+        e.preventDefault();
+        setCarouselPaused((prev) => !prev);
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
@@ -399,15 +593,17 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
       document.removeEventListener('fullscreenchange', onFsChange);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isStandaloneMode, onExitWallboard]);
+  }, [isStandaloneMode, onExitWallboard, isCarouselEnabled]);
 
   const wallboardUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '';
-    const u = new URL(window.location.href);
-    u.search = '?mode=wallboard';
-    u.hash = '';
-    return u.toString();
-  }, []);
+    return buildWallboardPerspectiveUrl(activePerspective, {
+      dept:
+        activePerspective === 'department' && departmentMode === 'locked'
+          ? effectiveTargetDepartment
+          : undefined,
+      rotate: isCarouselEnabled && !carouselPaused ? true : undefined,
+    });
+  }, [activePerspective, departmentMode, effectiveTargetDepartment, isCarouselEnabled, carouselPaused]);
 
   const handleCopyWallboardUrl = async () => {
     try {
@@ -811,6 +1007,19 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
     return () => window.clearInterval(timer);
   }, [aiPredictiveFeed.length]);
 
+  // 7. Shared Emergency Reserve & Adverse Event Analytics for Multi-Perspective Views
+  const emergencySnapshot = useMemo(
+    () => computeEmergencyReserveSnapshot(equipmentList, loadEmergencyLoans()),
+    [equipmentList, refreshTick]
+  );
+
+  const adverseSnapshot = useMemo(() => {
+    const events = loadStoredAdverseEvents();
+    const metrics = calculateAdverseEventMetrics(events);
+    const signals = senseSuspectedAdverseEvents(workOrders, equipmentList, events);
+    return { events, metrics, signals };
+  }, [workOrders, equipmentList, refreshTick]);
+
   const logoSizeClass =
     wallboardSettings.logoSize === 'sm'
       ? 'w-8 h-8'
@@ -866,6 +1075,42 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
       ? activeFont.cssFamily
       : '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace';
 
+  const activePerspectiveMeta = WALLBOARD_PERSPECTIVE_MAP[activePerspective];
+  const headerMainTitleText =
+    activePerspective === 'engineer'
+      ? wallboardSettings.mainTitle
+      : activePerspective === 'department'
+        ? `${activePerspectiveMeta.headerTitle} · ${effectiveTargetDepartment}`
+        : activePerspectiveMeta.headerTitle;
+  const headerSubtitleText =
+    activePerspective === 'engineer'
+      ? wallboardSettings.subtitle
+      : activePerspectiveMeta.headerSubtitle;
+
+  const sharedPerspectiveProps: WallboardPerspectiveSharedProps = {
+    equipmentList,
+    workOrders,
+    activeWorkOrders,
+    p1ActiveOrders,
+    engineers,
+    aiFleetAnalysis,
+    emergencySnapshot,
+    adverseEvents: adverseSnapshot.events,
+    adverseMetrics: adverseSnapshot.metrics,
+    suspectedMdrSignals: adverseSnapshot.signals,
+    fleetMetrics,
+    regulatorySnapshot,
+    gasStationInfo,
+    hyperbaricAirAlarmLevel: hyperbaricAirState.alarm.level,
+    repairDuty,
+    wallboardSettings,
+    activeTheme,
+    cardSurfaceShadow,
+    kpiMetricSizeClass,
+    topBandHeightPx,
+    now,
+  };
+
   return (
     <div
       className="fixed inset-0 z-[100] h-screen w-screen overflow-hidden select-none"
@@ -873,23 +1118,95 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
         background: activeTheme.canvasBg,
       }}
     >
-      {/* ==================== INVISIBLE-AT-REST HOVER ADMIN CORNER (ALWAYS PHYSICAL-SIZE CLICKABLE) ==================== */}
-      <div className="fixed top-2 right-3 z-[120] opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 flex items-center gap-1.5 bg-white/95 backdrop-blur-md border border-[#CBD5E1] rounded-[10px] px-2 py-1.5 shadow-lg">
+      {/* ==================== INVISIBLE-AT-REST HOVER ADMIN & MULTI-PERSPECTIVE SWITCHER BAR ==================== */}
+      <div className="fixed top-2 right-3 z-[120] opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 flex flex-wrap items-center justify-end gap-1.5 max-w-[calc(100vw-24px)] bg-white/95 backdrop-blur-md border border-[#CBD5E1] rounded-[11px] px-2 py-1.5 shadow-lg">
+        {/* 7-Perspective Instant Switcher */}
+        <div className="flex items-center gap-0.5 bg-[#F1F5F9] rounded-[8px] p-0.5">
+          {WALLBOARD_PERSPECTIVES.map((p) => {
+            const isActive = p.id === activePerspective;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => handleSelectPerspective(p.id)}
+                title={`${p.label}（${p.audience}）`}
+                className={`h-6 px-2 rounded-[6px] text-[11px] font-medium transition cursor-pointer whitespace-nowrap ${
+                  isActive
+                    ? 'text-white shadow-2xs'
+                    : 'text-[#475569] hover:text-[#0F172A] hover:bg-white/70'
+                }`}
+                style={isActive ? { backgroundColor: wallboardSettings.accentColor } : undefined}
+              >
+                {p.shortName}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Department Selector (only shown when viewing Clinical Department perspective) */}
+        {activePerspective === 'department' && (
+          <div className="flex items-center gap-1 pl-1.5 border-l border-[#E2E8F0]">
+            <select
+              value={effectiveTargetDepartment}
+              onChange={(e) => {
+                setSelectedDepartment(e.target.value);
+                setDepartmentMode('locked');
+              }}
+              aria-label="选择目标临床科室"
+              className="h-6 max-w-[130px] rounded-[6px] border border-[#CBD5E1] bg-white px-1.5 text-[11px] font-medium text-[#1E293B] focus:outline-none"
+            >
+              {availableDepartments.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() =>
+                setDepartmentMode((prev) => (prev === 'locked' ? 'rotate_priority' : 'locked'))
+              }
+              className="h-6 px-1.5 rounded-[6px] hover:bg-[#F1F5F9] text-[10.5px] font-medium text-[#334155] cursor-pointer whitespace-nowrap"
+            >
+              {departmentMode === 'locked' ? '已锁科' : '轮播中'}
+            </button>
+          </div>
+        )}
+
+        {/* Carousel Play/Pause */}
+        {isCarouselEnabled && (
+          <button
+            type="button"
+            onClick={() => setCarouselPaused((prev) => !prev)}
+            title="空格键快速暂停或恢复多视角轮播"
+            className="h-7 px-2 rounded-[6px] hover:bg-[#F1F5F9] text-[11px] font-mono tabular-nums font-medium text-[#334155] flex items-center gap-1 cursor-pointer border-l border-[#E2E8F0] pl-2"
+          >
+            {carouselPaused ? (
+              <Play className="w-3 h-3 text-[#059669]" />
+            ) : (
+              <Pause className="w-3 h-3" style={{ color: wallboardSettings.accentColor }} />
+            )}
+            <span>{carouselPaused ? '已暂停' : `轮播 ${carouselCountdownSec}s`}</span>
+          </button>
+        )}
+
+        <div className="h-4 w-px bg-[#E2E8F0] mx-0.5" />
+
         <button
           type="button"
           onClick={toggleMute}
           className="h-7 px-2 rounded-[6px] hover:bg-[#F1F5F9] text-[11px] font-medium text-[#334155] flex items-center gap-1 cursor-pointer"
         >
           {isMuted ? <VolumeX className="w-3.5 h-3.5 text-[#64748B]" /> : <Volume2 className="w-3.5 h-3.5" style={{ color: wallboardSettings.accentColor }} />}
-          <span>{isMuted ? '已静音' : '声音开'}</span>
+          <span>{isMuted ? '静音' : '声音'}</span>
         </button>
         <button
           type="button"
           onClick={() => void handleCopyWallboardUrl()}
-          className="h-7 px-2 rounded-[6px] hover:bg-[#F1F5F9] text-[11px] font-medium text-[#334155] flex items-center gap-1 cursor-pointer"
+          className="h-7 px-2 rounded-[6px] hover:bg-[#F1F5F9] text-[11px] font-medium text-[#334155] flex items-center gap-1 cursor-pointer whitespace-nowrap"
         >
           {copiedUrl ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5 text-[#64748B]" />}
-          <span>{copiedUrl ? '已复制链接' : '复制投屏链接'}</span>
+          <span>{copiedUrl ? '已复制' : '复制本视角链接'}</span>
         </button>
         <button
           type="button"
@@ -929,7 +1246,7 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
         }
       >
 
-      {/* ==================== CLEAN BROADCAST TOP BAR (DYNAMIC BRANDING, LOGO & TYPOGRAPHY) ==================== */}
+      {/* ==================== CLEAN BROADCAST TOP BAR (DYNAMIC BRANDING, LOGO & PERSPECTIVE TITLE) ==================== */}
       <header
         className="h-[58px] shrink-0 px-6 border-b flex items-center justify-between gap-4"
         style={{
@@ -983,14 +1300,14 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
                   color: activeTheme.textPrimary,
                 }}
               >
-                {effectiveHospitalName} · {wallboardSettings.mainTitle}
+                {effectiveHospitalName} · {headerMainTitleText}
               </h1>
-              {showHeaderSubtitle && (
+              {showHeaderSubtitle && headerSubtitleText && (
                 <span
                   className="text-[12px] whitespace-nowrap truncate"
                   style={{ color: activeTheme.textSecondary }}
                 >
-                  {wallboardSettings.subtitle}
+                  {headerSubtitleText}
                 </span>
               )}
             </div>
@@ -1042,7 +1359,10 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
               </span>
             </div>
             <div className="text-[11px] font-mono tabular-nums" style={{ color: activeTheme.textSecondary }}>
-              维修在岗 {repairDuty.onDutyCount} 人 · 供气站 24H 值守正常 · {isMuted ? '静音监测' : '声光告警就绪'}
+              {activePerspectiveMeta.shortName}视角 · 维修在岗 {repairDuty.onDutyCount} 人
+              {isCarouselEnabled && !carouselPaused
+                ? ` · 轮播 ${carouselCountdownSec}s`
+                : ` · ${isMuted ? '静音监测' : '声光告警就绪'}`}
             </div>
           </div>
           <div
@@ -1088,7 +1408,30 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
         </div>
       )}
 
-      {/* ==================== MAIN 3-COLUMN ZERO-SCROLL 16:9 GRID (左右严格等宽 · 支持运维中心比例切换) ==================== */}
+      {/* ==================== MAIN PERSPECTIVE VIEWPORT (7-PERSPECTIVE SUITE · ZERO-SCROLL 16:9) ==================== */}
+      {activePerspective === 'dean' && <DeanExecutivePerspective {...sharedPerspectiveProps} />}
+      {activePerspective === 'supervisor' && <SupervisorOpsPerspective {...sharedPerspectiveProps} />}
+      {activePerspective === 'department' && (
+        <ClinicalDepartmentPerspective
+          {...sharedPerspectiveProps}
+          targetDepartment={effectiveTargetDepartment}
+          availableDepartments={availableDepartments}
+          priorityDepartments={priorityDepartments}
+          departmentMode={departmentMode}
+          onSelectDepartment={(dept) => {
+            setSelectedDepartment(dept);
+            setDepartmentMode('locked');
+          }}
+          onToggleDepartmentMode={(mode) => setDepartmentMode(mode)}
+        />
+      )}
+      {activePerspective === 'annual' && <AnnualSummaryPerspective {...sharedPerspectiveProps} />}
+      {activePerspective === 'accreditation' && (
+        <AccreditationPerspective {...sharedPerspectiveProps} />
+      )}
+      {activePerspective === 'roi' && <LargeEquipmentRoiPerspective {...sharedPerspectiveProps} />}
+
+      {activePerspective === 'engineer' && (
       <main className={`flex-1 min-h-0 grid grid-cols-1 ${activeLayout.gridClass} gap-3.5 px-4 py-3 overflow-hidden`}>
         {/* ==================== LEFT COLUMN: 左上值班情况 + 左下全高实时运行监测区（气体站 + 层流9机组 + 关键联锁） ==================== */}
         <section className="min-h-0 flex flex-col gap-2.5 overflow-hidden">
@@ -1510,6 +1853,7 @@ export const LiveOperationsWallboard: React.FC<LiveOperationsWallboardProps> = (
           />
         </section>
       </main>
+      )}
       </div>
     </div>
   );

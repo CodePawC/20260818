@@ -12,10 +12,12 @@ import {
 export function isNonMedicalSpecialEquipment(eq?: Partial<MedicalEquipment> | null): boolean {
   if (!eq) return false;
   if (eq.assetCategoryType === 'non_medical_special') return true;
+  if (eq.nonMedicalSubCategory) return true;
+  if (eq.categoryNo === '99') return true;
   if (eq.specialTag && eq.specialTag.includes('非医')) return true;
   if (eq.laminarFilterConfig) return true;
   const text = `${eq.category || ''} ${eq.level1Category || ''} ${eq.name || ''}`;
-  return text.includes('非医特殊') || text.includes('层流净化');
+  return text.includes('非医') || text.includes('层流净化');
 }
 
 export function isLaminarPurificationEquipment(eq?: Partial<MedicalEquipment> | null): boolean {

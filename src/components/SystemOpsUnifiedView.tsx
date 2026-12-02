@@ -34,6 +34,8 @@ interface SystemOpsUnifiedViewProps {
   onOpenWallboard?: () => void;
   onViewEquipmentDetails?: (item: any, initialTab?: string) => void;
   onUpdateEquipment?: (updatedList: any[]) => void;
+  onOpenQrPrint?: (items: any[]) => void;
+  onOpenAddEquipment?: () => void;
   equipmentList?: any[];
 }
 
@@ -43,6 +45,8 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
   onOpenWallboard,
   onViewEquipmentDetails,
   onUpdateEquipment,
+  onOpenQrPrint,
+  onOpenAddEquipment,
   equipmentList = []
 }) => {
   // 顶层运维支柱 Tab
@@ -53,10 +57,11 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
     return (initialSubTab as any) || 'diagnostics';
   });
 
-  // 草料二维码一体化专区内的子切换：'sync_settings' (OpenAPI凭据与22大类映射规则) vs 'rds_linkage' (阿里云RDS数据库与扫码报修联动) vs 'webhook_logs' (草料接口报修日志)
+  // 草料二维码一体化专区内的子切换：'rds_linkage' (草料双向交互中枢 OpenAPI V2 + 阿里云RDS) vs 'sync_settings' (OpenAPI凭据与22大类映射规则) vs 'webhook_logs' (草料接口报修日志)
   const [caoliaoViewMode, setCaoliaoViewMode] = useState<'sync_settings' | 'rds_linkage' | 'webhook_logs'>(() => {
     if (initialSubTab === 'caoliao_webhook_logs') return 'webhook_logs';
-    return initialSubTab === 'caoliao_integration' ? 'rds_linkage' : 'sync_settings';
+    if (initialSubTab === 'caoliao_sync_settings') return 'sync_settings';
+    return 'rds_linkage';
   });
 
   useEffect(() => {
@@ -64,14 +69,12 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
       if (initialSubTab === 'caoliao_sync_settings') {
         setActiveSubTab('caoliao_hub');
         setCaoliaoViewMode('sync_settings');
-      } else if (initialSubTab === 'caoliao_integration') {
+      } else if (initialSubTab === 'caoliao_integration' || initialSubTab === 'caoliao_hub') {
         setActiveSubTab('caoliao_hub');
         setCaoliaoViewMode('rds_linkage');
       } else if (initialSubTab === 'caoliao_webhook_logs') {
         setActiveSubTab('caoliao_hub');
         setCaoliaoViewMode('webhook_logs');
-      } else if (initialSubTab === 'caoliao_hub') {
-        setActiveSubTab('caoliao_hub');
       } else {
         setActiveSubTab(initialSubTab as any);
       }
@@ -121,10 +124,10 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
     },
     {
       id: 'caoliao_hub' as const,
-      name: '草料二维码对接与同步',
-      badge: 'OpenAPI · 阿里云RDS · 分类映射',
+      name: '草料双向交互中枢',
+      badge: 'OpenAPI V2 写回 · 审批工单联动 · RDS',
       icon: QrCode,
-      desc: '草料开放平台 API Key、22大类设备活码映射规则与官方 MySQL 数据库扫码联动一体化管理',
+      desc: '以本系统为主库、草料为扫码前端：审批全节点/维修派工/台账/巡检/借用报废受控写回与上行报修闭环',
       activeColor: 'border-teal-600 text-teal-700 bg-teal-50/50'
     }
   ];
@@ -232,51 +235,47 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
           <div className="animate-in fade-in duration-150 w-full space-y-4">
             {/* 草料二维码一体化子分栏切换 Bar */}
             <div className="bg-white p-2 sm:p-2.5 rounded-xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setCaoliaoViewMode('sync_settings')}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
-                    caoliaoViewMode === 'sync_settings'
-                      ? 'bg-white text-teal-800 shadow-xs border border-slate-200'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-teal-600" />
-                  <span>草料 OpenAPI 密钥与设备分类映射规则</span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-50 text-teal-700 font-mono">22大类映射</span>
-                </button>
+              <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-lg overflow-x-auto">
                 <button
                   type="button"
                   onClick={() => setCaoliaoViewMode('rds_linkage')}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
                     caoliaoViewMode === 'rds_linkage'
-                      ? 'bg-white text-emerald-800 shadow-xs border border-slate-200'
+                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <Link2 className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>阿里云 RDS 数据库直通与现场扫码联动</span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 font-mono">1602个活码</span>
+                  <span>草料双向交互中枢 (OpenAPI V2)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCaoliaoViewMode('sync_settings')}
+                  className={`px-3.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                    caoliaoViewMode === 'sync_settings'
+                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-teal-600" />
+                  <span>API Key 与 22 大类目录映射</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setCaoliaoViewMode('webhook_logs')}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
                     caoliaoViewMode === 'webhook_logs'
-                      ? 'bg-white text-rose-800 shadow-xs border border-slate-200'
+                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <QrCode className="w-3.5 h-3.5 text-rose-600" />
-                  <span>草料接口报修日志与 Webhook 审计</span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 font-mono">实时排查</span>
+                  <span>接口报修日志与 Webhook 审计</span>
                 </button>
               </div>
 
-              <div className="text-2xs text-slate-500 hidden md:flex items-center gap-2 px-2 font-medium">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span>草料开放平台 OpenAPI & 阿里云 RDS 专线双通道就绪</span>
+              <div className="text-xs text-slate-500 hidden md:flex items-center gap-2 px-2 font-medium whitespace-nowrap">
+                <span>OpenAPI V2 双向写回 · 阿里云 RDS 专线双通道</span>
               </div>
             </div>
 
@@ -292,7 +291,16 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
               />
             ) : caoliaoViewMode === 'rds_linkage' ? (
               <CaoliaoIntegrationView 
-                onViewEquipmentDetails={onViewEquipmentDetails} 
+                equipmentList={equipmentList}
+                onViewEquipmentDetails={onViewEquipmentDetails}
+                onOpenQrPrint={onOpenQrPrint}
+                onOpenAddEquipment={onOpenAddEquipment}
+                onEquipmentUpdated={(updatedItems) => {
+                  if (onUpdateEquipment && Array.isArray(updatedItems) && updatedItems.length > 0) {
+                    const map = new Map(updatedItems.map((e: any) => [e.id, e]));
+                    onUpdateEquipment(equipmentList.map((e: any) => map.get(e.id) || e));
+                  }
+                }}
                 onNavigateTab={(tab) => {
                   if (tab === 'caoliao_sync_settings') {
                     setCaoliaoViewMode('sync_settings');

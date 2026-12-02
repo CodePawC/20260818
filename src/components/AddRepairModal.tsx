@@ -42,6 +42,13 @@ import { isClinicalStaff, isHeadNurse } from '../utils/authUtils';
 import { ApprovalApplication } from '../types/approvalTypes';
 import { SmartEquipmentPicker } from './SmartEquipmentPicker';
 import { generateNextWorkOrderId } from '../utils/workOrderCodeGenerator';
+import { FaultCategory, FaultResponsibilityType } from '../types/dispatchTypes';
+import {
+  FAULT_CAUSE_CATALOG,
+  FAULT_RESPONSIBILITY_OPTIONS,
+  getFaultCauseMeta,
+  inferFaultCategoryFromText
+} from '../utils/faultCauseRegistry';
 
 interface AddRepairModalProps {
   isOpen: boolean;
@@ -80,6 +87,11 @@ export const AddRepairModal: React.FC<AddRepairModalProps> = ({
   const [repairStatus, setRepairStatus] = useState<'处理中' | '已完成' | '待配件'>('处理中');
   const [updateEquipmentStatus, setUpdateEquipmentStatus] = useState<boolean>(true);
   const [newEquipmentStatus, setNewEquipmentStatus] = useState<EquipmentStatus>('故障待修');
+  const [faultCategory, setFaultCategory] = useState<FaultCategory>('electrical_power');
+  const [faultSubCauses, setFaultSubCauses] = useState<string[]>([]);
+  const [faultResponsibility, setFaultResponsibility] = useState<FaultResponsibilityType>('natural_wear');
+  const [laborHours, setLaborHours] = useState<number>(1.0);
+  const [hasManuallyPickedCause, setHasManuallyPickedCause] = useState<boolean>(false);
 
   // AI Assistant States
   const [isAiRewriting, setIsAiRewriting] = useState<boolean>(false);
@@ -147,12 +159,22 @@ export const AddRepairModal: React.FC<AddRepairModalProps> = ({
 
   // If repair type changes to PM / Inspection, auto suggest PM resolution template
   useEffect(() => {
-    if (repairType === '定期预防性保养' || repairType === '巡检维护') {
+    if (repairType === '定期预防性保养' || repairType === '巡检维护' || repairType === '计量校准') {
+      if (!hasManuallyPickedCause) {
+        setFaultCategory('pm_calibration');
+      }
       if (resolution === '已现场勘查并报备，排查修复中...' || !resolution) {
         setResolution('已按季度/月度医疗设备预防性维护(PM)规程完成机身除尘、电气安全检测(GB9706.1)、核心参数模拟器定标与备用电池充放电校验，各项检测数据均符合出厂标准。');
       }
     }
-  }, [repairType]);
+  }, [repairType, hasManuallyPickedCause]);
+
+  // Auto-suggest fault cause category from description until manually chosen
+  useEffect(() => {
+    if (!hasManuallyPickedCause && faultDescription.trim().length >= 3) {
+      setFaultCategory(inferFaultCategoryFromText(faultDescription));
+    }
+  }, [faultDescription, hasManuallyPickedCause]);
 
   if (!isOpen) return null;
 
@@ -424,12 +446,21 @@ export const AddRepairModal: React.FC<AddRepairModalProps> = ({
     const totalExisting = equipmentList.reduce((acc, eq) => acc + (eq.repairRecords?.length || 0), 0);
     const standardCode = generateNextWorkOrderId(prefix as any, 2026, totalExisting + 1);
 
+    const selectedCauseMeta = getFaultCauseMeta(faultCategory);
     onSubmitRepair({
       workOrderId: standardCode,
       equipmentId: selectedEquipmentId,
       faultDate,
       repairType,
       faultDescription,
+      faultCategory,
+      faultSubCauses: faultSubCauses.length > 0 ? faultSubCauses : undefined,
+      faultResponsibility,
+      laborHours: Number(laborHours) || undefined,
+      lastFaultReason:
+        faultSubCauses.length > 0
+          ? `${selectedCauseMeta.shortLabel}：${faultSubCauses.join('、')}`
+          : `${selectedCauseMeta.shortLabel} · ${faultDescription.slice(0, 32)}`,
       technician,
       cost: Number(cost),
       partsReplaced,
@@ -1021,6 +1052,135 @@ export const AddRepairModal: React.FC<AddRepairModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* 5.5 ENGINEER STRUCTURED FAULT CAUSE & PROCESS DATA */}
+          <div className="p-3.5 bg-slate-50/90 border border-slate-200 rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                <span>故障原因图标分类与维修过程数据（同步大屏图标显示与三甲归因）</span>
+              </label>
+              <span className="text-2xs text-slate-500">
+                可点选图标大类与细化原因标签
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+              {FAULT_CAUSE_CATALOG.map((cat) => {
+                const IconComp = cat.Icon;
+                const selected = faultCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setHasManuallyPickedCause(true);
+                      setFaultCategory(cat.id);
+                      setFaultSubCauses((prev) =>
+                        prev.filter((item) => cat.subCauses.includes(item))
+                      );
+                    }}
+                    title={cat.description}
+                    className="px-2 py-1.5 rounded-lg border text-left transition cursor-pointer flex items-center gap-1.5"
+                    style={{
+                      borderColor: selected ? cat.color : '#E2E8F0',
+                      backgroundColor: selected ? cat.bg : '#FFFFFF',
+                      boxShadow: selected ? `0 0 0 1px ${cat.color}` : undefined,
+                    }}
+                  >
+                    <span
+                      className="w-6 h-6 rounded-md border flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: cat.bg,
+                        borderColor: cat.border,
+                        color: cat.color,
+                      }}
+                    >
+                      <IconComp className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    </span>
+                    <span className="text-2xs font-bold text-slate-800 truncate">
+                      {cat.shortLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {(() => {
+              const activeMeta = getFaultCauseMeta(faultCategory);
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-2xs font-semibold text-slate-600">细化原因：</span>
+                  {activeMeta.subCauses.map((sub) => {
+                    const active = faultSubCauses.includes(sub);
+                    return (
+                      <button
+                        key={sub}
+                        type="button"
+                        onClick={() => {
+                          setHasManuallyPickedCause(true);
+                          setFaultSubCauses((prev) =>
+                            prev.includes(sub) ? prev.filter((x) => x !== sub) : [...prev, sub]
+                          );
+                        }}
+                        className="px-2 py-0.5 rounded-md border text-2xs font-medium transition cursor-pointer"
+                        style={
+                          active
+                            ? {
+                                backgroundColor: activeMeta.color,
+                                borderColor: activeMeta.color,
+                                color: '#FFFFFF',
+                              }
+                            : {
+                                backgroundColor: '#FFFFFF',
+                                borderColor: '#CBD5E1',
+                                color: '#334155',
+                              }
+                        }
+                      >
+                        {active ? `✓ ${sub}` : `+ ${sub}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-slate-200/70">
+              <div>
+                <label className="block text-2xs font-semibold text-slate-600 mb-1">
+                  故障责任归因
+                </label>
+                <select
+                  value={faultResponsibility}
+                  onChange={(e) =>
+                    setFaultResponsibility(e.target.value as FaultResponsibilityType)
+                  }
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-800"
+                >
+                  {FAULT_RESPONSIBILITY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-2xs font-semibold text-slate-600 mb-1">
+                  实际/预计维修工时 (小时)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  max="120"
+                  value={laborHours}
+                  onChange={(e) => setLaborHours(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-900 tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
 
           {/* 6. PARTS & RESOLUTION FIELDS */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -48,8 +48,23 @@ import {
   FileText,
   Coins,
   Scale,
-  FolderKanban
+  FolderKanban,
+  Bell,
+  UploadCloud,
+  RefreshCw
 } from 'lucide-react';
+import {
+  CaoliaoDispatchNotifyConfig,
+  CaoliaoDispatchNotifyRecipient,
+  CaoliaoNotificationChannel
+} from '../types/caoliaoMemberTypes';
+import {
+  NOTIFY_CHANNEL_META,
+  WECHAT_BIND_STATUS_META,
+  bootstrapCaoliaoDispatchForm,
+  pushMembersToCaoliao,
+  resolveDispatchNotifyRecipients
+} from '../utils/caoliaoMemberClient';
 
 interface DispatchAssignModalProps {
   isOpen: boolean;
@@ -160,6 +175,23 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
     linkedProjectId?: string;
   } | null>(null);
 
+  // 草料微信三方派工消息回传（承接工程师 / 科室主任 / 报修人员）
+  const [caoliaoNotifyEnabled, setCaoliaoNotifyEnabled] = useState<boolean>(true);
+  const [caoliaoChannels, setCaoliaoChannels] = useState<CaoliaoNotificationChannel[]>([
+    'form_notify',
+    'at_collab'
+  ]);
+  const [notifyRecipients, setNotifyRecipients] = useState<CaoliaoDispatchNotifyRecipient[]>([]);
+  const [isResolvingRecipients, setIsResolvingRecipients] = useState<boolean>(false);
+  const [notifyModeInfo, setNotifyModeInfo] = useState<{
+    targetTplId: string;
+    targetFormName: string;
+    writebackMode: 'live' | 'dry_run' | 'offline_hold';
+    apiKeyConfigured: boolean;
+  } | null>(null);
+  const [pushingRecipientIdx, setPushingRecipientIdx] = useState<number | null>(null);
+  const [isBootstrappingForm, setIsBootstrappingForm] = useState<boolean>(false);
+
   const buildDefaultNotes = (order: EngineeringWorkOrder | null) => {
     if (!order) return '';
     if (order.preDispatchNotes) return order.preDispatchNotes;
@@ -263,6 +295,76 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
     );
   }, [isOpen, selectedEngineerId, dispatchMode, liveDutyShifts, otherActiveWorkOrders, engineers]);
 
+  // 自动解析本次派工涉及的三方草料成员（承接工程师 + 报修科室主任 + 临床报修人）
+  useEffect(() => {
+    if (!isOpen || !localOrder) return;
+    let cancelled = false;
+    const currentEng = engineers.find(e => e.id === selectedEngineerId) || engineers[0];
+    setIsResolvingRecipients(true);
+    resolveDispatchNotifyRecipients({
+      workOrderId: localOrder.id,
+      department: localOrder.department,
+      engineerName: currentEng?.name || '',
+      engineerPhone: currentEng?.phone || '',
+      reporterName: localOrder.reporterName || '',
+      reporterPhone: localOrder.reporterPhone || ''
+    })
+      .then(result => {
+        if (cancelled) return;
+        setNotifyRecipients(result.recipients || []);
+        setNotifyModeInfo({
+          targetTplId: result.targetTplId,
+          targetFormName: result.targetFormName,
+          writebackMode: result.writebackMode,
+          apiKeyConfigured: result.apiKeyConfigured
+        });
+        if (Array.isArray(result.defaultChannels) && result.defaultChannels.length > 0) {
+          setCaoliaoChannels(prev => (prev.length > 0 ? prev : result.defaultChannels));
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setNotifyRecipients([
+          {
+            role: 'engineer',
+            roleLabel: '承接工程师',
+            name: currentEng?.name || '',
+            phone: currentEng?.phone || '',
+            department: '医学工程科',
+            isCaoliaoMember: false,
+            wechatBindStatus: 'pending_push',
+            selected: Boolean(currentEng?.name)
+          },
+          {
+            role: 'dept_director',
+            roleLabel: '报修科室主任',
+            name: '',
+            phone: '',
+            department: localOrder.department,
+            isCaoliaoMember: false,
+            wechatBindStatus: 'pending_push',
+            selected: false
+          },
+          {
+            role: 'reporter',
+            roleLabel: '临床报修人',
+            name: localOrder.reporterName || '',
+            phone: localOrder.reporterPhone || '',
+            department: localOrder.department,
+            isCaoliaoMember: false,
+            wechatBindStatus: 'pending_push',
+            selected: Boolean(localOrder.reporterName)
+          }
+        ]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsResolvingRecipients(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, localOrder?.id, selectedEngineerId, engineers]);
+
   if (!isOpen || !localOrder) return null;
 
   const selectedEngineer = engineers.find(e => e.id === selectedEngineerId) || engineers[0];
@@ -293,13 +395,80 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
   );
   const effectiveComplianceMode = resolveProcurementMode(hasCost, resolvedCostAmount);
 
+  const toggleCaoliaoChannel = (ch: CaoliaoNotificationChannel) => {
+    setCaoliaoChannels(prev => {
+      if (prev.includes(ch)) {
+        return prev.length > 1 ? prev.filter(item => item !== ch) : prev;
+      }
+      return [...prev, ch];
+    });
+  };
+
+  const updateRecipientField = (
+    idx: number,
+    patch: Partial<CaoliaoDispatchNotifyRecipient>
+  ) => {
+    setNotifyRecipients(prev =>
+      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleQuickPushRecipientToCaoliao = async (idx: number) => {
+    const target = notifyRecipients[idx];
+    if (!target) return;
+    const cleanName = target.name.trim();
+    const cleanPhone = (target.phone || '').replace(/\D/g, '');
+    if (!cleanName || !/^1[3-9]\d{9}$/.test(cleanPhone)) {
+      showTempNotice('请先填写该人员的真实姓名与11位手机号，再推送加入草料成员', 'error');
+      return;
+    }
+    setPushingRecipientIdx(idx);
+    try {
+      const result = await pushMembersToCaoliao({
+        memberIds: target.memberRecordId ? [target.memberRecordId] : undefined,
+        members: target.memberRecordId ? undefined : [{ name: cleanName, phone: cleanPhone }]
+      });
+      setNotifyRecipients(prev =>
+        prev.map((item, i) =>
+          i === idx
+            ? {
+                ...item,
+                name: cleanName,
+                phone: cleanPhone,
+                isCaoliaoMember: true,
+                wechatBindStatus: 'pushed_to_caoliao',
+                selected: true
+              }
+            : item
+        )
+      );
+      showTempNotice(result.message || `已将 ${cleanName} 推送至草料组织成员库`, 'pre');
+    } catch (err: any) {
+      showTempNotice(err?.message || '推送加入草料成员失败', 'error');
+    } finally {
+      setPushingRecipientIdx(null);
+    }
+  };
+
+  const buildCaoliaoNotifyConfig = (): CaoliaoDispatchNotifyConfig => ({
+    enabled: caoliaoNotifyEnabled,
+    channels: caoliaoChannels,
+    recipients: notifyRecipients.map(r => ({
+      ...r,
+      name: r.name.trim(),
+      phone: (r.phone || '').trim()
+    })),
+    targetTplId: notifyModeInfo?.targetTplId
+  });
+
   const buildOutsourcedMeta = (): OutsourcedDispatchMeta => {
     const safeCost = Number.isFinite(resolvedCostAmount) && resolvedCostAmount > 0 ? resolvedCostAmount : undefined;
     const costFields = {
       hasCost,
       estimatedCost: hasCost ? safeCost : undefined,
       costTriggerStage: hasCost ? ('dispatch' as const) : undefined,
-      autoCreateProjectLedger: hasCost
+      autoCreateProjectLedger: hasCost,
+      caoliaoNotifyConfig: buildCaoliaoNotifyConfig()
     };
     if (dispatchMode !== 'vendor') {
       return {
@@ -674,7 +843,7 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
 
         {/* 正式派工下发成功提示卡片 */}
         {dispatchedSuccessInfo ? (
-          <div className="p-6 flex flex-col items-center justify-center text-center space-y-4 overflow-y-auto animate-in fade-in zoom-in-95">
+          <div className="p-6 flex-1 min-h-0 flex flex-col items-center justify-start sm:justify-center text-center space-y-4 overflow-y-auto overscroll-contain animate-in fade-in zoom-in-95">
             <div className={`w-16 h-16 rounded-full flex items-center justify-center shadow-inner ${
               dispatchedSuccessInfo.dispatchMeta?.dispatchChannel === 'outsourced'
                 ? 'bg-amber-100 text-amber-700'
@@ -762,6 +931,45 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
                 </div>
               )}
 
+              {dispatchedSuccessInfo.dispatchMeta?.caoliaoNotifyConfig?.enabled && (() => {
+                const isLiveReady =
+                  notifyModeInfo?.writebackMode === 'live' &&
+                  /^\d{3,20}$/.test(String(notifyModeInfo?.targetTplId || ''));
+                return (
+                  <div
+                    className={`p-2.5 rounded-lg border space-y-1 ${
+                      isLiveReady
+                        ? 'bg-blue-50/90 border-blue-200 text-blue-950'
+                        : 'bg-amber-50/90 border-amber-200 text-amber-950'
+                    }`}
+                  >
+                    <div className={`font-bold flex items-center gap-1.5 text-xs ${isLiveReady ? 'text-blue-900' : 'text-amber-900'}`}>
+                      <Bell className={`w-3.5 h-3.5 shrink-0 ${isLiveReady ? 'text-blue-600' : 'text-amber-600'}`} />
+                      <span>
+                        {isLiveReady
+                          ? '已实网写回草料派工表单并发送院内提醒（微信端需已在草料表单开启消息提醒）'
+                          : '已推送院内实时提醒（草料侧当前为干跑演练/未绑定派工表单，未发送到手机微信）'}
+                      </span>
+                    </div>
+                    <div className={`text-[11px] flex flex-wrap items-center gap-x-3 gap-y-1 ${isLiveReady ? 'text-blue-800' : 'text-amber-800'}`}>
+                      <span>
+                        协作人员：
+                        {dispatchedSuccessInfo.dispatchMeta.caoliaoNotifyConfig.recipients
+                          .filter(r => r.selected && r.name)
+                          .map(r => `@${r.name}(${r.roleLabel})`)
+                          .join('、') || '默认承接工程师'}
+                      </span>
+                      <span>
+                        通道：
+                        {dispatchedSuccessInfo.dispatchMeta.caoliaoNotifyConfig.channels
+                          .map(ch => NOTIFY_CHANNEL_META[ch]?.shortLabel || ch)
+                          .join(' + ')}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="pt-2 border-t border-slate-200/70 text-2xs text-slate-600">
                 <span className="text-slate-400 font-semibold">正式调度派工指令：</span>
                 <p className="mt-0.5 text-slate-800 bg-white p-2 rounded border border-slate-200">
@@ -831,8 +1039,9 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
             </div>
           </div>
         ) : (
-          /* 主交互区：左侧工单详情 + 内部讨论记录；右侧拟定/指派工程师 + 指令与操作按钮 */
-          <form onSubmit={handleFormalDispatch} className="p-4 flex-1 min-h-0 overflow-y-auto flex flex-col justify-between space-y-3">
+          /* 主交互区：左侧工单详情 + 内部讨论记录；右侧拟定/指派工程师 + 指令；底部操作栏固定置底 */
+          <form onSubmit={handleFormalDispatch} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col space-y-3">
             {/* Inline feedback banner */}
             {inlineNotice && (
               <div
@@ -1611,6 +1820,191 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
               )}
             </div>
 
+            {/* Caoliao WeChat 3-Party Notification Callback Panel */}
+            <div className="rounded-lg border border-blue-200/90 bg-blue-50/40 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={caoliaoNotifyEnabled}
+                    onChange={e => setCaoliaoNotifyEnabled(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-blue-600 rounded cursor-pointer"
+                  />
+                  <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5 text-blue-600" />
+                    派工同步回传草料微信消息（工程师 / 科室主任 / 报修人）
+                  </span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  {isResolvingRecipients && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                      <RefreshCw className="w-3 h-3 animate-spin" />
+                      匹配成员中
+                    </span>
+                  )}
+                  {notifyModeInfo && (
+                    <span
+                      className={`text-[11px] font-medium px-1.5 py-0.5 rounded border ${
+                        notifyModeInfo.writebackMode === 'live'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {notifyModeInfo.writebackMode === 'live'
+                        ? `实网写回 · ${notifyModeInfo.targetFormName}`
+                        : `干跑演练 · ${notifyModeInfo.targetFormName}`}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {caoliaoNotifyEnabled && (
+                <>
+                  {notifyModeInfo &&
+                    (notifyModeInfo.writebackMode !== 'live' ||
+                      !/^\d{3,20}$/.test(String(notifyModeInfo.targetTplId || ''))) && (
+                      <div className="p-2 rounded-md bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <span>
+                            当前处于<strong>{notifyModeInfo.writebackMode === 'live' ? '未绑定派工表单' : '干跑演练模式'}</strong>，仅推送院内消息，不会真正发往草料手机微信。
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBootstrappingForm}
+                          onClick={async () => {
+                            setIsBootstrappingForm(true);
+                            try {
+                              const res = await bootstrapCaoliaoDispatchForm();
+                              setNotifyModeInfo({
+                                targetTplId: res.data.formId,
+                                targetFormName: res.data.formName,
+                                writebackMode: 'live',
+                                apiKeyConfigured: true
+                              });
+                              showTempNotice(res.message, 'pre');
+                            } catch (err: any) {
+                              showTempNotice(err?.message || '初始化草料派工表单失败', 'error');
+                            } finally {
+                              setIsBootstrappingForm(false);
+                            }
+                          }}
+                          className="px-2 py-1 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {isBootstrappingForm ? '正在草料建表...' : '一键创建派工表单并开启实网写回'}
+                        </button>
+                      </div>
+                    )}
+
+                  {/* 3 Caoliao Message Channels */}
+                  <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
+                    <span className="text-[11px] text-slate-500 font-medium mr-0.5">触发草料消息机制：</span>
+                    {(['form_notify', 'approval_request', 'at_collab'] as CaoliaoNotificationChannel[]).map(ch => {
+                      const active = caoliaoChannels.includes(ch);
+                      const meta = NOTIFY_CHANNEL_META[ch];
+                      return (
+                        <button
+                          key={ch}
+                          type="button"
+                          onClick={() => toggleCaoliaoChannel(ch)}
+                          title={meta.description}
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition cursor-pointer flex items-center gap-1 ${
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
+                          }`}
+                        >
+                          {active && <Check className="w-3 h-3" />}
+                          <span>{meta.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* 3-Party Recipient Matrix */}
+                  <div className="space-y-1.5">
+                    {notifyRecipients.map((r, idx) => {
+                      const bindMeta =
+                        WECHAT_BIND_STATUS_META[r.wechatBindStatus || 'pending_push'] ||
+                        WECHAT_BIND_STATUS_META.pending_push;
+                      const canQuickPush =
+                        !r.isCaoliaoMember &&
+                        r.name.trim().length > 0 &&
+                        /^1[3-9]\d{9}$/.test((r.phone || '').replace(/\D/g, ''));
+                      return (
+                        <div
+                          key={`${r.role}-${idx}`}
+                          className="grid grid-cols-12 items-center gap-1.5 bg-white px-2 py-1.5 rounded-md border border-slate-200/90 text-[11px]"
+                        >
+                          <label className="col-span-3 flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer truncate">
+                            <input
+                              type="checkbox"
+                              checked={r.selected}
+                              onChange={e => updateRecipientField(idx, { selected: e.target.checked })}
+                              className="w-3.5 h-3.5 accent-blue-600 rounded cursor-pointer shrink-0"
+                            />
+                            <span className="truncate">{r.roleLabel}</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={r.name}
+                            onChange={e =>
+                              updateRecipientField(idx, {
+                                name: e.target.value,
+                                selected: e.target.value.trim().length > 0 ? true : r.selected
+                              })
+                            }
+                            placeholder={r.role === 'dept_director' ? '填科室主任姓名' : '人员姓名'}
+                            className="col-span-2 px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-800 focus:outline-hidden focus:border-blue-400"
+                          />
+                          <input
+                            type="text"
+                            value={r.phone || ''}
+                            onChange={e => updateRecipientField(idx, { phone: e.target.value })}
+                            placeholder="11位手机号"
+                            className="col-span-3 px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded font-mono text-[11px] text-slate-700 focus:outline-hidden focus:border-blue-400"
+                          />
+                          <div className="col-span-4 flex items-center justify-end gap-1.5 min-w-0">
+                            <span
+                              className={`inline-flex items-center gap-1 truncate ${bindMeta.textClass}`}
+                              title={bindMeta.hint}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${bindMeta.dotClass}`} />
+                              <span className="truncate">{bindMeta.label}</span>
+                            </span>
+                            {canQuickPush && (
+                              <button
+                                type="button"
+                                disabled={pushingRecipientIdx === idx}
+                                onClick={() => handleQuickPushRecipientToCaoliao(idx)}
+                                className="px-1.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded font-semibold inline-flex items-center gap-0.5 shrink-0 cursor-pointer disabled:opacity-50"
+                                title="一键调用草料开放接口将该人员加入组织成员库，使其可接收微信公众号推送"
+                              >
+                                <UploadCloud className="w-3 h-3" />
+                                <span>{pushingRecipientIdx === idx ? '推送中' : '推入草料'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    派工提交后将写入草料表单记录并自动附带
+                    <span className="font-mono text-blue-700 mx-1">
+                      {notifyRecipients
+                        .filter(r => r.selected && r.name.trim())
+                        .map(r => `@${r.name.trim()}`)
+                        .join(' ') || '@承接工程师'}
+                    </span>
+                    协作标记，同步触发草料微信公众号通知及院内实时提醒；可在「草料深度集成 → 成员管理与微信互动」维护成员分组与补发回执。
+                  </p>
+                </>
+              )}
+            </div>
+
             {/* Dispatch Notes */}
                 <div>
                   <label className="block text-2xs font-bold text-slate-700 mb-0.5">
@@ -1632,10 +2026,11 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
                 )}
               </div>
             </div>
+            </div>
 
-            {/* Footer Actions: 明确区分【暂存预派工】与【确认正式下发派工】 */}
-            <div className="pt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 shrink-0">
-              <div className="text-2xs text-slate-500 flex items-center gap-1.5">
+            {/* Footer Actions: 固定底栏，明确区分【暂存预派工】与【确认正式下发派工】 */}
+            <div className="apple-modal-footer flex-wrap gap-2">
+              <div className="text-2xs text-slate-500 flex items-center gap-1.5 min-w-0">
                 <Clock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                 <span>
                   {!canDispatch
@@ -1647,7 +2042,7 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
                     : '建议先「暂存预派工」并在左侧完成内部讨论核实，再正式下发启动SLA计时'}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={onClose}

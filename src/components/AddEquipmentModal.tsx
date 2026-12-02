@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { MedicalEquipment, EquipmentCategory, EquipmentStatus, DepartmentMaster, StaffPersonMaster, LocationRoomMaster, BuildingMaster, CampusMaster, MetrologyCatalogueItem, NmpaCategoryMasterItem, LaminarFilterConfig, LaminarFilterStageKey } from '../types';
 import { CATEGORIES } from '../mockData';
-import { X, Save, Building2, MapPin, Phone, UserCheck, Sparkles, Check, Layers, ShieldCheck, Scale, AlertCircle, Info, Tag, Hash, Wind } from 'lucide-react';
+import { X, Save, Building2, MapPin, Phone, UserCheck, Sparkles, Check, Layers, ShieldCheck, Scale, AlertCircle, Info, Tag, Hash, Wind, QrCode, Printer } from 'lucide-react';
 import { DepartmentSearchSelect, CascadingSpacePicker, StaffSearchSelect, CascadingCategoryPicker } from './StandardMasterDataSelector';
 import { matchEquipmentToMetrologyCatalogue, enrichEquipmentWithMetrologyPolicy, DEFAULT_METROLOGY_CATALOGUE } from '../utils/metrologyCatalogueData';
 import { DEFAULT_NMPA_CATEGORY_MASTER, matchEquipmentToNmpaCategory } from '../utils/nmpaCategoryData';
@@ -21,7 +21,7 @@ interface AddEquipmentModalProps {
   metrologyCatalogue?: MetrologyCatalogueItem[];
   categoryMaster?: NmpaCategoryMasterItem[];
   onClose: () => void;
-  onSubmit: (equipmentData: Partial<MedicalEquipment>) => void;
+  onSubmit: (equipmentData: Partial<MedicalEquipment>, options?: { autoMintAndPrint?: boolean }) => void;
 }
 
 export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
@@ -66,8 +66,10 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
     manager: '崔工',
     status: '正常运行',
     purchasePrice: 100000,
-    location: ''
+    location: '',
+    registrationNo: ''
   });
+  const [formError, setFormError] = useState<string | null>(null);
 
   const activeCatalogue = metrologyCatalogue && metrologyCatalogue.length > 0
     ? metrologyCatalogue
@@ -140,9 +142,9 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
 
       setFormData({
         id: randomId,
-        assetNo: `ZC-2023-${randomId}`,
+        assetNo: `ZC-${new Date().getFullYear()}-${randomId}`,
         assetOwnership: '医院自有',
-        codeId: `COD-${randomId}`,
+        codeId: '',
         internalNo: '',
         usageLocation: '',
         categoryNo: '06',
@@ -153,6 +155,7 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
         level2Category: '血管造影X射线机',
         name: '',
         model: '',
+        registrationNo: '',
         enableDate: new Date().toISOString().split('T')[0].replace(/-/g, '/'),
         productValidity: '10',
         sn: `SN-${Date.now().toString().slice(-6)}`,
@@ -169,6 +172,7 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
         location: ''
       });
     }
+    setFormError(null);
   }, [editingEquipment, isOpen, departments]);
 
   if (!isOpen) return null;
@@ -235,12 +239,12 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitWithOptions = (autoMintAndPrint: boolean) => {
     if (!formData.name?.trim()) {
-      alert('请填写设备名称！');
+      setFormError('请填写设备名称！');
       return;
     }
+    setFormError(null);
 
     if (formData.assetCategoryType === 'non_medical_special') {
       const cfg = formData.laminarFilterConfig || createDefaultLaminarConfig('千级(II级)', formData.usageLocation || formData.name);
@@ -266,7 +270,7 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
         nextMaintenanceDate: earliestDue || formData.nextMaintenanceDate || new Date().toISOString().split('T')[0],
         laminarFilterConfig: cfg
       };
-      onSubmit(nonMedProcessed);
+      onSubmit(nonMedProcessed, { autoMintAndPrint });
       onClose();
       return;
     }
@@ -281,8 +285,13 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
     // 2. 同步强检目录政策动态判定
     processed = enrichEquipmentWithMetrologyPolicy(processed, activeCatalogue);
 
-    onSubmit(processed);
+    onSubmit(processed, { autoMintAndPrint });
     onClose();
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitWithOptions(false);
   };
 
   // 匹配当前选中科室相关的人员名册
@@ -330,31 +339,21 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
               <h3 className="font-bold text-slate-800 text-xs uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
                 <span>1. 设备基本资产规格</span>
               </h3>
-              <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => handleToggleAssetCategoryType('medical')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition ${
-                    !isNonMedicalSpecial
-                      ? 'bg-white text-indigo-700 shadow-2xs border border-slate-200'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  常规医疗器械
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleToggleAssetCategoryType('non_medical_special')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold flex items-center gap-1 transition ${
-                    isNonMedicalSpecial
-                      ? 'bg-cyan-700 text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Wind className="w-3 h-3" />
-                  非医特殊设备 (层流净化等)
-                </button>
-              </div>
+              {editingEquipment && isNonMedicalSpecial && (
+                <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAssetCategoryType('medical')}
+                    className="px-2.5 py-1 rounded text-[11px] font-semibold transition text-slate-600 hover:text-slate-900"
+                  >
+                    转为医疗器械
+                  </button>
+                  <span className="px-2.5 py-1 rounded text-[11px] font-semibold flex items-center gap-1 bg-cyan-700 text-white shadow-2xs">
+                    <Wind className="w-3 h-3" />
+                    非医设备档案
+                  </span>
+                </div>
+              )}
             </div>
             
             {/* 资产编号、资产归属、code_id、课内编号 */}
@@ -393,13 +392,13 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
 
               <div>
                 <label className="block font-bold text-slate-800 text-xs mb-1">
-                  code_id <span className="text-slate-400 font-normal">(溯源码)</span>
+                  code_id <span className="text-slate-400 font-normal">(草料活码ID)</span>
                 </label>
                 <input
                   type="text"
                   value={formData.codeId || ''}
                   onChange={(e) => setFormData({ ...formData, codeId: e.target.value })}
-                  placeholder="例：COD-10086"
+                  placeholder="留空可保存后自动草料生码"
                   className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-md font-mono text-xs focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -652,7 +651,7 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
               </>
             )}
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div>
                 <label className="block font-medium text-slate-700 mb-1">生产制造厂商</label>
                 <input
@@ -661,6 +660,19 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
                   onChange={(e) => setFormData({ ...formData, manufacturer: e.target.value })}
                   placeholder="例：深圳迈瑞 / GE医疗"
                   className="w-full px-3 py-1.5 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  医疗器械注册证编号 <span className="text-slate-400 font-normal">(标牌印制)</span>
+                </label>
+                <input
+                  type="text"
+                  value={formData.registrationNo || ''}
+                  onChange={(e) => setFormData({ ...formData, registrationNo: e.target.value })}
+                  placeholder="例：国械注准20223070123"
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-md font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
@@ -890,22 +902,49 @@ export const AddEquipmentModal: React.FC<AddEquipmentModalProps> = ({
             </div>
           </div>
 
+          {formError && (
+            <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
+
           {/* Footer actions */}
-          <div className="pt-4 border-t border-slate-200 flex justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 font-medium transition cursor-pointer"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              <span>保存设备档案</span>
-            </button>
+          <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+              <QrCode className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>
+                {editingEquipment
+                  ? '保存后如需补打标牌，可在台账列表点击「打印标签」'
+                  : '点击「保存并生成草料码 · 打印贴码」可一步完成建档、云端生码与标牌打印'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 font-medium transition cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 bg-slate-800 text-white rounded-md hover:bg-slate-900 font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>{editingEquipment ? '保存设备档案' : '仅保存档案'}</span>
+              </button>
+              {!editingEquipment && (
+                <button
+                  type="button"
+                  onClick={() => submitWithOptions(true)}
+                  className="px-5 py-2 bg-emerald-600 text-white rounded-md hover:bg-emerald-700 font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>保存并生成草料码 · 打印贴码</span>
+                </button>
+              )}
+            </div>
           </div>
         </form>
       </div>

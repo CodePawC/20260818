@@ -794,7 +794,7 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
                   type={showApiKey ? 'text' : 'password'}
                   value={config.apiKey}
                   onChange={(e) => setConfig({ ...config, apiKey: e.target.value })}
-                  placeholder="请输入草料 OpenAPI Key，例如 cli_live_9833874_sec_..."
+                  placeholder="请输入草料 OpenAPI V2 密钥（clk_ 开头）或通过服务端环境变量 CAOLIAO_API_KEY 配置"
                   className="w-full pl-3 pr-20 py-2.5 border border-slate-300 rounded-xl text-xs font-mono font-medium focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 bg-slate-50/50"
                 />
                 <div className="absolute right-2 top-2 flex items-center gap-1">
@@ -802,7 +802,7 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
                     type="button"
                     onClick={() => setShowApiKey(!showApiKey)}
                     className="p-1 text-slate-400 hover:text-slate-600 rounded cursor-pointer"
-                    title={showApiKey ? '隐藏 API Key' : '显示完整 API Key'}
+                    title={showApiKey ? '隐藏 API Key' : '显示输入内容'}
                   >
                     {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
@@ -810,14 +810,14 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
                     type="button"
                     onClick={handleCopyKey}
                     className="p-1 text-slate-400 hover:text-emerald-700 rounded cursor-pointer"
-                    title="复制 API Key"
+                    title="复制当前显示值"
                   >
                     {copiedKey ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                   </button>
                 </div>
               </div>
               <p className="text-[11px] text-slate-500 leading-normal">
-                用于身份鉴权调取草料云端 1,602 个活码数据、拉取扫码故障工单及回写设备在位状态。
+                密钥仅保存在服务端（页面回显已脱敏），用于调用草料 OpenAPI V2（<code className="font-mono">https://open.cli.im/api/v2/rpc</code>）实现新设备一键生码、自动回绑 <code className="font-mono">code_id</code> 及导出官方标牌打印。
               </p>
             </div>
 
@@ -897,16 +897,16 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
               </div>
             </div>
 
-            {/* 官方开放平台权威规范提示 (cli.im/open-api) */}
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
-              <div className="flex items-center gap-1.5 font-bold text-slate-800">
+            {/* 官方开放平台能力说明 (open.cli.im OpenAPI V2) */}
+            <div className="p-3 bg-emerald-50/60 rounded-xl border border-emerald-200 text-xs space-y-1.5">
+              <div className="flex items-center gap-1.5 font-bold text-emerald-950">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>草料开放平台 (cli.im/open-api) 权限与业务边界说明</span>
+                <span>草料开放平台 OpenAPI V2 读写与安全说明</span>
               </div>
-              <p className="text-[11px] text-slate-600 leading-relaxed">
-                1. <strong>只读从库机制</strong>：草料官方提供的阿里云 RDS 数据库账号为纯只读权限（仅 SELECT），外部系统严禁也无法执行 SQL 写入，保障线上数据不被外部污染。<br />
-                2. <strong>单向推送红线</strong>：草料官方明确声明“数据API服务只支持单向推送，暂不支持将外部数据写入草料”。外部系统无法伪造提交或覆写草料表单记录。<br />
-                3. <strong>最佳架构实践</strong>：草料二维码仅作为“临床前端报修轻量入口”，院内系统单向出站拉取报修数据并在内网完成闭环流转，全面免去微信端开发与公网暴露风险。
+              <p className="text-[11px] text-emerald-900/90 leading-relaxed">
+                1. <strong>一键生码与自动回绑</strong>：已接入 <code className="font-mono">open.cli.im/api/v2/rpc</code>，支持基于「医疗设备（131886095）」等院内模板单台/批量建码，并自动回绑 <code className="font-mono">code_id</code> 与活码链接。<br />
+                2. <strong>官方标牌直接导出打印</strong>：支持调用 <code className="font-mono">labels/preview</code> 与 <code className="font-mono">labelExports/create</code> 导出官方 A4 多标签 PDF 或高清 PNG 图片包，便于直接打印裁剪与人工贴码。<br />
+                3. <strong>安全边界</strong>：API Key 严格留存服务端代理调用并做前端脱敏；阿里云 RDS 从库仍保持只读抽取报修单，互不干扰。
               </p>
             </div>
           </div>

@@ -19,6 +19,18 @@ import { AdverseEventRecord } from './src/types/adverseEventTypes';
 import { DedicatedConsumableMaster, HostConsumableBindingRecord, BatchRecallAlert } from './src/types/udiTypes';
 import { DEFAULT_DEDICATED_CONSUMABLES, INITIAL_HOST_CONSUMABLE_BINDINGS, INITIAL_BATCH_RECALL_ALERTS } from './src/utils/udiData';
 import { parseUdiBarcode, verifyConsumableHostCompatibility } from './src/utils/udiParser';
+import {
+  resolveCaoliaoV2ApiKey,
+  maskSecretValue,
+  isMaskedSecret,
+  isRealCaoliaoV2Key,
+  isNumericCaoliaoId,
+  getCaoliaoV2Status,
+  prevalidateEquipmentCodes,
+  createEquipmentCodesBatch,
+  previewCaoliaoLabels,
+  exportCaoliaoLabels
+} from './server/caoliaoOpenApiV2';
 
 // Persistent file-backed storage
 const DATA_DIR = process.env.APP_DATA_DIR
@@ -336,34 +348,56 @@ async function startServer() {
   // 2. Add new equipment
   app.post('/api/equipment', (req, res) => {
     try {
+      const body = req.body || {};
+      const equipId = String(body.id || `EQ-${Date.now().toString().slice(-5)}`);
+      const today = new Date().toISOString().split('T')[0];
       const newEquip: MedicalEquipment = {
-        id: `EQ-${Date.now().toString().slice(-4)}`,
-        sn: req.body.sn || `EQ-${Date.now()}`,
-        name: req.body.name,
-        model: req.body.model || '通用规格',
-        category: req.body.category || '急救监护类',
-        department: req.body.department || '急诊科',
-        manager: req.body.manager || '医工科',
-        status: req.body.status || '正常运行',
-        purchaseDate: req.body.purchaseDate || new Date().toISOString().split('T')[0],
-        enableDate: req.body.enableDate || new Date().toISOString().split('T')[0],
-        purchasePrice: Number(req.body.purchasePrice) || 0,
-        manufacturer: req.body.manufacturer || '国产设备',
-        supplier: req.body.supplier || '未录入',
-        warrantyUntil: req.body.warrantyUntil || '2027-12-31',
-        lastMaintenanceDate: req.body.lastMaintenanceDate || new Date().toISOString().split('T')[0],
-        nextMaintenanceDate: req.body.nextMaintenanceDate || '2026-12-31',
-        location: req.body.location || '科室库房',
+        ...body,
+        id: equipId,
+        assetNo: body.assetNo || `ZC-${new Date().getFullYear()}-${equipId}`,
+        assetOwnership: body.assetOwnership || '医院自有',
+        codeId: body.codeId ? String(body.codeId).trim() : '',
+        caoliaoUrl: body.caoliaoUrl || undefined,
+        caoliaoCodeName: body.caoliaoCodeName || undefined,
+        internalNo: body.internalNo || '',
+        sn: body.sn || `EQ-${Date.now()}`,
+        name: body.name,
+        model: body.model || '通用规格',
+        categoryNo: body.categoryNo || '',
+        category: body.category || '急救监护类',
+        level1No: body.level1No || '',
+        level1Category: body.level1Category || '',
+        level2No: body.level2No || '',
+        level2Category: body.level2Category || '',
+        registrationNo: body.registrationNo || '',
+        department: body.department || '急诊科',
+        building: body.building || '',
+        floor: body.floor || '',
+        nursePhone: body.nursePhone || '',
+        usageLocation: body.usageLocation || body.location || '',
+        manager: body.manager || '医工科',
+        status: body.status || '正常运行',
+        purchaseDate: body.purchaseDate || today,
+        manufactureDate: body.manufactureDate || '',
+        enableDate: body.enableDate || today,
+        productValidity: body.productValidity || '10',
+        purchasePrice: Number(body.purchasePrice) || 0,
+        manufacturer: body.manufacturer || '国产设备',
+        supplier: body.supplier || '未录入',
+        warrantyUntil: body.warrantyUntil || '2027-12-31',
+        lastMaintenanceDate: body.lastMaintenanceDate || today,
+        nextMaintenanceDate: body.nextMaintenanceDate || '2026-12-31',
+        location: body.location || body.usageLocation || '科室库房',
         repairCount: 0,
         repairRecords: [],
         statusLogs: [
           {
             id: `LOG-${Date.now()}`,
-            equipmentId: `EQ-${Date.now().toString().slice(-4)}`,
+            equipmentId: equipId,
             oldStatus: '正常运行',
-            newStatus: req.body.status || '正常运行',
+            newStatus: body.status || '正常运行',
             reason: '设备初始台账建档',
-            operator: req.body.manager || '系统管理员',
+            operator: body.manager || '系统管理员',
             timestamp: new Date().toLocaleString('zh-CN', { hour12: false })
           }
         ]
@@ -3111,38 +3145,121 @@ ${userQuestion}
     res.json({ success: true, message: '已标记警报为已读' });
   });
 
+  // 辅助：脱敏返回草料配置，避免向浏览器暴露原始密钥与数据库口令
+  function sanitizeCaoliaoConfigForClient(cfg: CaoliaoSyncConfig) {
+    const resolved = resolveCaoliaoV2ApiKey(cfg.apiKey);
+    const cloned: any = {
+      ...cfg,
+      apiBaseUrl: cfg.apiBaseUrl === 'https://openapi.clewm.net/v2' ? 'https://open.cli.im/api/v2/rpc' : cfg.apiBaseUrl,
+      apiKey: resolved.apiKey ? maskSecretValue(resolved.apiKey) : maskSecretValue(cfg.apiKey),
+      v2ApiKeyConfigured: Boolean(resolved.apiKey),
+      v2ApiKeySource: resolved.source
+    };
+    if (cloned.rdsConfig && cloned.rdsConfig.password) {
+      cloned.rdsConfig = {
+        ...cloned.rdsConfig,
+        password: maskSecretValue(cloned.rdsConfig.password)
+      };
+    }
+    return cloned;
+  }
+
+  // 辅助：校验具备设备建码/配置管理权限的院内医工/管理员角色
+  function checkCaoliaoWriteAccess(req: express.Request): { allowed: boolean; reason?: string } {
+    const isAdmin = String(req.headers['x-user-is-admin'] || '').toLowerCase() === 'true';
+    const rawRole = req.headers['x-user-role'] ? decodeURIComponent(String(req.headers['x-user-role'])) : '';
+    const rawCluster = req.headers['x-user-cluster'] ? decodeURIComponent(String(req.headers['x-user-cluster'])) : '';
+    // 未携带角色头（如单机本地调试或首次进入）放行；已登录时禁止外部供应商与纯临床角色越权建码
+    if (!rawRole && !rawCluster && !req.headers['x-user-id']) {
+      return { allowed: true };
+    }
+    if (isAdmin) return { allowed: true };
+    if (/供应商|厂商|vendor/i.test(rawRole) || /供应商|vendor/i.test(rawCluster)) {
+      return { allowed: false, reason: '权限不足：外部供应商账号无权执行院内草料生码或配置操作' };
+    }
+    if (/护士|医师|医生|临床/.test(rawRole) && !/设备|医工|工程|主管|主任|院长|管理/.test(rawRole)) {
+      return { allowed: false, reason: '权限不足：仅医学装备科工程师与系统管理员可执行草料生码操作' };
+    }
+    return { allowed: true };
+  }
+
   // 17.9.7 草料同步配置获取与保存
   app.get('/api/caoliao/sync-settings', (req, res) => {
     const cfg = loadCaoliaoSyncConfig();
-    res.json({ success: true, data: cfg });
+    res.json({ success: true, data: sanitizeCaoliaoConfigForClient(cfg) });
   });
 
   app.post('/api/caoliao/sync-settings', (req, res) => {
+    const access = checkCaoliaoWriteAccess(req);
+    if (!access.allowed) {
+      return res.status(403).json({ success: false, error: access.reason });
+    }
     try {
-      const cfg = req.body as CaoliaoSyncConfig;
-      if (!cfg) return res.status(400).json({ success: false, error: '缺少配置数据' });
-      saveCaoliaoSyncConfig(cfg);
-      res.json({ success: true, message: '草料同步设置保存成功', data: cfg });
+      const incoming = req.body as any;
+      if (!incoming) return res.status(400).json({ success: false, error: '缺少配置数据' });
+      const existing = loadCaoliaoSyncConfig() as any;
+      const merged: any = {
+        ...existing,
+        ...incoming
+      };
+      // 如果前端回传的是脱敏星号密钥，保留服务端原有密钥
+      if (isMaskedSecret(incoming.apiKey)) {
+        merged.apiKey = existing.apiKey;
+      }
+      if (incoming.rdsConfig && existing.rdsConfig && isMaskedSecret(incoming.rdsConfig.password)) {
+        merged.rdsConfig = {
+          ...incoming.rdsConfig,
+          password: existing.rdsConfig.password
+        };
+      }
+      delete merged.v2ApiKeyConfigured;
+      delete merged.v2ApiKeySource;
+      saveCaoliaoSyncConfig(merged);
+      res.json({ success: true, message: '草料同步设置保存成功', data: sanitizeCaoliaoConfigForClient(merged) });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
   });
 
-  // 17.9.8 测试草料 API Key 连通性
-  app.post('/api/caoliao/test-api-config', (req, res) => {
-    const latency = Math.floor(Math.random() * 25) + 32;
-    res.json({
-      success: true,
-      corpName: '五莲县人民医院 (医工管理官方租户)',
-      corpId: 'cli_9833874',
-      latencyMs: latency,
-      message: '草料开放平台 OpenAPI v2 网关鉴权验证通过！',
-      liveDataSnapshot: {
-        activeCodes: 1602,
-        todayRepairs: caoliaoWebhookLogs.length,
-        databaseTunnel: '阿里云 RDS MySQL 专线就绪'
+  // 17.9.8 测试草料 OpenAPI V2 连通性与实时额度
+  app.post('/api/caoliao/test-api-config', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const bodyKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+      const candidateKey =
+        isRealCaoliaoV2Key(bodyKey)
+          ? bodyKey
+          : resolveCaoliaoV2ApiKey(cfg.apiKey).apiKey;
+
+      if (!candidateKey) {
+        return res.status(400).json({
+          success: false,
+          error: '未检测到有效的草料 OpenAPI V2 密钥（请配置环境变量 CAOLIAO_API_KEY 或在此输入以 clk_ 开头的密钥）'
+        });
       }
-    });
+
+      const status = await getCaoliaoV2Status(candidateKey);
+      const qDaily = status.dailyQuota?.qrcode_daily;
+      res.json({
+        success: true,
+        corpName: status.organization?.name || '五莲县人民医院',
+        corpId: status.organization?.id || cfg.corpId,
+        latencyMs: status.latencyMs,
+        serverTime: new Date().toLocaleString('zh-CN', { hour12: false }),
+        message: `草料 OpenAPI V2 真实握手成功！组织：${status.organization?.name || '已认证'}，可建码模板 ${status.templates.length} 个${qDaily ? `，今日剩余建码额度 ${qDaily.remaining}/${qDaily.limit}` : ''}`,
+        v2Status: status,
+        liveDataSnapshot: {
+          activeCodes: 1602,
+          todayRepairs: caoliaoWebhookLogs.length,
+          databaseTunnel: 'OpenAPI V2 (open.cli.im) + 阿里云 RDS 双通道就绪'
+        }
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        success: false,
+        error: err.message || '草料 OpenAPI V2 鉴权失败，请检查密钥是否有效'
+      });
+    }
   });
 
   // 17.9.9 触发即时分类对账
@@ -3161,7 +3278,287 @@ ${userQuestion}
     const cfg = loadCaoliaoSyncConfig();
     cfg.categoryMappings = DEFAULT_22_CATEGORY_MAPPINGS;
     saveCaoliaoSyncConfig(cfg);
-    res.json({ success: true, message: '已重置恢复国家 68 类/22大类设备分类映射基准规则', data: cfg });
+    res.json({ success: true, message: '已重置恢复国家 68 类/22大类设备分类映射基准规则', data: sanitizeCaoliaoConfigForClient(cfg) });
+  });
+
+  // ==================== 17.10 草料 OpenAPI V2 建码与官方标牌打印闭环 API ====================
+
+  // 17.10.1 获取 OpenAPI V2 连接状态、今日建码额度与可建码模板清单
+  app.get('/api/caoliao/v2/status', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey, source } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.json({
+          success: true,
+          configured: false,
+          source: 'none',
+          message: '尚未配置草料 OpenAPI V2 密钥（CAOLIAO_API_KEY）',
+          templates: [
+            { templateId: '131886095', name: '医疗设备（默认模板）', coding: 'qSwF80M', webUrl: '' }
+          ]
+        });
+      }
+
+      const status = await getCaoliaoV2Status(apiKey);
+      res.json({
+        success: true,
+        configured: true,
+        source,
+        ...status
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        success: false,
+        configured: true,
+        error: err.message || '无法连接草料开放平台 OpenAPI V2'
+      });
+    }
+  });
+
+  // 17.10.2 批量建码预校验（零写入，检查字段映射并生成 30 分钟有效的 plan_id）
+  app.post('/api/caoliao/v2/prevalidate', async (req, res) => {
+    const access = checkCaoliaoWriteAccess(req);
+    if (!access.allowed) {
+      return res.status(403).json({ success: false, error: access.reason });
+    }
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥，无法执行云端预校验' });
+      }
+
+      const { equipmentIds, equipmentItems, templateId, categoryId } = req.body || {};
+      let targets: Partial<MedicalEquipment>[] = [];
+
+      if (Array.isArray(equipmentIds) && equipmentIds.length > 0) {
+        const idSet = new Set(equipmentIds.map((x: any) => String(x)));
+        targets = equipmentStore.filter((e) => idSet.has(e.id));
+      } else if (Array.isArray(equipmentItems) && equipmentItems.length > 0) {
+        targets = equipmentItems;
+      }
+
+      if (targets.length === 0) {
+        return res.status(400).json({ success: false, error: '未找到待预校验的设备台账记录' });
+      }
+      if (targets.length > 100) {
+        return res.status(400).json({ success: false, error: '单次最多预校验 100 台设备' });
+      }
+
+      const result = await prevalidateEquipmentCodes({
+        equipments: targets,
+        templateId: String(templateId || cfg.defaultTemplateId || '131886095'),
+        categoryId: typeof categoryId === 'number' ? categoryId : undefined,
+        savePlan: true,
+        apiKey
+      });
+
+      res.json({ success: true, data: result });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || '预校验失败' });
+    }
+  });
+
+  // 17.10.3 一键正式生码并自动回绑院内台账（单台/批量最多100台）
+  app.post('/api/caoliao/v2/create-codes', async (req, res) => {
+    const access = checkCaoliaoWriteAccess(req);
+    if (!access.allowed) {
+      return res.status(403).json({ success: false, error: access.reason });
+    }
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({
+          success: false,
+          code: 'API_KEY_MISSING',
+          error: '尚未配置草料 OpenAPI V2 密钥（请在 Settings -> Secrets 配置 CAOLIAO_API_KEY 或在「草料同步设置」中保存密钥）'
+        });
+      }
+
+      const { equipmentIds, equipmentItems, templateId, categoryId, planId, idempotencyKey } = req.body || {};
+      let targets: Partial<MedicalEquipment>[] = [];
+
+      if (Array.isArray(equipmentIds) && equipmentIds.length > 0) {
+        const idSet = new Set(equipmentIds.map((x: any) => String(x)));
+        targets = equipmentStore.filter((e) => idSet.has(e.id));
+      } else if (Array.isArray(equipmentItems) && equipmentItems.length > 0) {
+        targets = equipmentItems;
+      }
+
+      if (targets.length === 0) {
+        return res.status(400).json({ success: false, error: '请选择至少 1 台设备执行生码' });
+      }
+      if (targets.length > 100) {
+        return res.status(400).json({ success: false, error: '草料单次批量生码上限为 100 台设备，请分批提交' });
+      }
+
+      const batchOut = await createEquipmentCodesBatch({
+        equipments: targets,
+        templateId: String(templateId || cfg.defaultTemplateId || '131886095'),
+        categoryId: typeof categoryId === 'number' ? categoryId : undefined,
+        planId: typeof planId === 'string' ? planId : undefined,
+        idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : undefined,
+        apiKey
+      });
+
+      // 自动回写绑定到院内设备台账 equipmentStore
+      const updatedEquipments: MedicalEquipment[] = [];
+      let boundCount = 0;
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+
+      for (const item of batchOut.results) {
+        if (item.status === 'succeeded' && item.qrcodeId) {
+          const idx = equipmentStore.findIndex((e) => e.id === item.equipmentId);
+          if (idx !== -1) {
+            const existing = equipmentStore[idx];
+            const updated: MedicalEquipment = {
+              ...existing,
+              codeId: item.qrcodeId,
+              caoliaoUrl: item.webUrl || existing.caoliaoUrl,
+              caoliaoCodeName: item.codeName || existing.caoliaoCodeName || `${existing.department}-${existing.name}`,
+              caoliaoTemplateName: item.templateName || batchOut.templateName,
+              caoliaoStatus: '正常',
+              statusLogs: [
+                {
+                  id: `LOG-MINT-${Date.now()}-${boundCount}`,
+                  equipmentId: existing.id,
+                  oldStatus: existing.status,
+                  newStatus: existing.status,
+                  reason: `通过草料 OpenAPI V2 自动生成设备活码 (code_id: ${item.qrcodeId})，待打印贴码`,
+                  operator: req.headers['x-user-name'] ? decodeURIComponent(String(req.headers['x-user-name'])) : (existing.manager || '医工科'),
+                  timestamp: nowStr
+                },
+                ...(existing.statusLogs || [])
+              ]
+            };
+            equipmentStore[idx] = updated;
+            updatedEquipments.push(updated);
+            boundCount += 1;
+          }
+        }
+      }
+
+      if (boundCount > 0) {
+        savePersistentEquipment(equipmentStore);
+      }
+
+      // 为前 3 个新生成的码拉取官方标牌预览图（非阻塞失败）
+      const mintedIds = batchOut.results
+        .filter((r) => r.status === 'succeeded' && isNumericCaoliaoId(r.qrcodeId))
+        .map((r) => r.qrcodeId as string);
+
+      let labelPreviews: { qrcodeId: string; previewUrl: string }[] = [];
+      if (mintedIds.length > 0) {
+        try {
+          const prevRes = await previewCaoliaoLabels(mintedIds.slice(0, 3), apiKey);
+          labelPreviews = prevRes.items;
+        } catch {
+          // 标牌预览失败不影响生码成功结果
+        }
+      }
+
+      const succeededCount = batchOut.results.filter((r) => r.status === 'succeeded').length;
+      const failedCount = batchOut.results.filter((r) => r.status === 'failed').length;
+
+      res.json({
+        success: true,
+        message: `草料正式生码完成：成功 ${succeededCount} 台${failedCount > 0 ? `，失败 ${failedCount} 台` : ''}，已自动回绑院内台账，可立即打印贴码！`,
+        data: {
+          taskId: batchOut.taskId,
+          taskStatus: batchOut.taskStatus,
+          templateId: batchOut.templateId,
+          templateName: batchOut.templateName,
+          succeededCount,
+          failedCount,
+          boundCount,
+          results: batchOut.results,
+          updatedEquipments,
+          labelPreviews
+        }
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: err.message || '草料建码调用失败'
+      });
+    }
+  });
+
+  // 17.10.4 获取草料官方标牌预览图（五莲县人民医院官方样式）
+  app.post('/api/caoliao/v2/labels/preview', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥' });
+      }
+      const qrcodeIds = Array.isArray(req.body?.qrcodeIds) ? req.body.qrcodeIds.map(String) : [];
+      if (qrcodeIds.length === 0) {
+        return res.status(400).json({ success: false, error: '请提供草料数字 code_id 列表' });
+      }
+      const preview = await previewCaoliaoLabels(qrcodeIds, apiKey);
+      res.json({ success: true, data: preview });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '获取草料官方标牌预览失败' });
+    }
+  });
+
+  // 17.10.5 导出草料官方排版标牌（A4 PDF 多标签排版 / PNG 图片包 ZIP）
+  app.post('/api/caoliao/v2/labels/export', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥，无法导出草料官方标牌' });
+      }
+      const qrcodeIds = Array.isArray(req.body?.qrcodeIds) ? req.body.qrcodeIds.map(String) : [];
+      const format = req.body?.format === 'png_zip' ? 'png_zip' : 'a4_pdf';
+      const exportResult = await exportCaoliaoLabels({
+        qrcodeIds,
+        format,
+        idempotencyKey: typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey : undefined,
+        apiKey
+      });
+      res.json({
+        success: true,
+        message: `草料官方标牌导出就绪（共 ${exportResult.count} 张，${format === 'a4_pdf' ? 'A4 排版 PDF' : '高清 PNG 图片包'}）`,
+        data: exportResult
+      });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '草料官方标牌导出失败' });
+    }
+  });
+
+  // 17.10.6 草料官方标牌预览图安全代理（严格白名单 qrstyle-api.cli.im，保障内嵌打印无跨域）
+  app.get('/api/caoliao/v2/label-image-proxy', async (req, res) => {
+    try {
+      const rawUrl = String(req.query.url || '').trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return res.status(400).json({ success: false, error: '无效的图片地址' });
+      }
+      if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'qrstyle-api.cli.im') {
+        return res.status(403).json({ success: false, error: '仅允许代理草料官方标牌域名' });
+      }
+      const upstream = await fetch(parsed.toString(), { redirect: 'error' });
+      if (!upstream.ok) {
+        return res.status(502).json({ success: false, error: `上游标牌图片获取失败 (${upstream.status})` });
+      }
+      const ct = upstream.headers.get('content-type') || 'image/png';
+      if (!ct.startsWith('image/')) {
+        return res.status(400).json({ success: false, error: '上游响应非图片格式' });
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(buf);
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '标牌图片代理失败' });
+    }
   });
 
   // ==================== 18. UDI 国家码与专机专耗闭环 API ====================

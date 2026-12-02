@@ -7,7 +7,7 @@ import mysql from 'mysql2/promise';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import { INITIAL_EQUIPMENT } from './src/mockData';
-import { MedicalEquipment, RepairRecord, StatusLog, EquipmentStatus, MetrologyCatalogueItem, NmpaCategoryMasterItem, StaffPersonMaster, CaoliaoCategoryMappingRule, CaoliaoSyncConfig, LaminarFilterStageKey, LaminarTopologyRoom, LaminarUnitRole } from './src/types';
+import { MedicalEquipment, RepairRecord, StatusLog, EquipmentStatus, MetrologyCatalogueItem, NmpaCategoryMasterItem, StaffPersonMaster, CaoliaoCategoryMappingRule, CaoliaoSyncConfig, LaminarFilterStageKey, LaminarTopologyRoom, LaminarUnitRole, TerminalAssetRecord, TerminalDeviceType, TerminalStatus, TerminalActiveLoan, TerminalCirculationLog } from './src/types';
 import { enrichEquipmentWithMasterData, DEFAULT_STAFF } from './src/utils/masterData';
 import { batchAssignPureNumericInternalNos } from './src/utils/internalNoGenerator';
 import { DEFAULT_METROLOGY_CATALOGUE, reclassifyEquipmentListByPolicy, matchEquipmentToMetrologyCatalogue } from './src/utils/metrologyCatalogueData';
@@ -46,6 +46,62 @@ import { BiddingProject } from './src/types/vendorCollaborationTypes';
 import { INITIAL_APPROVAL_APPLICATIONS } from './src/utils/approvalMockData';
 import { extractChineseEInvoiceFromPdfBuffer } from './src/utils/chineseEInvoicePdfParser';
 import { INITIAL_BIDDING_PROJECTS } from './src/utils/vendorBiddingAndDocsData';
+import {
+  resolveCaoliaoV2ApiKey,
+  maskSecretValue,
+  isMaskedSecret,
+  isRealCaoliaoV2Key,
+  isNumericCaoliaoId,
+  getCaoliaoV2Status,
+  getTemplateSchemaCached,
+  prevalidateEquipmentCodes,
+  createEquipmentCodesBatch,
+  previewCaoliaoLabels,
+  exportCaoliaoLabels,
+  listCaoliaoCreateTargets,
+  listCaoliaoTemplateSubcodes,
+  getCaoliaoSubcodeDetail,
+  TERMINAL_CAOLIAO_TEMPLATE_ID,
+  TERMINAL_CAOLIAO_TEMPLATE_NAME,
+  inferTerminalDeviceType,
+  inferTerminalManufacturer,
+  prevalidateTerminalCodes,
+  createTerminalCodesBatch,
+  fetchAllCaoliaoTerminals,
+  updateCaoliaoTerminalSubcode,
+  pushMembersToCaoliaoV1,
+  listCaoliaoFormsV2,
+  getCaoliaoFormTemplateV2,
+  createCaoliaoDispatchFormV2,
+  fetchCaoliaoFormRecordsV2,
+  DISPATCH_NOTIFY_FORM_FIELDS
+} from './server/caoliaoOpenApiV2';
+import {
+  CaoliaoWritebackStore,
+  mergeWritebackPolicy,
+  mergeScenarioRoutes,
+  buildOpenApiCapabilitySnapshot,
+  buildApprovalWritebackInput,
+  buildWorkOrderWritebackInput
+} from './server/caoliaoWritebackEngine';
+import {
+  CaoliaoMemberStore,
+  CHANNEL_LABEL_MAP,
+  formatAtMentionLine,
+  isValidMainlandMobile,
+  normalizeMobilePhone
+} from './server/caoliaoMemberStore';
+import type {
+  CaoliaoDispatchNotifyConfig,
+  CaoliaoDispatchNotifyLog,
+  CaoliaoDispatchNotifyRecipient,
+  CaoliaoNotificationChannel
+} from './src/types/caoliaoMemberTypes';
+import type {
+  CaoliaoWritebackScenario,
+  CaoliaoWritebackMode,
+  CaoliaoWritebackStatus
+} from './src/types/caoliaoBidirectionalTypes';
 import {
   buildProjectRecordFromWorkOrder,
   evaluateProjectAuditCompliance,
@@ -192,6 +248,264 @@ function savePersistentNotices(data: HospitalNotice[]) {
 }
 
 let noticesStore: HospitalNotice[] = loadPersistentNotices();
+
+// ==================== 实时工程师派工与消息推送 (SSE Server-Sent Events) ====================
+const notificationSseClients = new Set<express.Response>();
+
+function normalizeServerPersonName(name?: string | null): string {
+  if (!name) return '';
+  return String(name)
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function broadcastSseEvent(eventName: string, payload: any) {
+  const dataStr = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const client of Array.from(notificationSseClients)) {
+    try {
+      client.write(dataStr);
+    } catch {
+      notificationSseClients.delete(client);
+    }
+  }
+}
+
+function doesDispatchNoticeTargetUser(
+  notice: HospitalNotice,
+  userId?: string,
+  userName?: string
+): boolean {
+  if (notice.targetScope !== 'specific_user') return false;
+  const ids = (notice.targetUserIds || []).map(v => String(v || '').trim()).filter(Boolean);
+  const names = (notice.targetUserNames || []).map(v => normalizeServerPersonName(v)).filter(Boolean);
+  if (userId && ids.includes(String(userId).trim())) return true;
+  const norm = normalizeServerPersonName(userName);
+  if (norm && names.includes(norm)) return true;
+  return false;
+}
+
+function hasUserReadServerNotice(
+  notice: HospitalNotice,
+  userId?: string,
+  userName?: string
+): boolean {
+  const norm = normalizeServerPersonName(userName);
+  return (notice.readReceipts || []).some(
+    r =>
+      (userId && r.userId === userId) ||
+      (norm && normalizeServerPersonName(r.userName) === norm)
+  );
+}
+
+function createAndBroadcastEngineerDispatchNotice(
+  workOrder: any,
+  options: {
+    isPreDispatch?: boolean;
+    engineerId?: string;
+    engineerName?: string;
+    dispatcherName?: string;
+    notes?: string;
+    isOutsourced?: boolean;
+    externalPartner?: string;
+  }
+): HospitalNotice | null {
+  const cleanEngName = String(options.engineerName || '').trim();
+  if (!cleanEngName) return null;
+
+  const isPre = Boolean(options.isPreDispatch);
+  const normEng = normalizeServerPersonName(cleanEngName);
+
+  // 关联匹配主数据员工 ID 与工号，确保无论以哪种账号维度登录都能精准匹配
+  const targetUserIds = new Set<string>();
+  if (options.engineerId) targetUserIds.add(String(options.engineerId).trim());
+  if (typeof staffStore !== 'undefined' && Array.isArray(staffStore)) {
+    for (const person of staffStore) {
+      if (normalizeServerPersonName(person.name) === normEng) {
+        if (person.id) targetUserIds.add(String(person.id).trim());
+        if (person.employeeNo) targetUserIds.add(String(person.employeeNo).trim());
+      }
+    }
+  }
+
+  // 10秒内相同工单同工程师同类型的幂等去重
+  const recentDup = noticesStore.find(n => {
+    if (n.targetScope !== 'specific_user') return false;
+    if (n.relatedWorkOrderId !== workOrder.id) return false;
+    if (Boolean(n.dispatchMeta?.isPreDispatch) !== isPre) return false;
+    const sameEng = (n.targetUserNames || []).some(t => normalizeServerPersonName(t) === normEng);
+    if (!sameEng) return false;
+    const diffMs = Date.now() - Date.parse(n.createdAt.replace(' ', 'T'));
+    return Number.isFinite(diffMs) && Math.abs(diffMs) < 10_000;
+  });
+  if (recentDup) {
+    broadcastSseEvent('engineer_dispatch', { notice: recentDup });
+    return recentDup;
+  }
+
+  const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+  const isUrgent = workOrder.priority === 'P1_CRITICAL' || workOrder.priority === 'P2_URGENT';
+  const dispatcher = options.dispatcherName || '医工调度中心';
+  const eqName = workOrder.equipmentName || '医疗设备';
+  const dept = workOrder.department || '临床科室';
+  const loc = workOrder.location || '临床使用现场';
+  const fault = workOrder.faultDescription || '临床设备故障报修';
+
+  const title = isPre
+    ? `【预派工协同】${dept} · ${eqName}（拟指派 ${cleanEngName}）`
+    : options.isOutsourced && options.externalPartner
+      ? `【外协派工监护指令】${dept} · ${eqName}（外协：${options.externalPartner}）`
+      : `【新派工任务】${dept} · ${eqName}（${workOrder.id}）`;
+
+  const content = isPre
+    ? `${dispatcher}已拟定由您负责 ${dept}（${loc}）${eqName} 抢修任务，故障描述：${fault}。${options.notes ? `拟定说明：${options.notes}` : '请尽快进入调度大厅参与方案确认。'}`
+    : `${dispatcher}已正式向您下发工单 ${workOrder.id}：${dept}（${loc}）${eqName} 报修，故障现象：${fault}。${options.notes ? `调度指令：${options.notes}` : '请立即接单响应并前往现场排查。'}`;
+
+  const notice: HospitalNotice = {
+    id: `NTC-DISP-${String(workOrder.id).replace(/[^A-Za-z0-9]/g, '').slice(-8)}-${Date.now().toString().slice(-4)}`,
+    title,
+    content,
+    category: '工作协同',
+    priority: isUrgent ? 'urgent' : 'important',
+    senderName: dispatcher,
+    senderRole: '医工调度中心',
+    senderDepartment: '医疗设备科',
+    senderArchetype: 'engineering_supervisor',
+    targetScope: 'specific_user',
+    targetUserIds: Array.from(targetUserIds),
+    targetUserNames: [cleanEngName],
+    relatedWorkOrderId: workOrder.id,
+    dispatchMeta: {
+      workOrderId: workOrder.id,
+      equipmentId: workOrder.equipmentId,
+      equipmentName: eqName,
+      equipmentModel: workOrder.equipmentModel,
+      department: dept,
+      location: loc,
+      priority: workOrder.priority || 'P2_URGENT',
+      faultDescription: fault,
+      dispatcherName: dispatcher,
+      dispatchTime: nowStr,
+      dispatchNotes: options.notes || workOrder.dispatchNotes || workOrder.preDispatchNotes || '',
+      dispatchChannel: options.isOutsourced ? 'outsourced' : 'internal',
+      externalPartner: options.externalPartner || workOrder.externalPartner,
+      reporterName: workOrder.reporterName,
+      reporterPhone: workOrder.reporterPhone,
+      isPreDispatch: isPre
+    },
+    requireAck: true,
+    targetTab: 'dispatch',
+    relatedEquipmentSn: workOrder.equipmentSn || undefined,
+    createdAt: nowStr,
+    readReceipts: []
+  };
+
+  noticesStore = [notice, ...noticesStore].slice(0, 300);
+  savePersistentNotices(noticesStore);
+
+  broadcastSseEvent('engineer_dispatch', { notice });
+  broadcastSseEvent('notices_updated', { noticeId: notice.id, workOrderId: workOrder.id });
+  return notice;
+}
+
+function createAndBroadcastStakeholderDispatchNotice(
+  workOrder: any,
+  recipient: { role: 'dept_director' | 'reporter'; roleLabel: string; name: string; phone?: string },
+  options: {
+    engineerName?: string;
+    dispatcherName?: string;
+    notes?: string;
+    isPreDispatch?: boolean;
+    isOutsourced?: boolean;
+    externalPartner?: string;
+    channelsLabel?: string;
+  }
+): HospitalNotice | null {
+  const cleanName = String(recipient.name || '').trim();
+  if (!cleanName) return null;
+
+  const normName = normalizeServerPersonName(cleanName);
+  const targetUserIds = new Set<string>();
+  if (typeof staffStore !== 'undefined' && Array.isArray(staffStore)) {
+    for (const person of staffStore) {
+      if (normalizeServerPersonName(person.name) === normName) {
+        if (person.id) targetUserIds.add(String(person.id).trim());
+        if (person.employeeNo) targetUserIds.add(String(person.employeeNo).trim());
+      }
+    }
+  }
+
+  const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+  const eqName = workOrder.equipmentName || '医疗设备';
+  const dept = workOrder.department || '临床科室';
+  const engDisplay = options.isOutsourced && options.externalPartner
+    ? `外协【${options.externalPartner}】（院内监护：${options.engineerName || '医工科'}）`
+    : `院内维修工程师【${options.engineerName || '医工科'}】`;
+  const stageText = options.isPreDispatch ? '已拟定预派工方案' : '已正式派工受理';
+  const roleTag = recipient.role === 'dept_director' ? '科室主任知会' : '报修进度回执';
+
+  const notice: HospitalNotice = {
+    id: `NTC-STK-${recipient.role === 'dept_director' ? 'DIR' : 'REP'}-${String(workOrder.id).replace(/[^A-Za-z0-9]/g, '').slice(-6)}-${Date.now().toString().slice(-4)}`,
+    title: `【${roleTag}】${dept} · ${eqName} ${stageText}`,
+    content: `${options.dispatcherName || '医工调度中心'}已对工单 ${workOrder.id} 完成派工，承接人：${engDisplay}。${options.notes ? `处置说明：${options.notes}` : '请留意工程师到场检修并配合临床验收。'}${options.channelsLabel ? `（已同步草料：${options.channelsLabel}）` : ''}`,
+    category: '工作协同',
+    priority: workOrder.priority === 'P1_CRITICAL' ? 'urgent' : 'important',
+    senderName: options.dispatcherName || '医工调度中心',
+    senderRole: '医工调度中心',
+    senderDepartment: '医疗设备科',
+    senderArchetype: 'engineering_supervisor',
+    targetScope: 'specific_user',
+    targetUserIds: Array.from(targetUserIds),
+    targetUserNames: [cleanName],
+    relatedWorkOrderId: workOrder.id,
+    requireAck: false,
+    targetTab: 'dispatch',
+    relatedEquipmentSn: workOrder.equipmentSn || undefined,
+    createdAt: nowStr,
+    readReceipts: []
+  };
+
+  noticesStore = [notice, ...noticesStore].slice(0, 300);
+  savePersistentNotices(noticesStore);
+  broadcastSseEvent('notices_updated', { noticeId: notice.id, workOrderId: workOrder.id });
+  return notice;
+}
+
+function acknowledgeDispatchNoticesForWorkOrder(
+  workOrderId: string,
+  operatorName?: string,
+  operatorId?: string
+) {
+  let changed = false;
+  const readAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
+  const normOp = normalizeServerPersonName(operatorName);
+
+  noticesStore = noticesStore.map(n => {
+    if (n.targetScope !== 'specific_user' || n.relatedWorkOrderId !== workOrderId) return n;
+    const alreadyAck = (n.readReceipts || []).some(
+      r => r.acknowledged && ((operatorId && r.userId === operatorId) || (normOp && normalizeServerPersonName(r.userName) === normOp))
+    );
+    if (alreadyAck) return n;
+    changed = true;
+    const nextReceipts = [
+      {
+        userId: operatorId || n.targetUserIds?.[0] || 'ENG',
+        userName: operatorName || n.targetUserNames?.[0] || '维修工程师',
+        userRole: '维修工程师',
+        department: '医疗设备科',
+        readAt,
+        acknowledged: true
+      },
+      ...(n.readReceipts || [])
+    ];
+    return { ...n, readReceipts: nextReceipts };
+  });
+
+  if (changed) {
+    savePersistentNotices(noticesStore);
+    broadcastSseEvent('notices_updated', { workOrderId });
+  }
+}
 
 function normalizeWorkOrderRecord(raw: any): any | null {
   if (!raw || typeof raw !== 'object' || !raw.id) return null;
@@ -1000,6 +1314,8 @@ function savePersistentLaminarTopology(rooms: LaminarTopologyRoom[]) {
 // In-memory data store for server runtime backed by persistent storage
 let equipmentStore: MedicalEquipment[] = loadPersistentEquipment();
 let laminarRoomsStore: LaminarTopologyRoom[] = loadPersistentLaminarTopology(equipmentStore);
+const caoliaoWritebackStore = new CaoliaoWritebackStore(DATA_DIR);
+const caoliaoMemberStore = new CaoliaoMemberStore(DATA_DIR);
 
 async function startServer() {
   const app = express();
@@ -1480,6 +1796,36 @@ async function startServer() {
         photoUrl
       };
 
+      // 异步回写草料活码：手术室层流滤网更换记录 (inspection_pm)
+      void enqueueCaoliaoDomainWriteback({
+        scenario: 'inspection_pm',
+        eventAction: 'laminar_filter_replaced',
+        eventLabel: `层流滤网更换完成 (${stageNamesText})`,
+        businessEntityId: newRecord.id,
+        businessTitle: `${updatedEquipment.name} · ${stageNamesText}更换存证`,
+        equipmentId: updatedEquipment.id,
+        equipmentName: updatedEquipment.name,
+        equipmentModel: updatedEquipment.model,
+        department: updatedEquipment.department,
+        codeId: updatedEquipment.codeId,
+        rawFields: {
+          jobTypeLabel: '手术室层流过滤器更换与质控存证',
+          resultLabel: '更换合格 · 已重置过滤周期',
+          detailSummary: `已完成 ${stageNamesText} 更换（${newRecord.nextDueSummary}）${affectedHint}`,
+          nextDueDate: newRecord.nextDueSummary || '',
+          operatorName
+        },
+        mobilePreviewLines: [
+          { label: '作业类别', value: '手术室层流滤网更换', emphasis: 'accent' },
+          { label: '更换级次', value: stageNamesText, emphasis: 'positive' },
+          { label: '周期更新', value: newRecord.nextDueSummary || '已重置周期' },
+          { label: '执行人员', value: operatorName }
+        ],
+        operatorName,
+        operatorRole: '医学工程科',
+        idempotencyKey: `laminar_${updatedEquipment.id}_${newRecord.id}`
+      });
+
       res.json({
         success: true,
         data: updatedEquipment,
@@ -1524,12 +1870,84 @@ async function startServer() {
         return res.status(404).json({ success: false, error: '设备未找到' });
       }
 
-      equipmentStore[index] = {
-        ...equipmentStore[index],
+      const prevEquip = equipmentStore[index];
+      const nextEquip = {
+        ...prevEquip,
         ...req.body
       };
+      equipmentStore[index] = nextEquip;
 
       savePersistentEquipment(equipmentStore);
+
+      // 自动探测台账核心属性变更（调科、状态、检定有效期、基础档案）并触发草料活码双向回写
+      const deptChanged = prevEquip.department !== nextEquip.department;
+      const statusChanged = prevEquip.status !== nextEquip.status;
+      const calChanged =
+        prevEquip.nextCalibrationDate !== nextEquip.nextCalibrationDate ||
+        prevEquip.lastCalibrationDate !== nextEquip.lastCalibrationDate;
+      const locChanged = (prevEquip.usageLocation || prevEquip.location) !== (nextEquip.usageLocation || nextEquip.location);
+      if (deptChanged || statusChanged || calChanged || locChanged) {
+        const diffParts: string[] = [];
+        if (deptChanged) diffParts.push(`使用科室：${prevEquip.department} → ${nextEquip.department}`);
+        if (locChanged) diffParts.push(`位置：${prevEquip.usageLocation || prevEquip.location || '-'} → ${nextEquip.usageLocation || nextEquip.location || '-'}`);
+        if (statusChanged) diffParts.push(`运行状态：${prevEquip.status} → ${nextEquip.status}`);
+        if (calChanged) diffParts.push(`检定有效期：${prevEquip.nextCalibrationDate || '-'} → ${nextEquip.nextCalibrationDate || '-'}`);
+        const reqUser = extractRequestUser(req);
+        const opName = reqUser?.name || nextEquip.manager || '设备管理员';
+        const changeType = deptChanged
+          ? '跨科调拨变更'
+          : calChanged
+            ? '计量检定有效期更新'
+            : statusChanged
+              ? '运行状态更新'
+              : '基础档案修订';
+        const eventAction = deptChanged
+          ? 'eq_transferred'
+          : calChanged
+            ? 'eq_calibration_updated'
+            : statusChanged
+              ? 'eq_status_changed'
+              : 'eq_profile_updated';
+
+        void enqueueCaoliaoDomainWriteback({
+          scenario: 'equipment_ledger',
+          eventAction,
+          eventLabel: `${changeType} → 同步草料活码`,
+          businessEntityId: nextEquip.id,
+          businessTitle: `${nextEquip.name} (${changeType})`,
+          equipmentId: nextEquip.id,
+          equipmentName: nextEquip.name,
+          equipmentModel: nextEquip.model,
+          department: nextEquip.department,
+          codeId: nextEquip.codeId,
+          rawFields: {
+            changeType,
+            department: nextEquip.department,
+            equipmentStatus: nextEquip.status,
+            changeDiff: diffParts.join('；'),
+            calibrationDue: nextEquip.nextCalibrationDate || '',
+            operatorName: opName
+          },
+          subcodeUpdates: {
+            department: nextEquip.department,
+            internalNo: nextEquip.internalNo,
+            name: nextEquip.name,
+            model: nextEquip.model,
+            sn: nextEquip.sn,
+            assetNo: nextEquip.assetNo
+          },
+          mobilePreviewLines: [
+            { label: '变更类型', value: changeType, emphasis: 'accent' },
+            { label: '当前科室', value: nextEquip.department, emphasis: 'positive' },
+            { label: '运行状态', value: nextEquip.status },
+            { label: '变更对照', value: diffParts.join('；') },
+            ...(nextEquip.nextCalibrationDate ? [{ label: '下次检定日', value: nextEquip.nextCalibrationDate }] : [])
+          ],
+          operatorName: opName,
+          operatorRole: reqUser?.role || '医学工程科'
+        });
+      }
+
       res.json({ success: true, data: equipmentStore[index] });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
@@ -1730,6 +2148,49 @@ async function startServer() {
         });
         if (woUpdated) savePersistentWorkOrders(workOrdersStore);
       }
+
+      const isScrap = String(newStatus).includes('报废');
+      const statusOperator = operator || extractRequestUser(req)?.name || '医工工程师';
+      void enqueueCaoliaoDomainWriteback({
+        scenario: isScrap ? 'loan_scrap' : 'equipment_ledger',
+        eventAction: isScrap ? 'equipment_scrapped' : 'eq_status_changed',
+        eventLabel: isScrap ? `设备报废停用 → 同步草料活码` : `状态变更 (${oldStatus} → ${newStatus})`,
+        businessEntityId: equip.id,
+        businessTitle: `${equip.name} · ${oldStatus} → ${newStatus}`,
+        equipmentId: equip.id,
+        equipmentName: equip.name,
+        equipmentModel: equip.model,
+        department: equip.department,
+        codeId: equip.codeId,
+        rawFields: isScrap
+          ? {
+              lifecycleAction: `报废停用 (${newStatus})`,
+              targetDepartment: equip.department,
+              dueOrDisposeDate: new Date().toISOString().slice(0, 10),
+              reasonSummary: reason || '经技术鉴定批准报废停用，严禁临床继续使用',
+              operatorName: statusOperator
+            }
+          : {
+              changeType: '设备运行状态变更',
+              department: equip.department,
+              equipmentStatus: String(newStatus),
+              changeDiff: `运行状态：${oldStatus} → ${newStatus}${reason ? `（原因：${reason}）` : ''}`,
+              calibrationDue: equip.nextCalibrationDate || '',
+              operatorName: statusOperator
+            },
+        subcodeUpdates: {
+          department: equip.department,
+          name: equip.name
+        },
+        mobilePreviewLines: [
+          { label: '状态变更', value: `${oldStatus} → ${newStatus}`, emphasis: isScrap ? 'danger' : newStatus === '正常运行' ? 'positive' : 'warning' },
+          { label: '归属科室', value: equip.department },
+          { label: '变更原因', value: reason || '院内台账状态同步更新' },
+          { label: '操作人员', value: statusOperator }
+        ],
+        operatorName: statusOperator,
+        operatorRole: extractRequestUser(req)?.role || '医学工程科'
+      });
 
       res.json({ success: true, data: equip });
     } catch (err: any) {
@@ -6157,18 +6618,72 @@ ${userQuestion}
     res.json({ success: true, message: '已标记警报为已读' });
   });
 
+  function sanitizeCaoliaoConfigForClient(cfg: CaoliaoSyncConfig) {
+    const resolved = resolveCaoliaoV2ApiKey(cfg.apiKey);
+    const anyCfg = cfg as any;
+    return {
+      ...cfg,
+      apiKey: cfg.apiKey ? maskSecretValue(cfg.apiKey) : '',
+      v2ApiKeyConfigured: Boolean(resolved.apiKey),
+      v2ApiKeySource: resolved.source,
+      writebackPolicy: mergeWritebackPolicy(anyCfg.writebackPolicy),
+      scenarioRoutes: mergeScenarioRoutes(anyCfg.scenarioRoutes),
+      rdsConfig: anyCfg.rdsConfig
+        ? {
+            ...anyCfg.rdsConfig,
+            password: anyCfg.rdsConfig.password ? maskSecretValue(anyCfg.rdsConfig.password) : ''
+          }
+        : undefined
+    };
+  }
+
+  async function enqueueCaoliaoDomainWriteback(
+    input: Omit<Parameters<CaoliaoWritebackStore['enqueueAndExecute']>[0], 'policy' | 'scenarioRoutes' | 'configApiKey'>
+  ) {
+    try {
+      const cfg = loadCaoliaoSyncConfig() as any;
+      const policy = mergeWritebackPolicy(cfg.writebackPolicy);
+      const scenarioRoutes = mergeScenarioRoutes(cfg.scenarioRoutes);
+      return await caoliaoWritebackStore.enqueueAndExecute({
+        ...input,
+        policy,
+        scenarioRoutes,
+        configApiKey: cfg.apiKey
+      });
+    } catch (err) {
+      console.error('[CaoliaoWriteback] Non-blocking enqueue error:', err);
+      return null;
+    }
+  }
+
   // 17.9.7 草料同步配置获取与保存
   app.get('/api/caoliao/sync-settings', (req, res) => {
     const cfg = loadCaoliaoSyncConfig();
-    res.json({ success: true, data: cfg });
+    res.json({ success: true, data: sanitizeCaoliaoConfigForClient(cfg) });
   });
 
   app.post('/api/caoliao/sync-settings', requireRbac(canManageSystemOpsByPolicy, '修改草料同步配置'), (req, res) => {
     try {
-      const cfg = req.body as CaoliaoSyncConfig;
-      if (!cfg) return res.status(400).json({ success: false, error: '缺少配置数据' });
-      saveCaoliaoSyncConfig(cfg);
-      res.json({ success: true, message: '草料同步设置保存成功', data: cfg });
+      const incoming = req.body as any;
+      if (!incoming) return res.status(400).json({ success: false, error: '缺少配置数据' });
+      const existing = loadCaoliaoSyncConfig() as any;
+      const merged: any = {
+        ...existing,
+        ...incoming
+      };
+      if (isMaskedSecret(incoming.apiKey)) {
+        merged.apiKey = existing.apiKey;
+      }
+      if (incoming.rdsConfig && existing.rdsConfig && isMaskedSecret(incoming.rdsConfig.password)) {
+        merged.rdsConfig = {
+          ...incoming.rdsConfig,
+          password: existing.rdsConfig.password
+        };
+      }
+      delete merged.v2ApiKeyConfigured;
+      delete merged.v2ApiKeySource;
+      saveCaoliaoSyncConfig(merged);
+      res.json({ success: true, message: '草料同步设置保存成功', data: sanitizeCaoliaoConfigForClient(merged) });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
@@ -6195,37 +6710,2310 @@ ${userQuestion}
     return rdsPool;
   }
 
-  // 17.9.8 测试草料阿里云 RDS 数据库专线连通性
+  // 17.9.8 测试草料 OpenAPI V2 连通性与阿里云 RDS 专线状态
   app.post('/api/caoliao/test-api-config', async (req, res) => {
     const t0 = Date.now();
+    const cfg = loadCaoliaoSyncConfig();
+    const bodyKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    const candidateKey = isRealCaoliaoV2Key(bodyKey)
+      ? bodyKey
+      : resolveCaoliaoV2ApiKey(cfg.apiKey).apiKey;
+
+    let v2Status: any = null;
+    let v2Error = '';
+    if (candidateKey) {
+      try {
+        v2Status = await getCaoliaoV2Status(candidateKey);
+      } catch (e: any) {
+        v2Error = e.message || 'OpenAPI V2 鉴权失败';
+      }
+    }
+
+    let rdsSnapshot: any = null;
+    let rdsError = '';
     try {
       const pool = getRdsPool();
       const [tableRows]: any = await pool.query('SELECT COUNT(*) as cnt FROM information_schema.tables WHERE table_schema = "cli_9833874"');
       const [repairRows]: any = await pool.query('SELECT COUNT(*) as cnt FROM table_d233');
       const [codeRows]: any = await pool.query('SELECT COUNT(*) as cnt FROM base_codeinfo');
-      const latencyMs = Date.now() - t0;
+      rdsSnapshot = {
+        activeCodes: codeRows[0]?.cnt || 1602,
+        totalRepairsInDb: repairRows[0]?.cnt || 551,
+        totalTables: tableRows[0]?.cnt || 84,
+        databaseTunnel: v2Status
+          ? 'OpenAPI V2 (open.cli.im) + 阿里云 RDS 专线双通道就绪'
+          : '阿里云 RDS 专线已打通 (MySQL 3306 实时直通)'
+      };
+    } catch (err: any) {
+      rdsError = err.message || '阿里云 RDS 连接失败';
+    }
 
-      res.json({
+    const latencyMs = Date.now() - t0;
+
+    if (v2Status) {
+      const qDaily = v2Status.dailyQuota?.qrcode_daily;
+      return res.json({
+        success: true,
+        corpName: v2Status.organization?.name || '五莲县人民医院 (cli_9833874)',
+        corpId: v2Status.organization?.id || cfg.corpId || 'cli_9833874',
+        databaseHost: 'rm-bp1m4fy8d66u3c6xmbo.mysql.rds.aliyuncs.com:3306',
+        latencyMs,
+        serverTime: new Date().toLocaleString('zh-CN', { hour12: false }),
+        message: `草料 OpenAPI V2 真实握手成功！组织：${v2Status.organization?.name || '已认证'}，可建码模板 ${v2Status.templates.length} 个${qDaily ? `，今日剩余建码额度 ${qDaily.remaining}/${qDaily.limit}` : ''}${rdsSnapshot ? '（阿里云 RDS 只读专线同步在线）' : ''}`,
+        v2Status,
+        liveDataSnapshot: rdsSnapshot || {
+          activeCodes: 1602,
+          todayRepairs: caoliaoWebhookLogs.length,
+          databaseTunnel: 'OpenAPI V2 (open.cli.im) 已打通'
+        }
+      });
+    }
+
+    if (rdsSnapshot && !bodyKey) {
+      return res.json({
         success: true,
         corpName: '五莲县人民医院 (cli_9833874)',
         corpId: 'cli_9833874',
         databaseHost: 'rm-bp1m4fy8d66u3c6xmbo.mysql.rds.aliyuncs.com:3306',
         latencyMs,
-        serverTime: new Date().toLocaleString('zh-CN'),
-        message: `阿里云 RDS 只读专线握手成功！(网络时延 ${latencyMs}ms)`,
-        liveDataSnapshot: {
-          activeCodes: codeRows[0]?.cnt || 1602,
-          totalRepairsInDb: repairRows[0]?.cnt || 551,
-          totalTables: tableRows[0]?.cnt || 84,
-          databaseTunnel: '阿里云 RDS 专线已打通 (MySQL 3306 实时直通)'
+        serverTime: new Date().toLocaleString('zh-CN', { hour12: false }),
+        message: `阿里云 RDS 只读专线握手成功！(网络时延 ${latencyMs}ms)${v2Error ? `；OpenAPI V2 提示：${v2Error}` : '；如需调用草料生码，请配置以 clk_ 开头的 OpenAPI V2 密钥'}`,
+        liveDataSnapshot: rdsSnapshot
+      });
+    }
+
+    return res.status(502).json({
+      success: false,
+      error: v2Error || rdsError || '草料接口连通性测试失败，请检查 OpenAPI V2 密钥（clk_ 开头）或网络配置'
+    });
+  });
+
+  // ==================== 17.10 草料 OpenAPI V2 建码与官方标牌打印闭环 API ====================
+
+  // 17.10.1 获取 OpenAPI V2 连接状态、今日建码额度与可建码模板清单
+  app.get('/api/caoliao/v2/status', async (_req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey, source } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.json({
+          success: true,
+          configured: false,
+          source: 'none',
+          message: '尚未配置草料 OpenAPI V2 密钥（CAOLIAO_API_KEY）',
+          templates: [
+            { templateId: '131886095', name: '医疗设备（默认模板）', coding: 'qSwF80M', webUrl: '' }
+          ]
+        });
+      }
+
+      const status = await getCaoliaoV2Status(apiKey);
+      res.json({
+        success: true,
+        configured: true,
+        source,
+        ...status
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        success: false,
+        configured: true,
+        error: err.message || '无法连接草料开放平台 OpenAPI V2'
+      });
+    }
+  });
+
+  // 17.10.2 批量建码预校验（零写入，检查字段映射并生成 30 分钟有效的 plan_id）
+  app.post('/api/caoliao/v2/prevalidate', requireRbac(canAddEquipmentByPolicy, '草料建码字段预校验'), async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({
+          success: false,
+          code: 'API_KEY_MISSING',
+          error: '尚未配置草料 OpenAPI V2 密钥，请在「草料集成 -> 接口密钥配置」中填入以 clk_ 开头的密钥，或配置环境变量 CAOLIAO_API_KEY'
+        });
+      }
+
+      const { equipmentIds, equipmentItems, templateId, categoryId } = req.body || {};
+      let targets: Partial<MedicalEquipment>[] = [];
+
+      if (Array.isArray(equipmentIds) && equipmentIds.length > 0) {
+        const idSet = new Set(equipmentIds.map((x: any) => String(x)));
+        targets = equipmentStore.filter((e) => idSet.has(e.id));
+      } else if (Array.isArray(equipmentItems) && equipmentItems.length > 0) {
+        targets = equipmentItems;
+      }
+
+      if (targets.length === 0) {
+        return res.status(400).json({ success: false, error: '未找到待预校验的设备台账记录' });
+      }
+      if (targets.length > 100) {
+        return res.status(400).json({ success: false, error: '单次最多预校验 100 台设备' });
+      }
+
+      const result = await prevalidateEquipmentCodes({
+        equipments: targets,
+        templateId: String(templateId || (cfg as any).defaultTemplateId || '131886095'),
+        categoryId: typeof categoryId === 'number' ? categoryId : undefined,
+        savePlan: true,
+        apiKey
+      });
+
+      res.json({ success: true, data: result });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || '预校验失败' });
+    }
+  });
+
+  // 17.10.3 一键正式生码并自动回绑院内台账（单台/批量最多100台）
+  app.post('/api/caoliao/v2/create-codes', requireRbac(canAddEquipmentByPolicy, '调用草料正式生码'), async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({
+          success: false,
+          code: 'API_KEY_MISSING',
+          error: '尚未配置草料 OpenAPI V2 密钥（请在「草料二维码 -> 同步与接口配置」中填写并保存以 clk_ 开头的草料 API Key，或配置环境变量 CAOLIAO_API_KEY）'
+        });
+      }
+
+      const { equipmentIds, equipmentItems, templateId, categoryId, planId, idempotencyKey } = req.body || {};
+      let targets: Partial<MedicalEquipment>[] = [];
+
+      if (Array.isArray(equipmentIds) && equipmentIds.length > 0) {
+        const idSet = new Set(equipmentIds.map((x: any) => String(x)));
+        targets = equipmentStore.filter((e) => idSet.has(e.id));
+      } else if (Array.isArray(equipmentItems) && equipmentItems.length > 0) {
+        targets = equipmentItems;
+      }
+
+      if (targets.length === 0) {
+        return res.status(400).json({ success: false, error: '请选择至少 1 台设备执行生码' });
+      }
+      if (targets.length > 100) {
+        return res.status(400).json({ success: false, error: '草料单次批量生码上限为 100 台设备，请分批提交' });
+      }
+
+      const batchOut = await createEquipmentCodesBatch({
+        equipments: targets,
+        templateId: String(templateId || (cfg as any).defaultTemplateId || '131886095'),
+        categoryId: typeof categoryId === 'number' ? categoryId : undefined,
+        planId: typeof planId === 'string' ? planId : undefined,
+        idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : undefined,
+        apiKey
+      });
+
+      // 自动回写绑定到院内设备台账 equipmentStore
+      const updatedEquipments: MedicalEquipment[] = [];
+      let boundCount = 0;
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+      const operatorName = safeDecodeHeader(req.headers['x-user-name']) || '医工科';
+
+      for (const item of batchOut.results) {
+        if (item.status === 'succeeded' && item.qrcodeId) {
+          const idx = equipmentStore.findIndex((e) => e.id === item.equipmentId);
+          if (idx !== -1) {
+            const existing = equipmentStore[idx];
+            const updated: MedicalEquipment = {
+              ...existing,
+              codeId: item.qrcodeId,
+              caoliaoUrl: item.webUrl || existing.caoliaoUrl,
+              caoliaoCodeName: item.codeName || existing.caoliaoCodeName || `${existing.department}-${existing.name}`,
+              caoliaoTemplateName: item.templateName || batchOut.templateName,
+              caoliaoStatus: '正常',
+              statusLogs: [
+                {
+                  id: `LOG-MINT-${Date.now()}-${boundCount}`,
+                  equipmentId: existing.id,
+                  oldStatus: existing.status,
+                  newStatus: existing.status,
+                  reason: `通过草料 OpenAPI V2 自动生成设备活码 (code_id: ${item.qrcodeId})，待打印贴码`,
+                  operator: operatorName || existing.manager || '医工科',
+                  timestamp: nowStr
+                },
+                ...(existing.statusLogs || [])
+              ]
+            };
+            equipmentStore[idx] = updated;
+            updatedEquipments.push(updated);
+            boundCount += 1;
+          }
+        }
+      }
+
+      if (boundCount > 0) {
+        savePersistentEquipment(equipmentStore);
+      }
+
+      // 为前 3 个新生成的码拉取官方标牌预览图（非阻塞失败）
+      const mintedIds = batchOut.results
+        .filter((r) => r.status === 'succeeded' && isNumericCaoliaoId(r.qrcodeId))
+        .map((r) => r.qrcodeId as string);
+
+      let labelPreviews: { qrcodeId: string; previewUrl: string }[] = [];
+      if (mintedIds.length > 0) {
+        try {
+          const prevRes = await previewCaoliaoLabels(mintedIds.slice(0, 3), apiKey);
+          labelPreviews = prevRes.items;
+        } catch {
+          // 标牌预览失败不影响生码成功结果
+        }
+      }
+
+      const succeededCount = batchOut.results.filter((r) => r.status === 'succeeded').length;
+      const failedCount = batchOut.results.filter((r) => r.status === 'failed').length;
+
+      res.json({
+        success: true,
+        message: `草料正式生码完成：成功 ${succeededCount} 台${failedCount > 0 ? `，失败 ${failedCount} 台` : ''}，已自动回绑院内台账，可立即打印贴码！`,
+        data: {
+          taskId: batchOut.taskId,
+          taskStatus: batchOut.taskStatus,
+          templateId: batchOut.templateId,
+          templateName: batchOut.templateName,
+          succeededCount,
+          failedCount,
+          boundCount,
+          results: batchOut.results,
+          updatedEquipments,
+          labelPreviews
         }
       });
     } catch (err: any) {
-      console.error('[RDS Test Error]', err);
       res.status(500).json({
         success: false,
-        error: `阿里云 RDS 连接失败: ${err.message}`
+        error: err.message || '草料建码调用失败'
       });
+    }
+  });
+
+  // 17.10.4 获取草料官方标牌预览图（五莲县人民医院官方样式）
+  app.post('/api/caoliao/v2/labels/preview', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥' });
+      }
+      const qrcodeIds = Array.isArray(req.body?.qrcodeIds) ? req.body.qrcodeIds.map(String) : [];
+      if (qrcodeIds.length === 0) {
+        return res.status(400).json({ success: false, error: '请提供草料数字 code_id 列表' });
+      }
+      const preview = await previewCaoliaoLabels(qrcodeIds, apiKey);
+      res.json({ success: true, data: preview });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '获取草料官方标牌预览失败' });
+    }
+  });
+
+  // 17.10.5 导出草料官方排版标牌（A4 PDF 多标签排版 / PNG 图片包 ZIP）
+  app.post('/api/caoliao/v2/labels/export', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥，无法导出草料官方标牌' });
+      }
+      const qrcodeIds = Array.isArray(req.body?.qrcodeIds) ? req.body.qrcodeIds.map(String) : [];
+      const format = req.body?.format === 'png_zip' ? 'png_zip' : 'a4_pdf';
+      const exportResult = await exportCaoliaoLabels({
+        qrcodeIds,
+        format,
+        idempotencyKey: typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey : undefined,
+        apiKey
+      });
+      res.json({
+        success: true,
+        message: `草料官方标牌导出就绪（共 ${exportResult.count} 张，${format === 'a4_pdf' ? 'A4 排版 PDF' : '高清 PNG 图片包'}）`,
+        data: exportResult
+      });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '草料官方标牌导出失败' });
+    }
+  });
+
+  // 17.10.6 草料官方标牌预览图安全代理（严格白名单 qrstyle-api.cli.im，保障内嵌打印无跨域）
+  app.get('/api/caoliao/v2/label-image-proxy', async (req, res) => {
+    try {
+      const rawUrl = String(req.query.url || '').trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return res.status(400).json({ success: false, error: '无效的图片地址' });
+      }
+      if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'qrstyle-api.cli.im') {
+        return res.status(403).json({ success: false, error: '仅允许代理草料官方标牌域名' });
+      }
+      const upstream = await fetch(parsed.toString(), { redirect: 'error' });
+      if (!upstream.ok) {
+        return res.status(502).json({ success: false, error: `上游标牌图片获取失败 (${upstream.status})` });
+      }
+      const ct = upstream.headers.get('content-type') || 'image/png';
+      if (!ct.startsWith('image/')) {
+        return res.status(400).json({ success: false, error: '上游响应非图片格式' });
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(buf);
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '标牌图片代理失败' });
+    }
+  });
+
+  // 17.10.7 读取草料模板字段结构（只读）
+  app.get('/api/caoliao/v2/template-schema/:templateId', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥' });
+      }
+      const templateId = String(req.params.templateId || '').trim();
+      const force = req.query.force === '1';
+      const schema = await getTemplateSchemaCached(templateId, apiKey, force);
+      res.json({ success: true, data: schema });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '获取草料模板字段失败' });
+    }
+  });
+
+  // 17.10.8 查询草料可用分区与活码目录列表（如“电脑及终端”目录）
+  app.get('/api/caoliao/v2/create-targets', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥' });
+      }
+      const kind = req.query.kind === 'projects' ? 'projects' : 'categories';
+      const projectId = Number(req.query.projectId || 0) || 0;
+      const data = await listCaoliaoCreateTargets(apiKey, kind, projectId);
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '获取草料目录失败' });
+    }
+  });
+
+  // 17.10.9 读取指定模板下的子码清单（只读，如电脑及终端模板 q1v6JAx）
+  app.get('/api/caoliao/v2/template-subcodes/:coding', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥' });
+      }
+      const coding = String(req.params.coding || '').trim();
+      if (!coding) {
+        return res.status(400).json({ success: false, error: '缺少模板 coding' });
+      }
+      const limit = Math.min(Math.max(Number(req.query.limit || 100), 1), 300);
+      const items = await listCaoliaoTemplateSubcodes(coding, apiKey, limit);
+      res.json({ success: true, count: items.length, data: items });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '读取草料子码列表失败' });
+    }
+  });
+
+  // ==================== 17.11 全院计算机与手持终端管理 API（直连草料「电脑及终端」362574628） ====================
+  const TERMINALS_STORE_FILE = path.join(DATA_DIR, 'terminals_store.json');
+
+  function loadPersistentTerminals(): TerminalAssetRecord[] {
+    try {
+      if (fs.existsSync(TERMINALS_STORE_FILE)) {
+        const raw = fs.readFileSync(TERMINALS_STORE_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch (e) {
+      console.warn('[Terminals Store] Load error:', e);
+    }
+    return [];
+  }
+
+  function savePersistentTerminals(list: TerminalAssetRecord[]) {
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(TERMINALS_STORE_FILE, JSON.stringify(list, null, 2), 'utf8');
+    } catch (e) {
+      console.error('[Terminals Store] Save error:', e);
+    }
+  }
+
+  let terminalsStore: TerminalAssetRecord[] = loadPersistentTerminals();
+  let hasAutoSyncedTerminalsOnce = terminalsStore.length > 0;
+
+  function mergeSyncedCaoliaoTerminals(incomingList: TerminalAssetRecord[]): {
+    addedCount: number;
+    updatedCount: number;
+    totalCount: number;
+  } {
+    let addedCount = 0;
+    let updatedCount = 0;
+    const byCodeId = new Map<string, number>();
+    const byCoding = new Map<string, number>();
+    terminalsStore.forEach((t, idx) => {
+      if (t.codeId) byCodeId.set(String(t.codeId), idx);
+      if (t.caoliaoCoding) byCoding.set(String(t.caoliaoCoding), idx);
+    });
+
+    for (const remote of incomingList) {
+      const existingIdx =
+        (remote.codeId && byCodeId.has(remote.codeId) ? byCodeId.get(remote.codeId) : undefined) ??
+        (remote.caoliaoCoding && byCoding.has(remote.caoliaoCoding) ? byCoding.get(remote.caoliaoCoding) : undefined);
+
+      if (existingIdx !== undefined) {
+        const cur = terminalsStore[existingIdx];
+        terminalsStore[existingIdx] = {
+          ...cur,
+          name: remote.name || cur.name,
+          model: remote.model && remote.model !== '-' ? remote.model : cur.model,
+          sn: remote.sn && remote.sn !== '-' ? remote.sn : cur.sn,
+          department: remote.department && remote.department !== '未分配科室' ? remote.department : cur.department,
+          serialFlowNo: remote.serialFlowNo || cur.serialFlowNo,
+          enableDate: remote.enableDate || cur.enableDate,
+          ipAddress: remote.ipAddress || cur.ipAddress,
+          hostLevel: remote.hostLevel || cur.hostLevel,
+          displayInterface: remote.displayInterface || cur.displayInterface,
+          cpuSpec: remote.cpuSpec || cur.cpuSpec,
+          hostname: remote.hostname || cur.hostname,
+          location: remote.location || cur.location,
+          photoUrl: remote.photoUrl || cur.photoUrl,
+          manufacturer: cur.manufacturer || remote.manufacturer,
+          codeId: remote.codeId || cur.codeId,
+          caoliaoCoding: remote.caoliaoCoding || cur.caoliaoCoding,
+          caoliaoUrl: remote.caoliaoUrl || cur.caoliaoUrl,
+          caoliaoCodeName: remote.caoliaoCodeName || cur.caoliaoCodeName,
+          caoliaoTemplateId: TERMINAL_CAOLIAO_TEMPLATE_ID,
+          caoliaoTemplateName: TERMINAL_CAOLIAO_TEMPLATE_NAME,
+          caoliaoDirectory: TERMINAL_CAOLIAO_TEMPLATE_NAME,
+          caoliaoStatus: '正常',
+          lastCaoliaoSyncAt: remote.lastCaoliaoSyncAt
+        };
+        updatedCount += 1;
+      } else {
+        terminalsStore.unshift(remote);
+        addedCount += 1;
+      }
+    }
+
+    savePersistentTerminals(terminalsStore);
+    return { addedCount, updatedCount, totalCount: terminalsStore.length };
+  }
+
+  function buildTerminalStats(list: TerminalAssetRecord[]) {
+    const codedCount = list.filter((t) => /^\d{5,20}$/.test(String(t.codeId || '')) || Boolean(t.caoliaoUrl)).length;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const loanedCount = list.filter((t) => t.status === '借用中').length;
+    const overdueLoanCount = list.filter(
+      (t) =>
+        t.status === '借用中' &&
+        Boolean(t.activeLoan?.expectedReturnDate) &&
+        String(t.activeLoan?.expectedReturnDate) < todayStr
+    ).length;
+    const standbyCount = list.filter((t) => t.status === '备用库房').length;
+    return {
+      total: list.length,
+      codedCount,
+      uncodedCount: list.length - codedCount,
+      desktopCount: list.filter((t) => t.terminalType === 'desktop_pc').length,
+      handheldCount: list.filter((t) => t.terminalType === 'handheld_pda').length,
+      workstationServerCount: list.filter((t) => t.terminalType === 'workstation' || t.terminalType === 'server').length,
+      faultCount: list.filter((t) => t.status === '故障待修').length,
+      loanedCount,
+      overdueLoanCount,
+      standbyCount
+    };
+  }
+
+  function generateTerminalVoucherNo(prefix: 'DBD' | 'JYD' | 'GHD' | 'JDJ'): string {
+    const d = new Date();
+    const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const rand = String(Math.floor(1000 + Math.random() * 9000));
+    return `${prefix}-${ymd}-${rand}`;
+  }
+
+  // 17.11.1 读取单个子码原始内容（只读诊断/同步辅助）
+  app.get('/api/caoliao/v2/subcode-detail', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥' });
+      }
+      const template = String(req.query.template || 'q1v6JAx').trim();
+      const subcode = String(req.query.subcode || '').trim();
+      if (!subcode) return res.status(400).json({ success: false, error: '缺少 subcode 参数' });
+      const data = await getCaoliaoSubcodeDetail(template, subcode, apiKey);
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '读取子码详情失败' });
+    }
+  });
+
+  // ==================== 17.10B 草料 OpenAPI V2 双向写回中枢与队列监控 API ====================
+
+  const canOperateBidirectionalSync = (user: any) => resolveRoleArchetype(user) !== 'vendor';
+
+  // 1. 获取双向中枢全局概览、策略、五大场景路由与统计指标
+  app.get('/api/caoliao/v2/bidirectional/overview', (_req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig() as any;
+      const policy = mergeWritebackPolicy(cfg.writebackPolicy);
+      const scenarioRoutes = mergeScenarioRoutes(cfg.scenarioRoutes);
+      const overview = caoliaoWritebackStore.buildOverview({
+        policy,
+        scenarioRoutes,
+        configApiKey: cfg.apiKey,
+        equipmentList: equipmentStore
+      });
+      res.json({ success: true, data: overview });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '获取双向同步概览失败' });
+    }
+  });
+
+  // 2. 实时探测草料 OpenAPI V2 在线能力清单 (/openapi.json + 组织配额 + 模板列表)
+  app.get('/api/caoliao/v2/bidirectional/capabilities', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const force = req.query.force === '1' || req.query.force === 'true';
+      const snapshot = await buildOpenApiCapabilitySnapshot(cfg.apiKey, force);
+      res.json({ success: true, data: snapshot });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '探测 OpenAPI V2 能力失败' });
+    }
+  });
+
+  // 3. 保存双向写回策略与五大场景路由/字段映射
+  app.put('/api/caoliao/v2/bidirectional/config', requireRbac(canOperateBidirectionalSync, '修改草料双向写回路由与策略'), (req, res) => {
+    try {
+      const incoming = req.body || {};
+      const existing = loadCaoliaoSyncConfig() as any;
+      const nextPolicy = incoming.writebackPolicy
+        ? mergeWritebackPolicy({ ...mergeWritebackPolicy(existing.writebackPolicy), ...incoming.writebackPolicy })
+        : mergeWritebackPolicy(existing.writebackPolicy);
+      const nextRoutes = Array.isArray(incoming.scenarioRoutes)
+        ? mergeScenarioRoutes(incoming.scenarioRoutes)
+        : mergeScenarioRoutes(existing.scenarioRoutes);
+
+      const merged = {
+        ...existing,
+        writebackPolicy: nextPolicy,
+        scenarioRoutes: nextRoutes,
+        enableAutoPushStatus: nextPolicy.globalEnabled
+      };
+      saveCaoliaoSyncConfig(merged);
+      res.json({
+        success: true,
+        message: '草料双向写回策略与场景映射已持久化保存',
+        data: {
+          policy: nextPolicy,
+          scenarioRoutes: nextRoutes
+        }
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '保存双向同步配置失败' });
+    }
+  });
+
+  // 4. 查询持久化 Outbox 写回任务队列（支持按场景、状态、业务单号、设备 ID、codeId 与关键字过滤）
+  app.get('/api/caoliao/v2/bidirectional/queue', (req, res) => {
+    try {
+      const items = caoliaoWritebackStore.queryTasks({
+        scenario: typeof req.query.scenario === 'string' ? req.query.scenario : undefined,
+        status: typeof req.query.status === 'string' ? req.query.status : undefined,
+        keyword: typeof req.query.keyword === 'string' ? req.query.keyword : undefined,
+        businessEntityId: typeof req.query.businessEntityId === 'string' ? req.query.businessEntityId : undefined,
+        equipmentId: typeof req.query.equipmentId === 'string' ? req.query.equipmentId : undefined,
+        codeId: typeof req.query.codeId === 'string' ? req.query.codeId : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : 120
+      });
+      res.json({ success: true, total: items.length, data: items });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '读取写回队列失败' });
+    }
+  });
+
+  // 5. 统一业务写回入队接口（供审批补推、巡检/保养、借用归还、报废、台账变更等调用）
+  app.post('/api/caoliao/v2/bidirectional/enqueue', requireRbac(canOperateBidirectionalSync, '触发草料双向写回任务'), async (req, res) => {
+    try {
+      const body = req.body || {};
+      const validScenarios: CaoliaoWritebackScenario[] = ['approval', 'work_order', 'equipment_ledger', 'inspection_pm', 'loan_scrap'];
+      if (!validScenarios.includes(body.scenario)) {
+        return res.status(400).json({ success: false, error: '无效的写回业务场景标识' });
+      }
+      const matchedEq = body.equipmentId
+        ? equipmentStore.find((e) => e.id === String(body.equipmentId))
+        : body.codeId
+          ? equipmentStore.find((e) => String(e.codeId) === String(body.codeId))
+          : undefined;
+      const reqUser = extractRequestUser(req);
+      const task = await enqueueCaoliaoDomainWriteback({
+        scenario: body.scenario,
+        eventAction: String(body.eventAction || 'manual_sync'),
+        eventLabel: String(body.eventLabel || '手动触发草料同步写回'),
+        businessEntityId: String(body.businessEntityId || matchedEq?.id || `MAN-${Date.now()}`),
+        businessTitle: String(body.businessTitle || matchedEq?.name || '设备业务同步'),
+        equipmentId: matchedEq?.id || String(body.equipmentId || ''),
+        equipmentName: String(body.equipmentName || matchedEq?.name || '医疗设备'),
+        equipmentModel: String(body.equipmentModel || matchedEq?.model || ''),
+        department: String(body.department || matchedEq?.department || '临床科室'),
+        codeId: String(body.codeId || matchedEq?.codeId || '').trim() || undefined,
+        rawFields: body.rawFields && typeof body.rawFields === 'object' ? body.rawFields : {},
+        subcodeUpdates: body.subcodeUpdates && typeof body.subcodeUpdates === 'object' ? body.subcodeUpdates : undefined,
+        mobilePreviewLines: Array.isArray(body.mobilePreviewLines) ? body.mobilePreviewLines : [],
+        operatorName: String(body.operatorName || reqUser?.name || '系统经办人'),
+        operatorRole: String(body.operatorRole || reqUser?.role || '医学工程科'),
+        idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
+        forceMode: body.forceMode === 'live' || body.forceMode === 'dry_run' || body.forceMode === 'offline_hold' ? body.forceMode : undefined
+      });
+      if (!task) {
+        return res.status(500).json({ success: false, error: '写回任务入队失败' });
+      }
+      res.json({ success: true, data: task });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '写回入队异常' });
+    }
+  });
+
+  // 6. 单条写回任务重放/补推（自动尝试用最新设备台账 code_id 补齐未关联任务）
+  app.post('/api/caoliao/v2/bidirectional/replay/:taskId', requireRbac(canOperateBidirectionalSync, '重放草料写回任务'), async (req, res) => {
+    try {
+      const { taskId } = req.params;
+      const existingTask = caoliaoWritebackStore.getTaskById(taskId);
+      if (!existingTask) {
+        return res.status(404).json({ success: false, error: '未找到指定写回任务' });
+      }
+      const cfg = loadCaoliaoSyncConfig() as any;
+      const policy = mergeWritebackPolicy(cfg.writebackPolicy);
+      const scenarioRoutes = mergeScenarioRoutes(cfg.scenarioRoutes);
+      const eq = existingTask.equipmentId ? equipmentStore.find((e) => e.id === existingTask.equipmentId) : undefined;
+      const forceMode: CaoliaoWritebackMode | undefined =
+        req.body?.forceMode === 'live' || req.body?.forceMode === 'dry_run' || req.body?.forceMode === 'offline_hold'
+          ? req.body.forceMode
+          : undefined;
+      const updated = await caoliaoWritebackStore.replayTask({
+        taskId,
+        forceMode,
+        overrideCodeId: eq?.codeId || (typeof req.body?.codeId === 'string' ? req.body.codeId : undefined),
+        policy,
+        scenarioRoutes,
+        configApiKey: cfg.apiKey
+      });
+      res.json({ success: true, message: `任务 ${taskId} 已重新执行（结果：${updated.status}）`, data: updated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '重放任务失败' });
+    }
+  });
+
+  // 7. 批量重试所有失败/脱机暂存任务
+  app.post('/api/caoliao/v2/bidirectional/retry-failed', requireRbac(canOperateBidirectionalSync, '批量重试草料写回队列'), async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig() as any;
+      const policy = mergeWritebackPolicy(cfg.writebackPolicy);
+      const scenarioRoutes = mergeScenarioRoutes(cfg.scenarioRoutes);
+      const includeOffline = req.body?.includeOffline !== false;
+      const statuses: CaoliaoWritebackStatus[] = includeOffline ? ['failed', 'held_offline', 'queued'] : ['failed', 'queued'];
+      const summary = await caoliaoWritebackStore.retryPendingOrFailed({
+        statuses,
+        forceMode: req.body?.forceMode,
+        policy,
+        scenarioRoutes,
+        configApiKey: cfg.apiKey
+      });
+      res.json({
+        success: true,
+        message: `批量重放完成：处理 ${summary.totalAttempted} 条（成功 ${summary.succeeded}，演练通过 ${summary.dryRun}，失败 ${summary.failed}）`,
+        data: summary
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '批量重试失败' });
+    }
+  });
+
+  // 8. 五大场景单键验证演练（使用真实在册已绑码设备执行端到端脱敏+映射+写回检验）
+  app.post('/api/caoliao/v2/bidirectional/test-scenario', requireRbac(canOperateBidirectionalSync, '测试草料场景写回'), async (req, res) => {
+    try {
+      const scenario = req.body?.scenario as CaoliaoWritebackScenario;
+      const forceMode: CaoliaoWritebackMode = req.body?.forceMode === 'live' ? 'live' : 'dry_run';
+      const linkedEq =
+        (req.body?.equipmentId ? equipmentStore.find((e) => e.id === String(req.body.equipmentId)) : undefined) ||
+        equipmentStore.find((e) => isNumericCaoliaoId(e.codeId)) ||
+        equipmentStore[0];
+
+      if (!linkedEq) {
+        return res.status(400).json({ success: false, error: '当前台账暂无可用于测试的设备' });
+      }
+      const reqUser = extractRequestUser(req);
+      const opName = reqUser?.name || '医工管理员';
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+
+      const presets: Record<CaoliaoWritebackScenario, any> = {
+        approval: {
+          eventAction: 'approval_node_agreed',
+          eventLabel: '审批节点联调测试（医工论证通过 → 分管院长终审）',
+          businessEntityId: `APP-TEST-${Date.now().toString().slice(-4)}`,
+          businessTitle: `${linkedEq.name} 高额核心部件更换审批联调`,
+          rawFields: {
+            businessEntityId: `APP-TEST-${Date.now().toString().slice(-4)}`,
+            approvalTypeLabel: '高额配件更换与重大维修',
+            currentNode: '待医学装备委员会/分管院长终审',
+            decisionSummary: '医工处技术论证通过',
+            operatorSummary: `${opName} · 医学装备科`,
+            commentSummary: '测试脱敏：患者张三 住院号ZY20268899 现场检查期间发现模块异常，联系电话13863379988，需更换原厂件。',
+            nextApproverRole: '分管副院长',
+            operatedAt: nowStr
+          },
+          mobilePreviewLines: [
+            { label: '审批类型', value: '高额配件更换与重大维修', emphasis: 'accent' },
+            { label: '当前节点', value: '待分管院长终审', emphasis: 'warning' },
+            { label: '签批结论', value: `医工处技术论证通过 · ${opName}`, emphasis: 'positive' },
+            { label: '批注意见', value: '测试脱敏：患者张三 住院号ZY20268899 现场检查期间发现模块异常，联系电话13863379988，需更换原厂件。' }
+          ]
+        },
+        work_order: {
+          eventAction: 'wo_repaired',
+          eventLabel: '维修进度联调测试（已修复待临床验收）',
+          businessEntityId: `WO-TEST-${Date.now().toString().slice(-4)}`,
+          businessTitle: `${linkedEq.name} 故障抢修完工待验收`,
+          rawFields: {
+            businessEntityId: `WO-TEST-${Date.now().toString().slice(-4)}`,
+            stageLabel: '已修复 · 待临床科室验收',
+            priorityLabel: 'P2 紧急优先 (30分钟SLA)',
+            engineerSummary: `${opName}（医学工程科）`,
+            actionSummary: '已更换稳压电源板并完成 GB 9706.1 漏电流电气安全自检，各项指标合格。',
+            partsSummary: '稳压电源模块×1',
+            acceptanceSummary: '待使用科室护士长扫码核实验收',
+            operatedAt: nowStr
+          },
+          mobilePreviewLines: [
+            { label: '当前进度', value: '已修复 · 待临床验收', emphasis: 'positive' },
+            { label: '负责工程师', value: `${opName}（医学工程科）` },
+            { label: '修复措施', value: '已更换稳压电源板并完成电气安全自检，各项指标合格。' },
+            { label: '换件明细', value: '稳压电源模块×1' }
+          ]
+        },
+        equipment_ledger: {
+          eventAction: 'eq_calibration_updated',
+          eventLabel: '台账变更联调测试（科室与计量有效期回写活码）',
+          businessEntityId: linkedEq.id,
+          businessTitle: `${linkedEq.name} 计量检定有效期与归属同步`,
+          rawFields: {
+            changeType: '计量强检有效期更新',
+            department: linkedEq.department,
+            equipmentStatus: linkedEq.status,
+            changeDiff: `检定合格证已录入，下次强检有效期顺延至 2027-11-30`,
+            calibrationDue: '2027-11-30',
+            operatorName: opName
+          },
+          subcodeUpdates: {
+            department: linkedEq.department,
+            name: linkedEq.name,
+            internalNo: linkedEq.internalNo
+          },
+          mobilePreviewLines: [
+            { label: '变更事项', value: '计量强检有效期更新', emphasis: 'accent' },
+            { label: '归属科室', value: linkedEq.department, emphasis: 'positive' },
+            { label: '下次检定日', value: '2027-11-30' }
+          ]
+        },
+        inspection_pm: {
+          eventAction: 'pm_completed',
+          eventLabel: '巡检保养联调测试（季度 PM 预防性保养合格）',
+          businessEntityId: `PM-TEST-${Date.now().toString().slice(-4)}`,
+          businessTitle: `${linkedEq.name} 季度预防性维护保养(PM)`,
+          rawFields: {
+            jobTypeLabel: '季度预防性维护保养 (PM) 与电气安全质控',
+            resultLabel: '全部检测项目合格',
+            detailSummary: '除尘散热风道清理、电池容量充放测试 96%、接地阻抗 0.08Ω 达标。',
+            nextDueDate: '2027-02-28',
+            operatorName: opName
+          },
+          mobilePreviewLines: [
+            { label: '作业类别', value: '季度 PM 保养与质控', emphasis: 'accent' },
+            { label: '检测结论', value: '全部检测项目合格', emphasis: 'positive' },
+            { label: '关键参数', value: '电池容量 96% · 接地阻抗 0.08Ω' },
+            { label: '下次保养日', value: '2027-02-28' }
+          ]
+        },
+        loan_scrap: {
+          eventAction: 'loan_borrowed',
+          eventLabel: '借用调配联调测试（全院应急池借出同步）',
+          businessEntityId: `LOAN-TEST-${Date.now().toString().slice(-4)}`,
+          businessTitle: `${linkedEq.name} 应急储备池借出同步`,
+          rawFields: {
+            lifecycleAction: '应急储备池借出使用',
+            targetDepartment: linkedEq.department,
+            dueOrDisposeDate: '2026-12-07',
+            reasonSummary: '临床急诊高峰增补调配，附件导联齐全，预计 7 日内归还。',
+            operatorName: opName
+          },
+          subcodeUpdates: {
+            department: linkedEq.department
+          },
+          mobilePreviewLines: [
+            { label: '流转状态', value: '应急储备池借出使用', emphasis: 'warning' },
+            { label: '借入科室', value: linkedEq.department },
+            { label: '预计归还', value: '2026-12-07' }
+          ]
+        }
+      };
+
+      const picked = presets[scenario];
+      if (!picked) {
+        return res.status(400).json({ success: false, error: '不支持的场景类型' });
+      }
+
+      const task = await enqueueCaoliaoDomainWriteback({
+        scenario,
+        ...picked,
+        equipmentId: linkedEq.id,
+        equipmentName: linkedEq.name,
+        equipmentModel: linkedEq.model,
+        department: linkedEq.department,
+        codeId: linkedEq.codeId,
+        operatorName: opName,
+        operatorRole: reqUser?.role || '医学工程科',
+        idempotencyKey: `test_${scenario}_${Date.now()}`,
+        forceMode
+      });
+
+      res.json({
+        success: true,
+        message: `场景联调已执行（状态：${task?.status || 'unknown'}）`,
+        data: task
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '场景联调失败' });
+    }
+  });
+
+  // ==================== 17.10C 草料成员管理与派工消息三方微信回传（表单通知/审批/@协作）API ====================
+
+  let hasAutoPulledCaoliaoMembers = false;
+
+  async function pullCaoliaoMembersFromRds(includeMaskedAuthNames = false) {
+    const pool = getRdsPool();
+    const [officialRowsRaw]: any = await pool.query(
+      'SELECT member_id, 姓名 AS name, 手机号 AS phone FROM base_members'
+    );
+    const [authRowsRaw]: any = await pool.query(
+      'SELECT auth_id, 姓名 AS name, 手机号 AS phone FROM base_auth_msg'
+    );
+    const officialRows = Array.isArray(officialRowsRaw) ? officialRowsRaw : [];
+    const authRows = Array.isArray(authRowsRaw) ? authRowsRaw : [];
+    return caoliaoMemberStore.mergePulledCaoliaoMembers({
+      officialRows,
+      authRows,
+      staffList: staffStore,
+      includeMaskedAuthNames
+    });
+  }
+
+  async function executeCaoliaoDispatchNotifyCallback(params: {
+    workOrder: any;
+    triggerStage: 'pre_dispatch' | 'dispatch' | 'manual_resend';
+    operatorName: string;
+    isOutsourced?: boolean;
+    externalPartner?: string;
+    notes?: string;
+    notifyConfig?: CaoliaoDispatchNotifyConfig;
+  }): Promise<{ log: CaoliaoDispatchNotifyLog; writebackTask: any }> {
+    const { workOrder, triggerStage, operatorName, isOutsourced, externalPartner, notes, notifyConfig } = params;
+
+    // 首次如成员库为空，先静默尝试与草料 RDS 成员对齐一次（不阻塞，失败降级用 staffStore）
+    if (caoliaoMemberStore.getAllMembers().length === 0 && !hasAutoPulledCaoliaoMembers) {
+      hasAutoPulledCaoliaoMembers = true;
+      try {
+        await pullCaoliaoMembersFromRds(false);
+      } catch {
+        // non-fatal
+      }
+    }
+
+    const defaultChannels: CaoliaoNotificationChannel[] = ['form_notify', 'at_collab'];
+    const validChannels: CaoliaoNotificationChannel[] = Array.isArray(notifyConfig?.channels) && notifyConfig.channels.length > 0
+      ? notifyConfig.channels.filter((c): c is CaoliaoNotificationChannel =>
+          c === 'form_notify' || c === 'approval_request' || c === 'at_collab'
+        )
+      : defaultChannels;
+
+    let recipients: CaoliaoDispatchNotifyRecipient[] =
+      Array.isArray(notifyConfig?.recipients) && notifyConfig.recipients.length > 0
+        ? notifyConfig.recipients
+        : caoliaoMemberStore.resolveDispatchRecipients({
+            department: workOrder.department,
+            engineerName: workOrder.assignedEngineerName || workOrder.proposedEngineerName,
+            engineerPhone: workOrder.assignedEngineerPhone || workOrder.proposedEngineerPhone,
+            reporterName: workOrder.reporterName,
+            reporterPhone: workOrder.reporterPhone,
+            staffList: staffStore
+          });
+
+    const selectedRecipients = recipients.filter((r) => r.selected !== false && String(r.name || '').trim().length > 0);
+    const channelsLabel = validChannels.map((c) => CHANNEL_LABEL_MAP[c] || c).join(' + ');
+    const atMentionText = validChannels.includes('at_collab') ? formatAtMentionLine(selectedRecipients) : '';
+    const recipientSummary = selectedRecipients
+      .map((r) => `${r.roleLabel}：${r.name}${r.phone ? `(${r.phone})` : ''}`)
+      .join('；');
+
+    const engText = isOutsourced && externalPartner
+      ? `外协【${externalPartner}】（院内监护：${workOrder.assignedEngineerName || workOrder.proposedEngineerName || '医工科'}）`
+      : `院内工程师【${workOrder.assignedEngineerName || workOrder.proposedEngineerName || '待指派'}】`;
+
+    const messageBody =
+      (notifyConfig?.customMessage && notifyConfig.customMessage.trim()) ||
+      `${atMentionText ? `${atMentionText} ` : ''}【派工通知】${workOrder.department || '临床科室'}「${workOrder.equipmentName || '医疗设备'}」(单号 ${workOrder.id}) 已派发给${engText}。${notes ? `指令：${notes}` : '请及时跟进处置并在草料扫码互动回复进度。'}`;
+
+    const eventAction =
+      triggerStage === 'pre_dispatch'
+        ? 'wo_pre_dispatched'
+        : isOutsourced
+          ? 'wo_outsourced'
+          : 'wo_dispatched';
+
+    const wbInput = buildWorkOrderWritebackInput(
+      workOrder,
+      eventAction,
+      equipmentStore,
+      operatorName,
+      {
+        atMentionText,
+        recipientSummary,
+        channelSummary: channelsLabel,
+        customMessage: notifyConfig?.customMessage?.trim() || notes || undefined
+      }
+    );
+
+    const writebackTask =
+      notifyConfig?.enabled === false
+        ? null
+        : await enqueueCaoliaoDomainWriteback({
+            ...wbInput,
+            idempotencyKey:
+              triggerStage === 'manual_resend'
+                ? `wo_notify_resend_${workOrder.id}_${Date.now()}`
+                : wbInput.idempotencyKey
+          });
+
+    // 同步向科室主任与临床报修人推送院内实时消息（工程师已由 createAndBroadcastEngineerDispatchNotice 推送）
+    const deliveredResults = selectedRecipients.map((r) => {
+      let inAppDelivered = r.role === 'engineer';
+      if (r.role === 'dept_director' || r.role === 'reporter') {
+        const notice = createAndBroadcastStakeholderDispatchNotice(
+          workOrder,
+          { role: r.role, roleLabel: r.roleLabel, name: r.name, phone: r.phone },
+          {
+            engineerName: workOrder.assignedEngineerName || workOrder.proposedEngineerName,
+            dispatcherName: operatorName,
+            notes: notifyConfig?.customMessage?.trim() || notes,
+            isPreDispatch: triggerStage === 'pre_dispatch',
+            isOutsourced,
+            externalPartner,
+            channelsLabel
+          }
+        );
+        inAppDelivered = Boolean(notice);
+      }
+      const caoliaoTriggered = Boolean(
+        writebackTask && (writebackTask.status === 'succeeded' || writebackTask.status === 'dry_run')
+      );
+      return {
+        role: r.role,
+        roleLabel: r.roleLabel,
+        name: r.name,
+        phone: r.phone,
+        isCaoliaoMember: Boolean(r.isCaoliaoMember),
+        wechatBindStatus: r.wechatBindStatus,
+        inAppDelivered,
+        caoliaoTriggered
+      };
+    });
+
+    const logStatus: CaoliaoDispatchNotifyLog['status'] = !writebackTask
+      ? 'partial'
+      : writebackTask.status === 'succeeded'
+        ? 'sent'
+        : writebackTask.status === 'dry_run'
+          ? 'dry_run'
+          : writebackTask.status === 'failed'
+            ? 'failed'
+            : 'partial';
+
+    const log = caoliaoMemberStore.addNotifyLog({
+      workOrderId: String(workOrder.id),
+      equipmentId: workOrder.equipmentId,
+      equipmentName: workOrder.equipmentName || '医疗设备',
+      department: workOrder.department || '临床科室',
+      codeId: wbInput.codeId,
+      triggerStage,
+      channels: validChannels,
+      recipients: deliveredResults,
+      atMentionText,
+      messageBody,
+      writebackTaskId: writebackTask?.taskId,
+      caoliaoRecordId: writebackTask?.caoliaoRecordId,
+      executionMode: writebackTask?.executionMode || 'dry_run',
+      status: logStatus,
+      errorMessage: writebackTask?.errorMessage,
+      operatorName
+    });
+
+    return { log, writebackTask };
+  }
+
+  // C1. 获取草料成员列表与统计（首次空库自动从草料 RDS base_members + base_auth_msg 拉取一次）
+  app.get('/api/caoliao/members', async (req, res) => {
+    try {
+      if (caoliaoMemberStore.getAllMembers().length === 0 && !hasAutoPulledCaoliaoMembers) {
+        hasAutoPulledCaoliaoMembers = true;
+        try {
+          await pullCaoliaoMembersFromRds(false);
+        } catch (pullErr) {
+          console.warn('[CaoliaoMembers] Initial RDS auto-pull skipped:', (pullErr as any)?.message);
+        }
+      }
+
+      const items = caoliaoMemberStore.queryMembers({
+        keyword: typeof req.query.keyword === 'string' ? req.query.keyword : undefined,
+        role: typeof req.query.role === 'string' ? req.query.role : undefined,
+        bindStatus: typeof req.query.bindStatus === 'string' ? req.query.bindStatus : undefined,
+        department: typeof req.query.department === 'string' ? req.query.department : undefined
+      });
+      res.json({
+        success: true,
+        stats: caoliaoMemberStore.getStats(),
+        data: items
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '获取草料成员列表失败' });
+    }
+  });
+
+  // C2. 从草料 RDS 实时拉取成员列表（base_members 正式成员 + base_auth_msg 微信扫码实名成员）并自动匹配院内花名册
+  app.post('/api/caoliao/members/pull-caoliao', requireRbac(canOperateBidirectionalSync, '拉取草料成员列表'), async (req, res) => {
+    try {
+      const includeMaskedAuthNames = Boolean(req.body?.includeMaskedAuthNames);
+      const result = await pullCaoliaoMembersFromRds(includeMaskedAuthNames);
+      res.json({
+        success: true,
+        message: `已从草料数据库拉取成员：正式成员 ${result.officialCount} 人、实名认证人员 ${result.authCount} 人（新增 ${result.addedCount}，更新对齐 ${result.updatedCount}）`,
+        data: result,
+        stats: caoliaoMemberStore.getStats(),
+        members: caoliaoMemberStore.queryMembers({})
+      });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '从草料拉取成员列表失败，请检查阿里云 RDS 专线连通性' });
+    }
+  });
+
+  // C3. 从院内人员主数据花名册一键导入关键岗位（维修工程师、科室主任、调度员等）
+  app.post('/api/caoliao/members/import-staff', requireRbac(canOperateBidirectionalSync, '导入院内人员至草料成员库'), (req, res) => {
+    try {
+      const modeRaw = String(req.body?.mode || 'key_roles');
+      const mode: 'key_roles' | 'engineers' | 'dept_directors' | 'all' =
+        modeRaw === 'engineers' || modeRaw === 'dept_directors' || modeRaw === 'all'
+          ? modeRaw
+          : 'key_roles';
+      const result = caoliaoMemberStore.importFromHospitalStaff(staffStore, mode);
+      res.json({
+        success: true,
+        message: `已从院内花名册同步：新增 ${result.addedCount} 人，更新 ${result.updatedCount} 人${result.skippedInvalidPhone > 0 ? `（跳过 ${result.skippedInvalidPhone} 条无有效11位手机号记录）` : ''}`,
+        data: result,
+        stats: caoliaoMemberStore.getStats(),
+        members: caoliaoMemberStore.queryMembers({})
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '导入院内人员失败' });
+    }
+  });
+
+  // C4. 手动新增/更新草料成员
+  app.post('/api/caoliao/members', requireRbac(canOperateBidirectionalSync, '新增草料协作成员'), (req, res) => {
+    try {
+      const body = req.body || {};
+      const record = caoliaoMemberStore.upsertMember({
+        name: body.name,
+        phone: body.phone,
+        department: body.department,
+        role: body.role,
+        jobTitle: body.jobTitle,
+        identityGroup: body.identityGroup,
+        notifyPreferences: body.notifyPreferences,
+        notes: body.notes,
+        source: 'manual'
+      });
+      res.json({
+        success: true,
+        message: `成员【${record.name}】已保存至草料成员管理列表`,
+        data: record,
+        stats: caoliaoMemberStore.getStats()
+      });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || '保存成员失败' });
+    }
+  });
+
+  // C5. 编辑草料成员属性（角色、科室、身份组、消息接收偏好、状态）
+  app.put('/api/caoliao/members/:id', requireRbac(canOperateBidirectionalSync, '编辑草料协作成员'), (req, res) => {
+    try {
+      const updated = caoliaoMemberStore.updateMember(req.params.id, req.body || {});
+      if (!updated) {
+        return res.status(404).json({ success: false, error: '未找到对应成员记录' });
+      }
+      res.json({
+        success: true,
+        message: `已更新成员【${updated.name}】的协作与消息配置`,
+        data: updated,
+        stats: caoliaoMemberStore.getStats()
+      });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || '更新成员失败' });
+    }
+  });
+
+  // C6. 删除草料成员（仅从本系统成员映射表中移除，不删除草料云端历史记录）
+  app.delete('/api/caoliao/members/:id', requireRbac(canOperateBidirectionalSync, '移除草料协作成员'), (req, res) => {
+    const ok = caoliaoMemberStore.deleteMember(req.params.id);
+    if (!ok) return res.status(404).json({ success: false, error: '未找到指定成员' });
+    res.json({ success: true, message: '已从本系统草料成员管理列表中移除', stats: caoliaoMemberStore.getStats() });
+  });
+
+  // C7. 一键推送选中/待同步成员至草料开放平台官方成员库 (POST https://open.cli.im/api/member/addMember)
+  app.post('/api/caoliao/members/push-caoliao', requireRbac(canOperateBidirectionalSync, '推送成员至草料企业成员库'), async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      const memberIds: string[] = Array.isArray(req.body?.memberIds) ? req.body.memberIds.map(String) : [];
+      const inlineMembers: Array<{ name: string; phone: string }> = Array.isArray(req.body?.members) ? req.body.members : [];
+
+      let targets: Array<{ name: string; phone: string }> = [];
+      if (inlineMembers.length > 0) {
+        targets = inlineMembers.map((m) => ({ name: String(m.name || '').trim(), phone: normalizeMobilePhone(m.phone) }));
+      } else if (memberIds.length > 0) {
+        const idSet = new Set(memberIds);
+        targets = caoliaoMemberStore
+          .getAllMembers()
+          .filter((m) => idSet.has(m.id))
+          .map((m) => ({ name: m.name, phone: m.phone }));
+      } else {
+        targets = caoliaoMemberStore
+          .getAllMembers()
+          .filter((m) => m.status !== 'disabled' && (m.wechatBindStatus === 'pending_push' || m.wechatBindStatus === 'auth_participant'))
+          .slice(0, 50)
+          .map((m) => ({ name: m.name, phone: m.phone }));
+      }
+
+      const validTargets = targets.filter((t) => t.name && isValidMainlandMobile(t.phone)).slice(0, 100);
+      if (validTargets.length === 0) {
+        return res.status(400).json({ success: false, error: '没有具备有效 11 位中国大陆手机号的待推送成员' });
+      }
+
+      if (!apiKey) {
+        return res.status(400).json({
+          success: false,
+          code: 'API_KEY_MISSING',
+          error: '尚未配置草料 API Key，请先在「草料同步与分类映射」配置以 clk_ 开头的密钥后再推送成员'
+        });
+      }
+
+      const pushRes = await pushMembersToCaoliaoV1(validTargets, apiKey);
+      const pushedPhones = validTargets.map((t) => t.phone);
+      caoliaoMemberStore.markMembersPushedToCaoliao(pushedPhones);
+
+      // 若是派工弹窗临时录入的新人，也自动落入本地成员库
+      for (const t of validTargets) {
+        const exists = caoliaoMemberStore.getAllMembers().some((m) => normalizeMobilePhone(m.phone) === normalizeMobilePhone(t.phone));
+        if (!exists) {
+          caoliaoMemberStore.upsertMember({
+            name: t.name,
+            phone: t.phone,
+            wechatBindStatus: 'pushed_to_caoliao',
+            source: 'manual'
+          });
+        }
+      }
+
+      res.json({
+        success: true,
+        message: `草料成员同步完成：成功推送 ${pushRes.successCount} 人${pushRes.failedCount > 0 ? `，失败 ${pushRes.failedCount} 人` : ''}。请提醒成员关注「草料二维码」公众号（或医院自有服务号）完成微信绑定即可接收派工提醒！`,
+        data: pushRes,
+        stats: caoliaoMemberStore.getStats(),
+        members: caoliaoMemberStore.queryMembers({})
+      });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '推送成员至草料开放平台失败' });
+    }
+  });
+
+  // C8. 获取草料账号下真实表单清单（优先 OpenAPI V2 record/getFormList，降级 RDS base_tables + 常用核心表单）
+  app.get('/api/caoliao/v2/forms', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      const searchKey = typeof req.query.searchKey === 'string' ? req.query.searchKey.trim() : undefined;
+      const byId = new Map<string, any>();
+
+      if (apiKey) {
+        try {
+          const remoteForms = await listCaoliaoFormsV2(apiKey, searchKey);
+          for (const f of remoteForms) {
+            byId.set(f.tplId, { ...f, source: 'openapi_v2' });
+          }
+        } catch (err: any) {
+          console.warn('[CaoliaoForms] OpenAPI V2 list forms fallback:', err?.message);
+        }
+      }
+
+      try {
+        const pool = getRdsPool();
+        const [rows]: any = await pool.query('SELECT tpl_id, name, tpl_number FROM base_tables ORDER BY tpl_id DESC LIMIT 60');
+        for (const r of rows || []) {
+          const id = String(r.tpl_id || '').trim();
+          if (id && !byId.has(id)) {
+            byId.set(id, {
+              tplId: id,
+              name: String(r.name || `表单 ${id}`),
+              number: r.tpl_number ? String(r.tpl_number) : undefined,
+              source: 'rds_base_tables'
+            });
+          }
+        }
+      } catch {
+        // ignore RDS error
+      }
+
+      // 确保院内已验证的两张核心医疗设备表单始终可选
+      if (!byId.has('429792')) {
+        byId.set('429792', { tplId: '429792', name: '医疗设备维保记录', number: 'D237', source: 'rds_base_tables' });
+      }
+      if (!byId.has('429307')) {
+        byId.set('429307', { tplId: '429307', name: '医疗设备故障报修', number: 'D233', source: 'rds_base_tables' });
+      }
+
+      const list = Array.from(byId.values()).filter((f) =>
+        !searchKey || `${f.tplId} ${f.name} ${f.number || ''}`.toLowerCase().includes(searchKey.toLowerCase())
+      );
+      res.json({ success: true, total: list.length, data: list });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '获取草料表单列表失败' });
+    }
+  });
+
+  // C9. 拉取指定表单模板字段列表 (OpenAPI V2 forms/getTemplate)
+  app.get('/api/caoliao/v2/forms/:tplId', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      const tplId = String(req.params.tplId || '').trim();
+      if (!/^[a-zA-Z0-9_-]{1,32}$/.test(tplId)) {
+        return res.status(400).json({ success: false, error: '表单模板 ID 格式不正确' });
+      }
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥，无法拉取在线表单字段结构' });
+      }
+      const data = await getCaoliaoFormTemplateV2(tplId, apiKey);
+      res.json({ success: true, data });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '拉取表单字段结构失败' });
+    }
+  });
+
+  // C9.2 按表单模板 ID、起止日期与关键字实时查询草料在线表单记录 (OpenAPI V2 record/getRecords)
+  app.get('/api/caoliao/v2/forms/:tplId/records', async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      const tplId = String(req.params.tplId || '').trim();
+      if (!/^\d{2,20}$/.test(tplId)) {
+        return res.status(400).json({ success: false, error: '草料表单模板 ID 须为纯数字' });
+      }
+      const startDate = typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate.trim())
+        ? req.query.startDate.trim()
+        : undefined;
+      const endDate = typeof req.query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate.trim())
+        ? req.query.endDate.trim()
+        : undefined;
+      const searchKey = typeof req.query.searchKey === 'string' ? req.query.searchKey.trim().slice(0, 100) : undefined;
+      const pageSizeRaw = Number(req.query.pageSize);
+      const pageSize = Number.isFinite(pageSizeRaw) ? Math.min(Math.max(Math.floor(pageSizeRaw), 1), 50) : 50;
+      const pageToken = typeof req.query.pageToken === 'string' ? req.query.pageToken.trim().slice(0, 512) : undefined;
+
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置有效的草料 OpenAPI V2 密钥，无法实时查询草料表单记录' });
+      }
+
+      const result = await fetchCaoliaoFormRecordsV2({
+        tplId,
+        startDate,
+        endDate,
+        searchKey,
+        pageSize,
+        pageToken,
+        apiKey
+      });
+
+      res.json({
+        success: true,
+        tplId: result.tplId,
+        formName: result.formName,
+        total: result.total,
+        hasMore: result.hasMore,
+        nextPageToken: result.nextPageToken,
+        data: result.items
+      });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '查询草料在线表单记录失败' });
+    }
+  });
+
+  // C9.5 一键在草料创建专用「医疗设备派工与进度通知单」表单、自动绑定真实数字 field_id 并切入实网写回 (live)
+  app.post('/api/caoliao/v2/forms/bootstrap-dispatch', requireRbac(canOperateBidirectionalSync, '一键初始化草料派工通知表单'), async (_req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig() as any;
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置有效的草料 OpenAPI V2 密钥（clk_ 开头）' });
+      }
+      const created = await createCaoliaoDispatchFormV2(apiKey);
+      const currentRoutes = mergeScenarioRoutes(cfg.scenarioRoutes);
+      const nextRoutes = currentRoutes.map((route) => {
+        if (route.scenarioKey !== 'work_order') return route;
+        return {
+          ...route,
+          enabled: true,
+          writeChannel: 'record_add' as const,
+          targetTplId: created.formId,
+          targetFormName: created.formName,
+          fieldMappings: DISPATCH_NOTIFY_FORM_FIELDS.map((spec) => ({
+            sourceField: spec.sourceField,
+            sourceLabel: spec.name,
+            targetFieldId: created.fieldMapping[spec.field_id] || spec.field_id,
+            targetFieldName: spec.name,
+            fieldType: spec.type,
+            required: spec.required,
+            enabled: true
+          }))
+        };
+      });
+      const nextPolicy = mergeWritebackPolicy({
+        ...(cfg.writebackPolicy || {}),
+        globalEnabled: true,
+        mode: 'live'
+      });
+      cfg.scenarioRoutes = nextRoutes;
+      cfg.writebackPolicy = nextPolicy;
+      saveCaoliaoSyncConfig(cfg);
+
+      res.json({
+        success: true,
+        message: `已在草料账号创建并绑定「${created.formName}」(tpl_id: ${created.formId})，自动映射 ${Object.keys(created.fieldMapping).length} 个数字字段并切换为【实网写回】模式！请前往草料后台打开该表单的「消息提醒」，开启微信公众号通知并勾选维修工程师组即可在手机微信收到派工消息。`,
+        data: {
+          formId: created.formId,
+          formName: created.formName,
+          fieldMapping: created.fieldMapping,
+          policy: nextPolicy,
+          scenarioRoutes: nextRoutes
+        }
+      });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '一键创建草料派工通知表单失败' });
+    }
+  });
+
+  // C10. 自动解析指定工单的三方回传接收人（承接工程师 + 报修科室主任 + 临床报修人）及其草料成员绑定态
+  app.post('/api/caoliao/dispatch-notify/resolve', async (req, res) => {
+    try {
+      if (caoliaoMemberStore.getAllMembers().length === 0 && !hasAutoPulledCaoliaoMembers) {
+        hasAutoPulledCaoliaoMembers = true;
+        try {
+          await pullCaoliaoMembersFromRds(false);
+        } catch {
+          // non-fatal
+        }
+      }
+      const body = req.body || {};
+      const wo = body.workOrderId ? workOrdersStore.find((o) => o.id === String(body.workOrderId)) : null;
+      const recipients = caoliaoMemberStore.resolveDispatchRecipients({
+        department: body.department || wo?.department,
+        engineerName: body.engineerName || wo?.assignedEngineerName || wo?.proposedEngineerName,
+        engineerPhone: body.engineerPhone || wo?.assignedEngineerPhone || wo?.proposedEngineerPhone,
+        reporterName: body.reporterName || wo?.reporterName,
+        reporterPhone: body.reporterPhone || wo?.reporterPhone,
+        staffList: staffStore
+      });
+      const cfg = loadCaoliaoSyncConfig() as any;
+      const routes = mergeScenarioRoutes(cfg.scenarioRoutes);
+      const woRoute = routes.find((r) => r.scenarioKey === 'work_order');
+      const policy = mergeWritebackPolicy(cfg.writebackPolicy);
+
+      res.json({
+        success: true,
+        data: {
+          recipients,
+          defaultChannels: ['form_notify', 'at_collab'] as CaoliaoNotificationChannel[],
+          targetTplId: woRoute?.targetTplId || '',
+          targetFormName: woRoute?.targetFormName || '医疗设备维保进度回执表',
+          writebackMode: policy.mode,
+          apiKeyConfigured: Boolean(resolveCaoliaoV2ApiKey(cfg.apiKey).apiKey)
+        }
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '解析派工三方通知对象失败' });
+    }
+  });
+
+  // C11. 手动触发/补发派工三方草料微信消息回传
+  app.post('/api/caoliao/dispatch-notify/send', requireRbac(canOperateBidirectionalSync, '触发草料派工消息回传'), async (req, res) => {
+    try {
+      const body = req.body || {};
+      const workOrder =
+        (body.workOrderId ? workOrdersStore.find((o) => o.id === String(body.workOrderId)) : null) ||
+        body.workOrder;
+      if (!workOrder) {
+        return res.status(404).json({ success: false, error: '未找到指定维修工单' });
+      }
+      const reqUser = extractRequestUser(req);
+      const { log, writebackTask } = await executeCaoliaoDispatchNotifyCallback({
+        workOrder,
+        triggerStage: 'manual_resend',
+        operatorName: body.operatorName || reqUser?.name || '医工调度中心',
+        isOutsourced: workOrder.dispatchChannel === 'outsourced',
+        externalPartner: workOrder.externalPartner,
+        notes: body.customMessage || workOrder.dispatchNotes,
+        notifyConfig: body.notifyConfig
+      });
+      res.json({
+        success: true,
+        message:
+          log.status === 'sent'
+            ? `已通过草料 OpenAPI 实网写回并向 ${log.recipients.length} 位成员发送派工通知`
+            : `已完成派工消息回传（当前模式：${log.executionMode === 'dry_run' ? '干跑演练' : log.executionMode}，院内通知已即时送达 ${log.recipients.length} 人）`,
+        data: { log, writebackTask }
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '补发草料派工通知失败' });
+    }
+  });
+
+  // C12. 查询派工消息回传与成员互动回执日志
+  app.get('/api/caoliao/dispatch-notify/logs', (req, res) => {
+    try {
+      const logs = caoliaoMemberStore.queryNotifyLogs({
+        workOrderId: typeof req.query.workOrderId === 'string' ? req.query.workOrderId : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : 80
+      });
+      res.json({ success: true, total: logs.length, data: logs });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '查询派工消息回传记录失败' });
+    }
+  });
+
+  // 17.11.2 获取全院终端台账（首次空库且密钥就绪时自动从草料「电脑及终端」拉取）
+  app.get('/api/terminals', async (_req, res) => {
+    try {
+      if (!hasAutoSyncedTerminalsOnce && terminalsStore.length === 0) {
+        hasAutoSyncedTerminalsOnce = true;
+        const cfg = loadCaoliaoSyncConfig();
+        const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+        if (apiKey) {
+          try {
+            const remote = await fetchAllCaoliaoTerminals(apiKey, 200);
+            if (remote.length > 0) {
+              mergeSyncedCaoliaoTerminals(remote);
+            }
+          } catch (e: any) {
+            console.warn('[Terminals Auto-Sync] Non-fatal:', e.message);
+          }
+        }
+      }
+      res.json({
+        success: true,
+        data: terminalsStore,
+        stats: buildTerminalStats(terminalsStore),
+        caoliaoTemplate: {
+          templateId: TERMINAL_CAOLIAO_TEMPLATE_ID,
+          name: TERMINAL_CAOLIAO_TEMPLATE_NAME,
+          coding: 'q1v6JAx'
+        }
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '加载终端台账失败' });
+    }
+  });
+
+  // 17.11.3 新增终端建档（计算机 / 手持终端PDA / 工作站 / 服务器）
+  app.post('/api/terminals', requireRbac(canAddEquipmentByPolicy, '新增终端建档'), (req, res) => {
+    try {
+      const b = req.body || {};
+      const name = String(b.name || '').trim();
+      if (!name) {
+        return res.status(400).json({ success: false, error: '请填写终端名称（如：联想台式计算机 / 优博讯移动护理PDA）' });
+      }
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+      const allowedTypes: TerminalDeviceType[] = ['desktop_pc', 'handheld_pda', 'workstation', 'server', 'mobile_cart', 'kiosk_other'];
+      const terminalType: TerminalDeviceType = allowedTypes.includes(b.terminalType)
+        ? b.terminalType
+        : inferTerminalDeviceType(name, b.model);
+      const allowedStatuses: TerminalStatus[] = ['在用正常', '借用中', '备用库房', '故障待修', '停用/待报废'];
+      const status: TerminalStatus = allowedStatuses.includes(b.status) ? b.status : '在用正常';
+      const operatorName = safeDecodeHeader(req.headers['x-user-name']) || '医工科';
+      const deptVal = String(b.department || '').trim() || '信息科';
+      const locVal = String(b.location || '').trim() || undefined;
+
+      const createLog: TerminalCirculationLog = {
+        id: `TCL-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        voucherNo: generateTerminalVoucherNo('JDJ'),
+        action: 'create',
+        timestamp: nowStr,
+        operatorName,
+        toDepartment: deptVal,
+        toLocation: locVal,
+        toCustodian: String(b.custodian || '').trim() || undefined,
+        toIp: String(b.ipAddress || '').trim() || undefined,
+        reason: '新建终端入账建档'
+      };
+
+      const newRec: TerminalAssetRecord = {
+        id: `TERM-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`,
+        name,
+        terminalType,
+        model: String(b.model || '').trim() || '-',
+        sn: String(b.sn || '').trim() || '-',
+        department: deptVal,
+        serialFlowNo: String(b.serialFlowNo || '').trim(),
+        enableDate: String(b.enableDate || new Date().toISOString().slice(0, 10)).trim(),
+        ipAddress: String(b.ipAddress || '').trim() || undefined,
+        hostLevel: String(b.hostLevel || '').trim() || undefined,
+        displayInterface: String(b.displayInterface || '').trim() || undefined,
+        cpuSpec: String(b.cpuSpec || '').trim() || undefined,
+        hostname: String(b.hostname || '').trim() || undefined,
+        location: locVal,
+        manufacturer: String(b.manufacturer || '').trim() || inferTerminalManufacturer(name, b.model) || undefined,
+        custodian: String(b.custodian || '').trim() || undefined,
+        networkZone: String(b.networkZone || '').trim() || undefined,
+        osVersion: String(b.osVersion || '').trim() || undefined,
+        status,
+        notes: String(b.notes || '').trim() || undefined,
+        activeLoan: null,
+        circulationLogs: [createLog],
+        caoliaoTemplateId: TERMINAL_CAOLIAO_TEMPLATE_ID,
+        caoliaoTemplateName: TERMINAL_CAOLIAO_TEMPLATE_NAME,
+        caoliaoDirectory: TERMINAL_CAOLIAO_TEMPLATE_NAME,
+        source: 'local_created',
+        createdAt: nowStr,
+        updatedAt: nowStr
+      };
+
+      terminalsStore.unshift(newRec);
+      savePersistentTerminals(terminalsStore);
+      res.json({ success: true, data: newRec, stats: buildTerminalStats(terminalsStore) });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || '新增终端失败' });
+    }
+  });
+
+  // 17.11.4 编辑更新终端台账
+  app.put('/api/terminals/:id', requireRbac(canEditEquipmentByPolicy, '编辑终端台账'), (req, res) => {
+    try {
+      const id = String(req.params.id || '');
+      const idx = terminalsStore.findIndex((t) => t.id === id);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: '未找到指定终端记录' });
+      }
+      const b = req.body || {};
+      const existing = terminalsStore[idx];
+      const updated: TerminalAssetRecord = {
+        ...existing,
+        ...b,
+        id: existing.id,
+        updatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+      };
+      terminalsStore[idx] = updated;
+      savePersistentTerminals(terminalsStore);
+      res.json({ success: true, data: updated, stats: buildTerminalStats(terminalsStore) });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || '更新终端台账失败' });
+    }
+  });
+
+  // 17.11.5 删除终端记录
+  app.delete('/api/terminals/:id', requireRbac(canDeleteOrScrapEquipmentByPolicy, '删除终端台账'), (req, res) => {
+    const id = String(req.params.id || '');
+    const before = terminalsStore.length;
+    terminalsStore = terminalsStore.filter((t) => t.id !== id);
+    if (terminalsStore.length === before) {
+      return res.status(404).json({ success: false, error: '未找到指定终端记录' });
+    }
+    savePersistentTerminals(terminalsStore);
+    res.json({ success: true, stats: buildTerminalStats(terminalsStore) });
+  });
+
+  // 17.11.6 手动触发从草料「电脑及终端」活码目录同步最新台账
+  app.post('/api/terminals/sync-caoliao', requireRbac(canAddEquipmentByPolicy, '同步草料电脑及终端目录'), async (_req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({
+          success: false,
+          error: '尚未配置草料 OpenAPI V2 密钥，请先配置 CAOLIAO_API_KEY 或在「草料同步设置」中保存密钥'
+        });
+      }
+      const remoteList = await fetchAllCaoliaoTerminals(apiKey, 200);
+      const summary = mergeSyncedCaoliaoTerminals(remoteList);
+      res.json({
+        success: true,
+        message: `已从草料「电脑及终端」目录同步完成：拉取 ${remoteList.length} 条子码，新增 ${summary.addedCount} 条，更新 ${summary.updatedCount} 条。`,
+        summary,
+        data: terminalsStore,
+        stats: buildTerminalStats(terminalsStore)
+      });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '同步草料「电脑及终端」目录失败' });
+    }
+  });
+
+  // 17.11.7 终端批量建码预校验（零写入，对齐草料 362574628 电脑及终端模板）
+  app.post('/api/terminals/prevalidate-caoliao', requireRbac(canAddEquipmentByPolicy, '预校验终端草料建码'), async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥' });
+      }
+      const ids: string[] = Array.isArray(req.body?.terminalIds) ? req.body.terminalIds.map(String) : [];
+      const idSet = new Set(ids);
+      const targets = terminalsStore.filter((t) => idSet.has(t.id));
+      if (targets.length === 0) {
+        return res.status(400).json({ success: false, error: '请先勾选待生码的终端设备' });
+      }
+      const result = await prevalidateTerminalCodes({
+        terminals: targets,
+        templateId: String(req.body?.templateId || TERMINAL_CAOLIAO_TEMPLATE_ID),
+        savePlan: true,
+        apiKey
+      });
+      res.json({ success: true, data: result });
+    } catch (err: any) {
+      res.status(400).json({ success: false, error: err.message || '终端草料建码预校验失败' });
+    }
+  });
+
+  // 17.11.8 一键调用草料「电脑及终端」(362574628) 正式生码并自动回绑台账
+  app.post('/api/terminals/mint-caoliao', requireRbac(canAddEquipmentByPolicy, '调用草料生成终端活码'), async (req, res) => {
+    try {
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({
+          success: false,
+          code: 'API_KEY_MISSING',
+          error: '尚未配置草料 OpenAPI V2 密钥，无法调用草料正式生码'
+        });
+      }
+      const rawIds = Array.isArray(req.body?.terminalIds)
+        ? req.body.terminalIds
+        : Array.isArray(req.body?.equipmentIds)
+          ? req.body.equipmentIds
+          : [];
+      const idSet = new Set(rawIds.map(String));
+      const targets = terminalsStore.filter((t) => idSet.has(t.id));
+      if (targets.length === 0) {
+        return res.status(400).json({ success: false, error: '请选择至少 1 台终端执行生码' });
+      }
+      if (targets.length > 100) {
+        return res.status(400).json({ success: false, error: '单次最多为 100 台终端生码' });
+      }
+
+      const batchOut = await createTerminalCodesBatch({
+        terminals: targets,
+        templateId: String(req.body?.templateId || TERMINAL_CAOLIAO_TEMPLATE_ID),
+        planId: typeof req.body?.planId === 'string' ? req.body.planId : undefined,
+        idempotencyKey: typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey : undefined,
+        apiKey
+      });
+
+      const updatedTerminals: TerminalAssetRecord[] = [];
+      let boundCount = 0;
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+
+      for (const item of batchOut.results) {
+        if (item.status === 'succeeded' && item.qrcodeId) {
+          const idx = terminalsStore.findIndex((t) => t.id === item.equipmentId);
+          if (idx !== -1) {
+            const cur = terminalsStore[idx];
+            const updated: TerminalAssetRecord = {
+              ...cur,
+              codeId: item.qrcodeId,
+              caoliaoCoding: item.coding || cur.caoliaoCoding,
+              caoliaoUrl: item.webUrl || cur.caoliaoUrl,
+              caoliaoCodeName: item.codeName || cur.caoliaoCodeName || cur.name,
+              caoliaoTemplateId: batchOut.templateId,
+              caoliaoTemplateName: batchOut.templateName,
+              caoliaoDirectory: TERMINAL_CAOLIAO_TEMPLATE_NAME,
+              caoliaoStatus: '正常',
+              lastCaoliaoSyncAt: nowStr,
+              updatedAt: nowStr
+            };
+            terminalsStore[idx] = updated;
+            updatedTerminals.push(updated);
+            boundCount += 1;
+          }
+        }
+      }
+
+      if (boundCount > 0) {
+        savePersistentTerminals(terminalsStore);
+      }
+
+      const mintedIds = batchOut.results
+        .filter((r) => r.status === 'succeeded' && isNumericCaoliaoId(r.qrcodeId))
+        .map((r) => r.qrcodeId as string);
+
+      let labelPreviews: { qrcodeId: string; previewUrl: string }[] = [];
+      if (mintedIds.length > 0) {
+        try {
+          const prevRes = await previewCaoliaoLabels(mintedIds.slice(0, 3), apiKey);
+          labelPreviews = prevRes.items;
+        } catch {
+          // non-fatal
+        }
+      }
+
+      const succeededCount = batchOut.results.filter((r) => r.status === 'succeeded').length;
+      const failedCount = batchOut.results.filter((r) => r.status === 'failed').length;
+
+      // 同时提供兼容 QrLabelModal 的对象映射，便于直接在打印弹窗内一键生码并更新二维码
+      const updatedEquipments = updatedTerminals.map((t) => ({
+        id: t.id,
+        name: t.name,
+        model: t.model,
+        sn: t.sn,
+        assetNo: t.serialFlowNo || t.id,
+        department: t.department,
+        location: t.location || t.department,
+        manufacturer: t.manufacturer || '信息终端',
+        enableDate: t.enableDate,
+        codeId: t.codeId,
+        caoliaoUrl: t.caoliaoUrl,
+        caoliaoCodeName: t.caoliaoCodeName,
+        caoliaoTemplateName: t.caoliaoTemplateName,
+        caoliaoStatus: t.caoliaoStatus
+      }));
+
+      res.json({
+        success: true,
+        message: `草料「电脑及终端」正式生码完成：成功 ${succeededCount} 台${failedCount > 0 ? `，失败 ${failedCount} 台` : ''}，已自动回绑终端台账，可立即打印贴码！`,
+        data: {
+          taskId: batchOut.taskId,
+          taskStatus: batchOut.taskStatus,
+          templateId: batchOut.templateId,
+          templateName: batchOut.templateName,
+          succeededCount,
+          failedCount,
+          boundCount,
+          results: batchOut.results,
+          updatedTerminals,
+          updatedEquipments,
+          labelPreviews
+        },
+        stats: buildTerminalStats(terminalsStore)
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '草料终端建码失败' });
+    }
+  });
+
+  // 17.11.9 终端永久调拨流转（支持单台或批量调拨 + 自动回写草料活码科室/位置/IP/主机名）
+  app.post('/api/terminals/transfer', requireRbac(canEditEquipmentByPolicy, '终端调拨流转'), async (req, res) => {
+    try {
+      const b = req.body || {};
+      const ids: string[] = Array.isArray(b.terminalIds) ? b.terminalIds.map(String).filter(Boolean) : [];
+      const toDepartment = String(b.toDepartment || '').trim();
+      const toLocation = String(b.toLocation || '').trim();
+      const toCustodian = String(b.toCustodian || '').trim();
+      const toIpAddress = String(b.toIpAddress || '').trim();
+      const toHostname = String(b.toHostname || '').trim();
+      const reason = String(b.reason || '科室调拨流转').trim();
+      const notes = String(b.notes || '').trim();
+      const syncToCaoliao = b.syncToCaoliao !== false;
+
+      if (ids.length === 0) {
+        return res.status(400).json({ success: false, error: '请先选择至少 1 台需要调拨流转的终端' });
+      }
+      if (!toDepartment) {
+        return res.status(400).json({ success: false, error: '请选择调入目标科室' });
+      }
+
+      const targetIndices: number[] = [];
+      for (const id of ids) {
+        const idx = terminalsStore.findIndex((t) => t.id === id);
+        if (idx !== -1) targetIndices.push(idx);
+      }
+      if (targetIndices.length === 0) {
+        return res.status(404).json({ success: false, error: '未找到选中的终端记录' });
+      }
+
+      const loanedTargets = targetIndices
+        .map((i) => terminalsStore[i])
+        .filter((t) => t.status === '借用中');
+      if (loanedTargets.length > 0) {
+        return res.status(400).json({
+          success: false,
+          error: `终端「${loanedTargets[0].name}」当前处于「借用中」状态，请先办理归还后再执行永久调拨`
+        });
+      }
+
+      const operatorName = safeDecodeHeader(req.headers['x-user-name']) || '医工科';
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+      const voucherNo = generateTerminalVoucherNo('DBD');
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+
+      const updatedTerminals: TerminalAssetRecord[] = [];
+      let caoliaoSyncedCount = 0;
+      let firstLog: TerminalCirculationLog | null = null;
+
+      for (let k = 0; k < targetIndices.length; k++) {
+        const idx = targetIndices[k];
+        const cur = terminalsStore[idx];
+        const isSingle = targetIndices.length === 1;
+        const nextLocation = toLocation || cur.location || toDepartment;
+        const nextCustodian = toCustodian || cur.custodian;
+        const nextIp = isSingle && toIpAddress ? toIpAddress : cur.ipAddress;
+        const nextHostname = isSingle && toHostname ? toHostname : cur.hostname;
+
+        let caoliaoSynced = false;
+        let caoliaoSyncNote = '未启用草料云端同步';
+
+        if (syncToCaoliao) {
+          if (!isNumericCaoliaoId(cur.codeId)) {
+            caoliaoSyncNote = '该终端尚未绑定草料数字活码，仅更新本地台账';
+          } else if (!apiKey) {
+            caoliaoSyncNote = '未配置草料 V2 密钥，仅更新本地台账';
+          } else {
+            try {
+              if (k > 0) await new Promise((r) => setTimeout(r, 150));
+              const syncRes = await updateCaoliaoTerminalSubcode({
+                qrcodeId: String(cur.codeId),
+                department: toDepartment,
+                location: nextLocation,
+                ipAddress: isSingle && toIpAddress ? toIpAddress : undefined,
+                hostname: isSingle && toHostname ? toHostname : undefined,
+                apiKey
+              });
+              caoliaoSynced = syncRes.synced;
+              caoliaoSyncNote = syncRes.note;
+              if (syncRes.synced) caoliaoSyncedCount += 1;
+            } catch (syncErr: any) {
+              caoliaoSynced = false;
+              caoliaoSyncNote = `草料云端同步失败（本地调拨已生效）：${syncErr.message || '网络异常'}`;
+            }
+          }
+        }
+
+        const logEntry: TerminalCirculationLog = {
+          id: `TCL-${Date.now()}-${k}-${Math.floor(100 + Math.random() * 900)}`,
+          voucherNo,
+          action: 'transfer',
+          timestamp: nowStr,
+          operatorName,
+          fromDepartment: cur.department,
+          toDepartment,
+          fromLocation: cur.location,
+          toLocation: nextLocation,
+          fromCustodian: cur.custodian,
+          toCustodian: nextCustodian,
+          fromIp: cur.ipAddress,
+          toIp: nextIp,
+          reason,
+          notes: notes || undefined,
+          caoliaoSynced,
+          caoliaoSyncNote
+        };
+        if (!firstLog) firstLog = logEntry;
+
+        const nextStatus: TerminalStatus =
+          reason.includes('备用库') || toDepartment.includes('库房') || toDepartment.includes('备机')
+            ? '备用库房'
+            : cur.status === '备用库房'
+              ? '在用正常'
+              : cur.status;
+
+        const updated: TerminalAssetRecord = {
+          ...cur,
+          department: toDepartment,
+          location: nextLocation,
+          custodian: nextCustodian,
+          ipAddress: nextIp,
+          hostname: nextHostname,
+          status: nextStatus,
+          circulationLogs: [logEntry, ...(Array.isArray(cur.circulationLogs) ? cur.circulationLogs : [])].slice(0, 100),
+          lastCaoliaoSyncAt: caoliaoSynced ? nowStr : cur.lastCaoliaoSyncAt,
+          updatedAt: nowStr
+        };
+        terminalsStore[idx] = updated;
+        updatedTerminals.push(updated);
+      }
+
+      savePersistentTerminals(terminalsStore);
+
+      const syncSummary = syncToCaoliao
+        ? caoliaoSyncedCount > 0
+          ? `，并已同步刷新 ${caoliaoSyncedCount} 台草料活码云端科室与位置`
+          : '（草料活码未同步或尚未生码，本地台账已更新）'
+        : '';
+
+      res.json({
+        success: true,
+        message: `调拨流转完成（单号 ${voucherNo}）：${updatedTerminals.length} 台终端已调入「${toDepartment}」${syncSummary}`,
+        voucherNo,
+        data: updatedTerminals,
+        log: firstLog,
+        stats: buildTerminalStats(terminalsStore)
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '终端调拨流转失败' });
+    }
+  });
+
+  // 17.11.10 终端临时借用登记（保留原归属科室不变 + 锁定借用状态 + 关联故障顶替 + 可选同步草料当前位置）
+  app.post('/api/terminals/:id/borrow', requireRbac(canEditEquipmentByPolicy, '终端临时借用'), async (req, res) => {
+    try {
+      const id = String(req.params.id || '');
+      const idx = terminalsStore.findIndex((t) => t.id === id);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: '未找到指定终端记录' });
+      }
+      const cur = terminalsStore[idx];
+      if (cur.status === '借用中') {
+        return res.status(400).json({ success: false, error: '该终端当前已在借用中，请先办理归还' });
+      }
+      if (cur.status === '停用/待报废') {
+        return res.status(400).json({ success: false, error: '停用/待报废终端不可办理对外借用' });
+      }
+
+      const b = req.body || {};
+      const borrowDepartment = String(b.borrowDepartment || '').trim();
+      const borrowerName = String(b.borrowerName || '').trim();
+      const borrowerPhone = String(b.borrowerPhone || '').trim();
+      const borrowLocation = String(b.borrowLocation || '').trim();
+      const loanReason = String(b.loanReason || '临床临时借用').trim();
+      const expectedReturnDate = String(b.expectedReturnDate || '').trim();
+      const accessories: string[] = Array.isArray(b.accessories)
+        ? b.accessories.map((x: any) => String(x).trim()).filter(Boolean)
+        : [];
+      const replacedFaultTerminalId = String(b.replacedFaultTerminalId || '').trim();
+      const notes = String(b.notes || '').trim();
+      const syncToCaoliao = b.syncToCaoliao !== false;
+
+      if (!borrowDepartment) {
+        return res.status(400).json({ success: false, error: '请选择借用科室' });
+      }
+      if (!borrowerName) {
+        return res.status(400).json({ success: false, error: '请填写借用人姓名' });
+      }
+      if (!expectedReturnDate) {
+        return res.status(400).json({ success: false, error: '请设置预计归还日期' });
+      }
+
+      const operatorName = safeDecodeHeader(req.headers['x-user-name']) || '医工科';
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+      const loanDate = new Date().toISOString().slice(0, 10);
+      const loanNo = generateTerminalVoucherNo('JYD');
+      const tempLocation = `[借用·${borrowDepartment}] ${borrowLocation || borrowDepartment}`;
+
+      let replacedTerminal: TerminalAssetRecord | undefined;
+      let replacedTerminalName: string | undefined;
+      if (replacedFaultTerminalId && replacedFaultTerminalId !== cur.id) {
+        const repIdx = terminalsStore.findIndex((t) => t.id === replacedFaultTerminalId);
+        if (repIdx !== -1) {
+          const faultCur = terminalsStore[repIdx];
+          replacedTerminalName = faultCur.name;
+          const faultLog: TerminalCirculationLog = {
+            id: `TCL-${Date.now()}-REP-${Math.floor(100 + Math.random() * 900)}`,
+            voucherNo: loanNo,
+            action: 'fault_replace',
+            timestamp: nowStr,
+            operatorName,
+            fromDepartment: faultCur.department,
+            toDepartment: faultCur.department,
+            fromLocation: faultCur.location,
+            toLocation: faultCur.location,
+            relatedTerminalId: cur.id,
+            relatedTerminalName: cur.name,
+            reason: `故障报修由备机「${cur.name}」临时顶替`,
+            notes: notes || undefined
+          };
+          replacedTerminal = {
+            ...faultCur,
+            status: '故障待修',
+            circulationLogs: [faultLog, ...(Array.isArray(faultCur.circulationLogs) ? faultCur.circulationLogs : [])].slice(0, 100),
+            updatedAt: nowStr
+          };
+          terminalsStore[repIdx] = replacedTerminal;
+        }
+      }
+
+      let caoliaoSynced = false;
+      let caoliaoSyncNote = '未启用草料云端同步';
+      if (syncToCaoliao) {
+        const cfg = loadCaoliaoSyncConfig();
+        const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+        if (!isNumericCaoliaoId(cur.codeId)) {
+          caoliaoSyncNote = '该终端尚未绑定草料数字活码，仅更新本地台账';
+        } else if (!apiKey) {
+          caoliaoSyncNote = '未配置草料 V2 密钥，仅更新本地台账';
+        } else {
+          try {
+            // 临时借用仅更新草料「当前所在位置」，保持原「归属科室」不变
+            const syncRes = await updateCaoliaoTerminalSubcode({
+              qrcodeId: String(cur.codeId),
+              location: tempLocation,
+              apiKey
+            });
+            caoliaoSynced = syncRes.synced;
+            caoliaoSyncNote = syncRes.note;
+          } catch (syncErr: any) {
+            caoliaoSynced = false;
+            caoliaoSyncNote = `草料位置同步失败（借用登记已生效）：${syncErr.message || '网络异常'}`;
+          }
+        }
+      }
+
+      const activeLoan: TerminalActiveLoan = {
+        loanNo,
+        borrowDepartment,
+        borrowerName,
+        borrowerPhone: borrowerPhone || undefined,
+        borrowLocation: borrowLocation || undefined,
+        loanReason,
+        accessories,
+        loanDate,
+        expectedReturnDate,
+        operatorName,
+        previousStatus: cur.status,
+        previousLocation: cur.location,
+        replacedFaultTerminalId: replacedTerminal?.id,
+        replacedFaultTerminalName: replacedTerminalName,
+        notes: notes || undefined
+      };
+
+      const borrowLog: TerminalCirculationLog = {
+        id: `TCL-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        voucherNo: loanNo,
+        action: 'borrow',
+        timestamp: nowStr,
+        operatorName,
+        fromDepartment: cur.department,
+        toDepartment: borrowDepartment,
+        fromLocation: cur.location,
+        toLocation: tempLocation,
+        borrowerName,
+        borrowerPhone: borrowerPhone || undefined,
+        expectedReturnDate,
+        accessories,
+        relatedTerminalId: replacedTerminal?.id,
+        relatedTerminalName: replacedTerminalName,
+        reason: loanReason,
+        notes: notes || undefined,
+        caoliaoSynced,
+        caoliaoSyncNote
+      };
+
+      const updated: TerminalAssetRecord = {
+        ...cur,
+        status: '借用中',
+        location: tempLocation,
+        activeLoan,
+        circulationLogs: [borrowLog, ...(Array.isArray(cur.circulationLogs) ? cur.circulationLogs : [])].slice(0, 100),
+        lastCaoliaoSyncAt: caoliaoSynced ? nowStr : cur.lastCaoliaoSyncAt,
+        updatedAt: nowStr
+      };
+      terminalsStore[idx] = updated;
+      savePersistentTerminals(terminalsStore);
+
+      res.json({
+        success: true,
+        message: `借用登记完成（单号 ${loanNo}）：已借出至「${borrowDepartment} · ${borrowerName}」，预计 ${expectedReturnDate} 归还${caoliaoSynced ? '，草料当前位置已同步' : ''}`,
+        data: updated,
+        replacedTerminal,
+        log: borrowLog,
+        stats: buildTerminalStats(terminalsStore)
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '终端借用登记失败' });
+    }
+  });
+
+  // 17.11.11 终端借用归还核验（核验配件完好度 + 恢复状态与原位置 + 同步还原草料活码位置）
+  app.post('/api/terminals/:id/return', requireRbac(canEditEquipmentByPolicy, '终端借用归还'), async (req, res) => {
+    try {
+      const id = String(req.params.id || '');
+      const idx = terminalsStore.findIndex((t) => t.id === id);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: '未找到指定终端记录' });
+      }
+      const cur = terminalsStore[idx];
+      if (cur.status !== '借用中' || !cur.activeLoan) {
+        return res.status(400).json({ success: false, error: '该终端当前不处于借用状态，无需归还' });
+      }
+
+      const b = req.body || {};
+      const allowedConditions: Array<'完好齐全' | '配件缺失' | '存在故障'> = ['完好齐全', '配件缺失', '存在故障'];
+      const returnCondition: '完好齐全' | '配件缺失' | '存在故障' = allowedConditions.includes(b.returnCondition)
+        ? b.returnCondition
+        : '完好齐全';
+      const allowedReturnStatuses: TerminalStatus[] = ['在用正常', '备用库房', '故障待修', '停用/待报废'];
+      const fallbackStatus: TerminalStatus =
+        returnCondition === '存在故障'
+          ? '故障待修'
+          : cur.activeLoan.previousStatus && cur.activeLoan.previousStatus !== '借用中'
+            ? cur.activeLoan.previousStatus
+            : '备用库房';
+      const nextStatus: TerminalStatus = allowedReturnStatuses.includes(b.returnStatus)
+        ? b.returnStatus
+        : fallbackStatus;
+      const nextLocation =
+        String(b.returnLocation || '').trim() || cur.activeLoan.previousLocation || cur.department;
+      const checkedAccessories: string[] = Array.isArray(b.checkedAccessories)
+        ? b.checkedAccessories.map((x: any) => String(x).trim()).filter(Boolean)
+        : cur.activeLoan.accessories || [];
+      const notes = String(b.notes || '').trim();
+      const syncToCaoliao = b.syncToCaoliao !== false;
+
+      const operatorName = safeDecodeHeader(req.headers['x-user-name']) || '医工科';
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+      const actualReturnDate = new Date().toISOString().slice(0, 10);
+      const voucherNo = generateTerminalVoucherNo('GHD');
+
+      let caoliaoSynced = false;
+      let caoliaoSyncNote = '未启用草料云端同步';
+      if (syncToCaoliao) {
+        const cfg = loadCaoliaoSyncConfig();
+        const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+        if (!isNumericCaoliaoId(cur.codeId)) {
+          caoliaoSyncNote = '该终端尚未绑定草料数字活码，仅更新本地台账';
+        } else if (!apiKey) {
+          caoliaoSyncNote = '未配置草料 V2 密钥，仅更新本地台账';
+        } else {
+          try {
+            const syncRes = await updateCaoliaoTerminalSubcode({
+              qrcodeId: String(cur.codeId),
+              location: nextLocation,
+              apiKey
+            });
+            caoliaoSynced = syncRes.synced;
+            caoliaoSyncNote = syncRes.note;
+          } catch (syncErr: any) {
+            caoliaoSynced = false;
+            caoliaoSyncNote = `草料位置还原失败（归还入账已生效）：${syncErr.message || '网络异常'}`;
+          }
+        }
+      }
+
+      const prevLoan = cur.activeLoan;
+      const returnLog: TerminalCirculationLog = {
+        id: `TCL-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        voucherNo,
+        action: 'return',
+        timestamp: nowStr,
+        operatorName,
+        fromDepartment: prevLoan.borrowDepartment,
+        toDepartment: cur.department,
+        fromLocation: cur.location,
+        toLocation: nextLocation,
+        borrowerName: prevLoan.borrowerName,
+        borrowerPhone: prevLoan.borrowerPhone,
+        expectedReturnDate: prevLoan.expectedReturnDate,
+        actualReturnDate,
+        accessories: checkedAccessories,
+        returnCondition,
+        relatedTerminalId: prevLoan.replacedFaultTerminalId,
+        relatedTerminalName: prevLoan.replacedFaultTerminalName,
+        reason: `归还原借用单 ${prevLoan.loanNo}（验收：${returnCondition}）`,
+        notes: notes || undefined,
+        caoliaoSynced,
+        caoliaoSyncNote
+      };
+
+      const updated: TerminalAssetRecord = {
+        ...cur,
+        status: nextStatus,
+        location: nextLocation,
+        activeLoan: null,
+        circulationLogs: [returnLog, ...(Array.isArray(cur.circulationLogs) ? cur.circulationLogs : [])].slice(0, 100),
+        lastCaoliaoSyncAt: caoliaoSynced ? nowStr : cur.lastCaoliaoSyncAt,
+        updatedAt: nowStr
+      };
+      terminalsStore[idx] = updated;
+      savePersistentTerminals(terminalsStore);
+
+      res.json({
+        success: true,
+        message: `归还验收完成（单号 ${voucherNo}）：已核验「${returnCondition}」并恢复为「${nextStatus}」${caoliaoSynced ? '，草料当前位置已还原' : ''}`,
+        data: updated,
+        log: returnLog,
+        stats: buildTerminalStats(terminalsStore)
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '终端归还办理失败' });
+    }
+  });
+
+  // 17.11.12 手动推送单台终端最新科室/位置/IP/主机名至草料活码云端（码面不变、内容即时刷新）
+  app.post('/api/terminals/:id/sync-caoliao-fields', requireRbac(canEditEquipmentByPolicy, '同步终端字段至草料活码'), async (req, res) => {
+    try {
+      const id = String(req.params.id || '');
+      const idx = terminalsStore.findIndex((t) => t.id === id);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: '未找到指定终端记录' });
+      }
+      const cur = terminalsStore[idx];
+      if (!isNumericCaoliaoId(cur.codeId)) {
+        return res.status(400).json({ success: false, error: '该终端尚未绑定草料数字活码，请先执行一键生码' });
+      }
+      const cfg = loadCaoliaoSyncConfig();
+      const { apiKey } = resolveCaoliaoV2ApiKey(cfg.apiKey);
+      if (!apiKey) {
+        return res.status(400).json({ success: false, error: '尚未配置草料 OpenAPI V2 密钥' });
+      }
+
+      const syncResult = await updateCaoliaoTerminalSubcode({
+        qrcodeId: String(cur.codeId),
+        department: cur.department,
+        location: cur.location || cur.department,
+        ipAddress: cur.ipAddress,
+        hostname: cur.hostname,
+        name: cur.name,
+        apiKey
+      });
+
+      const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+      const updated: TerminalAssetRecord = {
+        ...cur,
+        lastCaoliaoSyncAt: syncResult.synced ? nowStr : cur.lastCaoliaoSyncAt,
+        updatedAt: nowStr
+      };
+      terminalsStore[idx] = updated;
+      savePersistentTerminals(terminalsStore);
+
+      res.json({
+        success: syncResult.synced,
+        message: syncResult.note,
+        data: updated,
+        syncResult
+      });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || '同步草料活码字段失败' });
     }
   });
 
@@ -6811,7 +9599,7 @@ ${userQuestion}
   });
 
   // 17.9.13 预派工/拟定工程师暂存接口 (Pre-Dispatch Staging for Internal Discussion)
-  app.post('/api/work-orders/:id/pre-dispatch', requireRbac(canPreDispatchWorkOrderByPolicy, '预派工拟定工程师'), (req, res) => {
+  app.post('/api/work-orders/:id/pre-dispatch', requireRbac(canPreDispatchWorkOrderByPolicy, '预派工拟定工程师'), async (req, res) => {
     try {
       const { id } = req.params;
       const { engineerId, engineerName, engineerPhone, preDispatcherName, authorRole, notes, discussionMessage } = req.body;
@@ -6933,11 +9721,41 @@ ${userQuestion}
         }
       }
 
+      const preDispatchNotice = createAndBroadcastEngineerDispatchNotice(foundOrder, {
+        isPreDispatch: true,
+        engineerId,
+        engineerName,
+        dispatcherName: preDispatcherName || extractRequestUser(req)?.name || '医工调度中心',
+        notes,
+        isOutsourced: foundOrder.dispatchChannel === 'outsourced',
+        externalPartner: foundOrder.externalPartner
+      });
+
+      let caoliaoNotifyLog: CaoliaoDispatchNotifyLog | null = null;
+      if (req.body?.caoliaoNotifyConfig?.enabled) {
+        try {
+          const cbRes = await executeCaoliaoDispatchNotifyCallback({
+            workOrder: foundOrder,
+            triggerStage: 'pre_dispatch',
+            operatorName: preDispatcherName || extractRequestUser(req)?.name || '医工调度中心',
+            isOutsourced: foundOrder.dispatchChannel === 'outsourced',
+            externalPartner: foundOrder.externalPartner,
+            notes,
+            notifyConfig: req.body.caoliaoNotifyConfig
+          });
+          caoliaoNotifyLog = cbRes.log;
+        } catch (cbErr) {
+          console.warn('[CaoliaoDispatchNotify] pre-dispatch callback warning:', cbErr);
+        }
+      }
+
       res.json({
         success: true,
-        message: `已暂存预派工并拟定工程师【${engineerName}】，可继续在系统内开展讨论确认。`,
+        message: `已暂存预派工并拟定工程师【${engineerName}】，已同步推送协同提醒。`,
         order: foundOrder,
-        data: foundOrder
+        data: foundOrder,
+        dispatchNotice: preDispatchNotice,
+        caoliaoNotifyLog
       });
     } catch (e: any) {
       res.status(500).json({ success: false, error: e.message });
@@ -6989,7 +9807,7 @@ ${userQuestion}
   });
 
   // 17.9.14 正式派工调度执行接口 (Dispatch Assign)
-  app.post('/api/work-orders/:id/dispatch', requireRbac(canDispatchWorkOrderByPolicy, '确认正式下发派工工单'), (req, res) => {
+  app.post('/api/work-orders/:id/dispatch', requireRbac(canDispatchWorkOrderByPolicy, '确认正式下发派工工单'), async (req, res) => {
     try {
       const { id } = req.params;
       const {
@@ -7200,15 +10018,47 @@ ${userQuestion}
         }
       }
 
+      // 实时向被指派的责任工程师推送派工消息通知（服务端持久化 + SSE 即时推送）
+      const dispatchNotice = createAndBroadcastEngineerDispatchNotice(foundOrder, {
+        isPreDispatch: false,
+        engineerId,
+        engineerName,
+        dispatcherName: dispatcherName || extractRequestUser(req)?.name || '医工调度中心',
+        notes: notes || foundOrder.dispatchNotes,
+        isOutsourced,
+        externalPartner
+      });
+
+      // 同步回写草料活码并向【工程师 + 报修科室主任 + 临床报修人】三方回传派工消息（表单填写通知 / 审批申请 / @协作）
+      let caoliaoNotifyLog: CaoliaoDispatchNotifyLog | null = null;
+      try {
+        const cbRes = await executeCaoliaoDispatchNotifyCallback({
+          workOrder: foundOrder,
+          triggerStage: 'dispatch',
+          operatorName: dispatcherName || extractRequestUser(req)?.name || '医工调度中心',
+          isOutsourced,
+          externalPartner,
+          notes: notes || foundOrder.dispatchNotes,
+          notifyConfig: req.body?.caoliaoNotifyConfig
+        });
+        caoliaoNotifyLog = cbRes.log;
+      } catch (cbErr) {
+        console.warn('[CaoliaoDispatchNotify] dispatch callback warning:', cbErr);
+      }
+
+      const notifiedNames = caoliaoNotifyLog?.recipients?.map((r) => r.name).filter(Boolean).join('、') || engineerName;
+
       res.json({
         success: true,
         message: isOutsourced
-          ? `外协协同派工成功！已转派【${externalPartner}】${linkedProject ? `并自动在设备项目台账立项(${linkedProject.id})` : ''}，院内监护工程师：${engineerName}。`
-          : `正式派工成功！已指派工程师【${engineerName}】${linkedProject ? `，已同步立项至设备项目台账(${linkedProject.id})` : ''}。`,
+          ? `外协协同派工成功！已转派【${externalPartner}】${linkedProject ? `并自动在设备项目台账立项(${linkedProject.id})` : ''}，已向【${notifiedNames}】推送派工通知与草料回执。`
+          : `正式派工成功！已指派工程师【${engineerName}】，并向【${notifiedNames}】推送院内及草料微信派工消息${linkedProject ? `（已同步立项 ${linkedProject.id}）` : ''}。`,
         order: foundOrder,
         data: foundOrder,
         vendorCollabOrder: createdVendorCollabOrder,
-        linkedProject
+        linkedProject,
+        dispatchNotice,
+        caoliaoNotifyLog
       });
     } catch (e: any) {
       res.status(500).json({ success: false, error: e.message });
@@ -7275,6 +10125,32 @@ ${userQuestion}
           });
           savePersistentEquipment(equipmentStore);
         }
+      }
+
+      // 异步回写草料活码：工程师现场接单/到场/待配件/修复待验收进度 (work_order)
+      const woActionMap: Record<string, string> = {
+        accepted: 'wo_accepted',
+        arrived_inspecting: 'wo_arrived',
+        waiting_parts: 'wo_waiting_parts',
+        repaired_pending_acceptance: 'wo_repaired'
+      };
+      void enqueueCaoliaoDomainWriteback(
+        buildWorkOrderWritebackInput(
+          foundOrder,
+          woActionMap[foundOrder.status] || 'wo_field_updated',
+          equipmentStore,
+          foundOrder.assignedEngineerName || extractRequestUser(req)?.name || '现场工程师'
+        )
+      );
+
+      // 工程师接单/到场/完工后自动签收对应的派工定向通知
+      if (['accepted', 'arrived_inspecting', 'repaired_pending_acceptance', 'closed'].includes(foundOrder.status)) {
+        const reqUser = extractRequestUser(req);
+        acknowledgeDispatchNoticesForWorkOrder(
+          foundOrder.id,
+          foundOrder.assignedEngineerName || reqUser?.name,
+          foundOrder.assignedEngineerId || reqUser?.id
+        );
       }
 
       res.json({ success: true, data: foundOrder, order: foundOrder, linkedProject });
@@ -7370,6 +10246,16 @@ ${userQuestion}
           savePersistentEquipment(equipmentStore);
         }
       }
+
+      // 异步回写草料活码：临床验收通过与五星评价闭环 (work_order)
+      void enqueueCaoliaoDomainWriteback(
+        buildWorkOrderWritebackInput(
+          foundOrder,
+          'wo_clinical_accepted',
+          equipmentStore,
+          foundOrder.acceptanceStaffName || extractRequestUser(req)?.name || '临床验收人'
+        )
+      );
 
       res.json({ success: true, data: foundOrder, order: foundOrder, auditGate });
     } catch (e: any) {
@@ -7904,6 +10790,59 @@ ${userQuestion}
     res.download(snapPath, safeName);
   });
 
+  // 19.4b 实时消息通知推送流 (SSE) 与工程师未读派工拉取接口
+  app.get('/api/notifications/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof (res as any).flushHeaders === 'function') {
+      (res as any).flushHeaders();
+    }
+
+    notificationSseClients.add(res);
+    const reqUser = extractRequestUser(req);
+    const userId = String(req.query.userId || reqUser?.id || '').trim();
+    const userName = String(req.query.userName || reqUser?.name || '').trim();
+
+    const pendingDispatches = noticesStore.filter(
+      n => doesDispatchNoticeTargetUser(n, userId, userName) && !hasUserReadServerNotice(n, userId, userName)
+    );
+
+    res.write(`event: connected\ndata: ${JSON.stringify({ connectedAt: new Date().toISOString(), pendingDispatches })}\n\n`);
+
+    const keepAliveTimer = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(keepAliveTimer);
+        notificationSseClients.delete(res);
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAliveTimer);
+      notificationSseClients.delete(res);
+    });
+  });
+
+  app.get('/api/notifications/pending-dispatch', (req, res) => {
+    try {
+      const reqUser = extractRequestUser(req);
+      const userId = String(req.query.userId || reqUser?.id || '').trim();
+      const userName = String(req.query.userName || reqUser?.name || '').trim();
+      if (!userId && !userName) {
+        return res.json({ success: true, data: [] });
+      }
+      const pending = noticesStore.filter(
+        n => doesDispatchNoticeTargetUser(n, userId, userName) && !hasUserReadServerNotice(n, userId, userName)
+      );
+      res.json({ success: true, data: pending });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
   // 19.5 全院分级消息通知与管理统一下发专区 API
   app.get('/api/notices', (_req, res) => {
     try {
@@ -7960,6 +10899,7 @@ ${userQuestion}
 
       noticesStore = [newNotice, ...noticesStore];
       savePersistentNotices(noticesStore);
+      broadcastSseEvent('notices_updated', { noticeId: newNotice.id });
       res.status(201).json({ success: true, data: newNotice });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
@@ -8006,6 +10946,7 @@ ${userQuestion}
       const updated: HospitalNotice = { ...current, readReceipts: existingReceipts };
       noticesStore[idx] = updated;
       savePersistentNotices(noticesStore);
+      broadcastSseEvent('notices_updated', { noticeId: id });
       res.json({ success: true, data: updated });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
@@ -9220,6 +12161,9 @@ ${userQuestion}
         upsertDynamicProjectRecord(updatedProj);
       }
 
+      // 异步回写草料活码：新发起院内审批单节点 (approval)
+      void enqueueCaoliaoDomainWriteback(buildApprovalWritebackInput(payload, equipmentStore));
+
       res.json({ success: true, data: payload });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
@@ -9278,6 +12222,9 @@ ${userQuestion}
           }
         });
       });
+
+      // 异步回写草料活码：审批流转每一签批节点（同意/驳回/终审/归档）自动同步 (approval)
+      void enqueueCaoliaoDomainWriteback(buildApprovalWritebackInput(saved, equipmentStore));
 
       res.json({ success: true, data: saved });
     } catch (err: any) {
@@ -10302,6 +13249,15 @@ ${userQuestion}
 
       savePersistentWorkOrders(workOrdersStore);
 
+      void enqueueCaoliaoDomainWriteback(
+        buildWorkOrderWritebackInput(
+          foundOrder,
+          'wo_escalated_outsource',
+          equipmentStore,
+          operatorName || foundOrder.assignedEngineerName || '现场工程师'
+        )
+      );
+
       if (foundOrder.equipmentId) {
         const targetEq = equipmentStore.find(e => e.id === foundOrder.equipmentId);
         if (targetEq && Array.isArray(targetEq.repairRecords)) {
@@ -11088,6 +14044,14 @@ ${userQuestion}
       return false;
     }
   })();
+
+  // 确保所有未匹配的 /api/* 路由始终返回明确 JSON 404，绝不回退为 SPA HTML 页面
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({
+      success: false,
+      error: `请求的接口不存在 (${req.method} ${req.path})`
+    });
+  });
 
   const isForceViteDev = process.env.FORCE_VITE_DEV === 'true';
 

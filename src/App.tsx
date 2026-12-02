@@ -28,7 +28,8 @@ import {
   NmpaCategoryMasterItem,
   AuthUser,
   OverdueFilingRecord,
-  EquipmentViewMode
+  EquipmentViewMode,
+  HospitalNotice
 } from './types';
 import { DEFAULT_NMPA_CATEGORY_MASTER } from './utils/nmpaCategoryData';
 import { INITIAL_EQUIPMENT } from './mockData';
@@ -63,12 +64,20 @@ import {
 import { getEquipmentValidityInfo } from './utils/validityUtils';
 import { getEquipmentCalibrationInfo } from './utils/calibrationUtils';
 import { getEquipmentHealthScore } from './utils/equipmentUtils';
+import { enqueueBidirectionalWritebackSafe } from './utils/caoliaoWritebackClient';
 import type { LaminarModalTab } from './components/LaminarFilterModal';
 import { isNonMedicalSpecialEquipment, buildPresetOperatingRoomLaminarUnits, buildPresetLaminarTopologyRooms } from './utils/laminarFilterUtils';
 import { buildDefaultNonMedicalSeedEquipment } from './utils/specialRegulatoryStore';
 import { installGlobalButtonSoundListener, playUiSound } from './utils/uiSoundEffects';
 import type { LaminarFilterStageKey, LaminarTopologyRoom } from './types';
 import { DEFAULT_PARTNERS, findOrCreatePartnerProfile } from './utils/partnerData';
+import {
+  isDispatchNoticeForUser,
+  hasUserReadNotice,
+  playDispatchChime,
+  showDesktopDispatchNotification
+} from './utils/noticeUtils';
+import { EngineerDispatchAlertModal } from './components/EngineerDispatchAlertModal';
 
 function lazyNamed<T extends React.ComponentType<any>>(
   loader: () => Promise<Record<string, any>>,
@@ -131,6 +140,7 @@ const CalibrationAgencyModal = lazyNamed(() => import('./components/CalibrationA
 const DepartmentDetailModal = lazyNamed(() => import('./components/DepartmentDetailModal'), 'DepartmentDetailModal');
 const MaintenancePlansView = lazyNamed(() => import('./components/MaintenancePlansView'), 'MaintenancePlansView');
 const RepairLogsView = lazyNamed(() => import('./components/RepairLogsView'), 'RepairLogsView');
+const FormRecordsCenterView = lazyNamed(() => import('./components/FormRecordsCenterView'), 'FormRecordsCenterView');
 const DispatchWorkOrderView = lazyNamed(() => import('./components/DispatchWorkOrderView'), 'DispatchWorkOrderView');
 const DutyRosterView = lazyNamed(() => import('./components/DutyRosterView'), 'DutyRosterView');
 const DepartmentTimelineView = lazyNamed(() => import('./components/DepartmentTimelineView'), 'DepartmentTimelineView');
@@ -157,6 +167,7 @@ const EquipmentScrapWorkflowView = lazyNamed(() => import('./components/scrap/Eq
 const SmartManagementRatingView = lazyNamed(() => import('./components/smart_management/SmartManagementRatingView'), 'SmartManagementRatingView');
 const EquipmentDigitalTwinSandbox = lazyNamed(() => import('./components/smart_management/EquipmentDigitalTwinSandbox'), 'EquipmentDigitalTwinSandbox');
 const NonMedicalLedgerView = lazyNamed(() => import('./components/regulatory_special/NonMedicalLedgerView'), 'NonMedicalLedgerView');
+const TerminalManagementView = lazyNamed(() => import('./components/regulatory_special/TerminalManagementView'), 'TerminalManagementView');
 const LaminarManagementView = lazyNamed(() => import('./components/regulatory_special/LaminarManagementView'), 'LaminarManagementView');
 const SpecialEquipmentView = lazyNamed(() => import('./components/regulatory_special/SpecialEquipmentView'), 'SpecialEquipmentView');
 const HyperbaricChamberView = lazyNamed(() => import('./components/regulatory_special/HyperbaricChamberView'), 'HyperbaricChamberView');
@@ -628,6 +639,160 @@ export default function App() {
   const [globalDirectAssignOrder, setGlobalDirectAssignOrder] = useState<EngineeringWorkOrder | null>(null);
   const [focusedDispatchOrderId, setFocusedDispatchOrderId] = useState<string | null>(null);
 
+  // 实时工程师定向派工通知队列 (由服务端 SSE 实时推送 + 登录时拉取未读)
+  const [pendingDispatchNotices, setPendingDispatchNotices] = useState<HospitalNotice[]>([]);
+  const dismissedDispatchIdsRef = React.useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    dismissedDispatchIdsRef.current.clear();
+    setPendingDispatchNotices([]);
+    if (!currentUser) return;
+
+    let cancelled = false;
+    const params = new URLSearchParams();
+    if (currentUser.id) params.set('userId', currentUser.id);
+    if (currentUser.name) params.set('userName', currentUser.name);
+
+    const mergeIncomingNotices = (incoming: HospitalNotice[], shouldAlertNew: boolean) => {
+      if (cancelled || !Array.isArray(incoming) || incoming.length === 0) return;
+      const matched = incoming.filter(
+        n =>
+          isDispatchNoticeForUser(n, currentUser) &&
+          !hasUserReadNotice(n, currentUser) &&
+          !dismissedDispatchIdsRef.current.has(n.id)
+      );
+      if (matched.length === 0) return;
+
+      setPendingDispatchNotices(prev => {
+        const existingIds = new Set(prev.map(p => p.id));
+        const trulyNew = matched.filter(m => !existingIds.has(m.id));
+        if (trulyNew.length === 0) return prev;
+        if (shouldAlertNew) {
+          playDispatchChime();
+          showDesktopDispatchNotification(trulyNew[0]);
+        }
+        return [...trulyNew, ...prev];
+      });
+    };
+
+    // 1. 登录后立即拉取未读的定向派工消息
+    fetch(`/api/notifications/pending-dispatch?${params.toString()}`)
+      .then(r => r.json())
+      .then(json => {
+        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+          mergeIncomingNotices(json.data, true);
+        }
+      })
+      .catch(() => {});
+
+    // 2. 建立真实 SSE 实时推送通道，调度派工后目标工程师秒级弹出通知
+    let eventSource: EventSource | null = null;
+    try {
+      eventSource = new EventSource(`/api/notifications/stream?${params.toString()}`);
+      eventSource.addEventListener('connected', (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          if (Array.isArray(payload?.pendingDispatches)) {
+            mergeIncomingNotices(payload.pendingDispatches, false);
+          }
+        } catch {}
+      });
+      eventSource.addEventListener('engineer_dispatch', (evt: MessageEvent) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          if (payload?.notice) {
+            mergeIncomingNotices([payload.notice], true);
+            window.dispatchEvent(new CustomEvent('work_orders_updated'));
+            window.dispatchEvent(new CustomEvent('hospital_notices_updated'));
+          }
+        } catch {}
+      });
+      eventSource.addEventListener('notices_updated', () => {
+        window.dispatchEvent(new CustomEvent('hospital_notices_updated'));
+      });
+    } catch {
+      // 忽略极少数不支持 EventSource 的环境
+    }
+
+    return () => {
+      cancelled = true;
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  }, [currentUser?.id, currentUser?.name, currentUser?.employeeNo]);
+
+  const markDispatchNoticeRead = async (notice: HospitalNotice, acknowledged: boolean) => {
+    dismissedDispatchIdsRef.current.add(notice.id);
+    setPendingDispatchNotices(prev => prev.filter(n => n.id !== notice.id));
+    try {
+      await fetch(`/api/notices/${encodeURIComponent(notice.id)}/read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: currentUser?.id || currentUser?.employeeNo,
+          userName: currentUser?.name,
+          userRole: currentUser?.role,
+          department: currentUser?.departmentName || '医疗设备科',
+          acknowledged
+        })
+      });
+      window.dispatchEvent(new CustomEvent('hospital_notices_updated'));
+    } catch {
+      // ignore offline error
+    }
+  };
+
+  const handleAcceptDispatchNotice = async (notice: HospitalNotice) => {
+    const workOrderId = notice.dispatchMeta?.workOrderId || notice.relatedWorkOrderId;
+    const isPreDispatch = Boolean(notice.dispatchMeta?.isPreDispatch);
+
+    if (workOrderId && !isPreDispatch) {
+      try {
+        const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+        const res = await fetch(`/api/work-orders/${encodeURIComponent(workOrderId)}/field-update`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: 'accepted',
+            acceptedTime: nowStr,
+            assignedEngineerName: currentUser?.name || notice.targetUserNames?.[0]
+          })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.success) {
+          showToast(`已成功接单工单 ${workOrderId}，请尽快前往 ${notice.dispatchMeta?.department || '临床科室'} 排查处置！`, 'success');
+        } else {
+          showToast(json.error || `已签收派工通知 ${workOrderId}`, 'info');
+        }
+      } catch {
+        showToast(`已签收派工通知 ${workOrderId}`, 'info');
+      }
+    } else {
+      showToast(`已签收预派工协同通知，正在进入调度大厅参与方案确认`, 'success');
+    }
+
+    await markDispatchNoticeRead(notice, true);
+    window.dispatchEvent(new CustomEvent('work_orders_updated'));
+    if (workOrderId) {
+      setFocusedDispatchOrderId(workOrderId);
+      setActiveTab('dispatch');
+    }
+  };
+
+  const handleOpenDispatchFromNotice = async (notice: HospitalNotice) => {
+    await markDispatchNoticeRead(notice, false);
+    const workOrderId = notice.dispatchMeta?.workOrderId || notice.relatedWorkOrderId;
+    if (workOrderId) {
+      setFocusedDispatchOrderId(workOrderId);
+    }
+    setActiveTab('dispatch');
+  };
+
+  const handleDismissDispatchNotice = async (notice: HospitalNotice) => {
+    await markDispatchNoticeRead(notice, false);
+  };
+
   // 电视/大屏实时监控模式（支持 ?mode=wallboard 免登录只读直连，及系统内一键全屏进入）
   const [isStandaloneWallboard, setIsStandaloneWallboard] = useState<boolean>(() => {
     try {
@@ -1039,7 +1204,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const scanId = params.get('laminarScan');
       if (scanId) {
-        setActiveTab('ledger');
+        setActiveTab('laminar_health');
         setLaminarTargetDeviceId(scanId);
         setLaminarModalTab('scan_replace');
         setIsLaminarModalOpen(true);
@@ -1389,6 +1554,42 @@ export default function App() {
     const borrowedEq = targetEquipment || equipmentList.find(e => e.id === equipmentId);
     syncEquipmentBorrowToEmergencyLoans(borrowedEq, loanRecord);
 
+    if (borrowedEq) {
+      void enqueueBidirectionalWritebackSafe({
+        scenario: 'loan_scrap',
+        eventAction: 'loan_borrowed',
+        eventLabel: `应急设备借出：${borrowedEq.ownerDepartment || borrowedEq.department} → ${loanRecord.borrowingDepartment}`,
+        businessEntityId: loanRecord.id || `LOAN-${Date.now()}`,
+        businessTitle: `${borrowedEq.name} 跨科应急调配借出`,
+        equipmentId: borrowedEq.id,
+        equipmentName: borrowedEq.name,
+        equipmentModel: borrowedEq.model,
+        department: loanRecord.borrowingDepartment || borrowedEq.department,
+        codeId: borrowedEq.codeId,
+        rawFields: {
+          businessEntityId: loanRecord.id || `LOAN-${Date.now()}`,
+          actionTypeLabel: '应急调配借出',
+          departmentFlow: `${borrowedEq.ownerDepartment || borrowedEq.department} → ${loanRecord.borrowingDepartment}`,
+          borrowerSummary: `${loanRecord.borrowerName || '临床经办人'}`,
+          dueDateOrScrapBasis: `预计归还：${loanRecord.expectedReturnTime || '按院内调配约定'}`,
+          assetStatusAfter: '应急借用中',
+          operatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+        },
+        subcodeUpdates: {
+          department: `${loanRecord.borrowingDepartment}（借用中）`,
+          status: '应急借用中'
+        },
+        mobilePreviewLines: [
+          { label: '处置状态', value: '应急调配借出中', emphasis: 'warning' },
+          { label: '流向科室', value: `${borrowedEq.ownerDepartment || borrowedEq.department} → ${loanRecord.borrowingDepartment}` },
+          { label: '借用领用人', value: loanRecord.borrowerName || '临床领用人' },
+          { label: '预计归还', value: loanRecord.expectedReturnTime || '按调配单约定' }
+        ],
+        operatorName: currentUser?.name || loanRecord.borrowerName || '医工调配员',
+        operatorRole: currentUser?.role || '医学工程科'
+      });
+    }
+
     setBorrowModalEquipment(null);
 
     if (shouldPrint) {
@@ -1458,6 +1659,43 @@ export default function App() {
 
     syncEquipmentReturnToEmergencyLoans(equipmentId, returnDetails);
 
+    const returnedEq = targetEquipment || equipmentList.find(e => e.id === equipmentId);
+    if (returnedEq) {
+      void enqueueBidirectionalWritebackSafe({
+        scenario: 'loan_scrap',
+        eventAction: 'loan_returned',
+        eventLabel: `应急设备归还验收：恢复${returnDetails.equipmentStatusAfterReturn}`,
+        businessEntityId: completedRecord?.id || `RET-${Date.now()}`,
+        businessTitle: `${returnedEq.name} 借用归还核验`,
+        equipmentId: returnedEq.id,
+        equipmentName: returnedEq.name,
+        equipmentModel: returnedEq.model,
+        department: returnedEq.ownerDepartment || returnedEq.department,
+        codeId: returnedEq.codeId,
+        rawFields: {
+          businessEntityId: completedRecord?.id || `RET-${Date.now()}`,
+          actionTypeLabel: '应急设备归还验收',
+          departmentFlow: `${completedRecord?.borrowingDepartment || '借用科室'} → ${returnedEq.ownerDepartment || returnedEq.department}`,
+          borrowerSummary: `接收核验：${returnDetails.returnReceiverName}`,
+          dueDateOrScrapBasis: returnDetails.returnNotes || '配件齐全、开机自检正常',
+          assetStatusAfter: returnDetails.equipmentStatusAfterReturn,
+          operatedAt: returnDetails.actualReturnTime || new Date().toLocaleString('zh-CN', { hour12: false })
+        },
+        subcodeUpdates: {
+          department: returnedEq.ownerDepartment || returnedEq.department,
+          status: returnDetails.equipmentStatusAfterReturn
+        },
+        mobilePreviewLines: [
+          { label: '处置状态', value: `已归还 · ${returnDetails.equipmentStatusAfterReturn}`, emphasis: 'positive' },
+          { label: '归属科室', value: returnedEq.ownerDepartment || returnedEq.department },
+          { label: '验收接收人', value: returnDetails.returnReceiverName },
+          { label: '归还核验', value: returnDetails.returnNotes || '外观及功能核验合格' }
+        ],
+        operatorName: returnDetails.returnReceiverName || currentUser?.name || '医工调配员',
+        operatorRole: currentUser?.role || '医学工程科'
+      });
+    }
+
     setReturnModalEquipment(null);
 
     if (shouldPrint) {
@@ -1487,8 +1725,8 @@ export default function App() {
     if (specificItems && specificItems.length > 0) {
       setQrModalEquipment(specificItems);
     } else {
-      const selected = equipmentList.filter((eq) => selectedIds.includes(eq.id));
-      setQrModalEquipment(selected.length > 0 ? selected : equipmentList.slice(0, 10));
+      const selected = medicalDeviceLedgerEquipment.filter((eq) => selectedIds.includes(eq.id));
+      setQrModalEquipment(selected.length > 0 ? selected : filteredEquipment.slice(0, 10));
     }
     setIsQrModalOpen(true);
   };
@@ -1498,7 +1736,7 @@ export default function App() {
       showToast('权限不足：当前角色无权执行科室调拨', 'warning');
       return;
     }
-    const selected = equipmentList.filter((eq) => selectedIds.includes(eq.id));
+    const selected = medicalDeviceLedgerEquipment.filter((eq) => selectedIds.includes(eq.id));
     if (selected.length === 0) {
       showToast('请先勾选需要进行科室调拨的设备！', 'warning');
       return;
@@ -1543,6 +1781,45 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: itemsToUpdate, overwrite: false })
+      });
+
+      itemsToUpdate.slice(0, 20).forEach((item) => {
+        const beforeEq = equipmentList.find((e) => e.id === item.id);
+        void enqueueBidirectionalWritebackSafe({
+          scenario: 'equipment_ledger',
+          eventAction: 'batch_transfer',
+          eventLabel: `批量科室调拨：${beforeEq?.department || '原科室'} → ${newDept}`,
+          businessEntityId: item.id,
+          businessTitle: `${item.name} 科室调拨与地点变更`,
+          equipmentId: item.id,
+          equipmentName: item.name,
+          equipmentModel: item.model,
+          department: newDept,
+          codeId: item.codeId,
+          rawFields: {
+            equipmentId: item.id,
+            changeTypeLabel: '跨科室调拨',
+            departmentAfter: newDept,
+            locationAfter: locationStr,
+            statusAfter: item.status,
+            calibrationExpiry: item.nextCalibrationDate || '—',
+            changeReason: reason || '院内资产统筹调拨',
+            operatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+          },
+          subcodeUpdates: {
+            department: newDept,
+            location: locationStr,
+            status: item.status
+          },
+          mobilePreviewLines: [
+            { label: '变更类型', value: '跨科室调拨', emphasis: 'accent' },
+            { label: '调入科室', value: newDept, emphasis: 'positive' },
+            { label: '最新位置', value: locationStr },
+            { label: '调拨原因', value: reason || '院内资产调拨' }
+          ],
+          operatorName: currentUser?.name || newManager || '资产管理员',
+          operatorRole: currentUser?.role || '医学装备科'
+        });
       });
     } catch (err) {
       console.warn('Failed to save batch transfer to server', err);
@@ -1691,9 +1968,15 @@ export default function App() {
     return equipmentList;
   }, [equipmentList, currentUser]);
 
-  // Filtered and Sorted Equipment List
+  // 医疗器械台账专属数据源：严格剔除非医设备（非医设备统一归口至「非医设备台账」）
+  const medicalDeviceLedgerEquipment = useMemo(
+    () => userAccessibleEquipment.filter((item) => !isNonMedicalSpecialEquipment(item)),
+    [userAccessibleEquipment]
+  );
+
+  // Filtered and Sorted Medical Equipment List (never includes non-medical equipment)
   const filteredEquipment = useMemo(() => {
-    const list = userAccessibleEquipment.filter((item) => {
+    const list = medicalDeviceLedgerEquipment.filter((item) => {
       const kw = filterState.keyword.toLowerCase().trim();
       const ownerDept = item.ownerDepartment || item.department;
       const isCurrentlyBorrowed = Boolean(item.currentLoan && item.currentLoan.loanStatus !== 'returned');
@@ -1865,15 +2148,7 @@ export default function App() {
         }
       }
 
-      // 台账分类归属隔离筛选（全部 | 医疗器械 | 非医特殊设备）
-      let matchesAssetCategoryType = true;
-      if (filterState.assetCategoryType === 'medical') {
-        matchesAssetCategoryType = !isNonMedicalSpecialEquipment(item);
-      } else if (filterState.assetCategoryType === 'non_medical_special') {
-        matchesAssetCategoryType = isNonMedicalSpecialEquipment(item);
-      }
-
-      return matchesKeyword && matchesDept && matchesLoan && matchesStatus && matchesCategory && matchesLevel1 && matchesValidity && matchesCalibration && matchesOverdue && matchesQuickFilter && matchesAssetCategoryType;
+      return matchesKeyword && matchesDept && matchesLoan && matchesStatus && matchesCategory && matchesLevel1 && matchesValidity && matchesCalibration && matchesOverdue && matchesQuickFilter;
     });
 
     const field = filterState.sortField;
@@ -1984,20 +2259,10 @@ export default function App() {
 
       return 0;
     });
-  }, [userAccessibleEquipment, filterState]);
+  }, [medicalDeviceLedgerEquipment, filterState]);
 
-  const nonMedicalSpecialCount = useMemo(
-    () => userAccessibleEquipment.filter(e => isNonMedicalSpecialEquipment(e)).length,
-    [userAccessibleEquipment]
-  );
-
-  // 资产总览/KPI统计口径：默认排除非医特殊设备，勾选或切至非医特殊设备标签时自动计入
-  const statsScopeEquipment = useMemo(() => {
-    const shouldIncludeNonMed = includeNonMedicalSpecial || filterState.assetCategoryType === 'non_medical_special';
-    return shouldIncludeNonMed
-      ? filteredEquipment
-      : filteredEquipment.filter(e => !isNonMedicalSpecialEquipment(e));
-  }, [filteredEquipment, includeNonMedicalSpecial, filterState.assetCategoryType]);
+  // 医疗器械台账 KPI 统计口径：严格仅统计医疗器械（非医设备统一归口至非医设备台账）
+  const statsScopeEquipment = filteredEquipment;
 
   // Dynamically calculate stats based on current filtered & scoped equipment
   const filteredStats = useMemo(() => {
@@ -2081,8 +2346,11 @@ export default function App() {
     );
   };
 
-  // Add / Edit Equipment
-  const handleSaveEquipment = async (data: Partial<MedicalEquipment>) => {
+  // Add / Edit Equipment (supports one-click Save + Caoliao OpenAPI V2 Mint + Open Print Modal)
+  const handleSaveEquipment = async (
+    data: Partial<MedicalEquipment>,
+    options?: { autoMintAndPrint?: boolean }
+  ) => {
     if (editingDevice && !canEditEquipment(currentUser)) {
       showToast('权限不足：当前角色无权修改设备台账档案', 'warning');
       return;
@@ -2111,6 +2379,7 @@ export default function App() {
       }
     } else {
       // Add
+      let savedDevice: MedicalEquipment | null = null;
       try {
         const res = await fetch('/api/equipment', {
           method: 'POST',
@@ -2120,12 +2389,46 @@ export default function App() {
         if (!res.ok) return;
         const json = await res.json();
         if (json.success && json.data) {
+          savedDevice = json.data;
           setEquipmentList(prev => [json.data, ...prev]);
         } else {
           fetchEquipmentData();
         }
       } catch (err) {
         fetchEquipmentData();
+      }
+
+      if (savedDevice && options?.autoMintAndPrint) {
+        showToast(`设备「${savedDevice.name}」已入库，正在调用草料 OpenAPI V2 自动生码...`, 'info');
+        try {
+          const mintRes = await fetch('/api/caoliao/v2/create-codes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              equipmentIds: [savedDevice.id],
+              templateId: '131886095'
+            })
+          });
+          const mintText = await mintRes.text();
+          let mintJson: any = {};
+          try {
+            mintJson = JSON.parse(mintText);
+          } catch {
+            mintJson = { success: false, error: `生码接口返回异常 (HTTP ${mintRes.status})` };
+          }
+          if (mintRes.ok && mintJson.success && Array.isArray(mintJson.data?.updatedEquipments) && mintJson.data.updatedEquipments.length > 0) {
+            const mintedDevice: MedicalEquipment = mintJson.data.updatedEquipments[0];
+            setEquipmentList(prev => prev.map(e => e.id === mintedDevice.id ? mintedDevice : e));
+            showToast(`生码成功 (code_id: ${mintedDevice.codeId})！已打开标牌打印窗口，可直接打印贴码。`, 'success');
+            handleOpenQrModal([mintedDevice]);
+          } else {
+            showToast(mintJson.error || '设备已建档，但草料云端生码未完成，您可在打印窗口一键重试生码。', 'warning');
+            handleOpenQrModal([savedDevice]);
+          }
+        } catch {
+          showToast('设备已建档，草料云端生码请求异常，您可在打印窗口点击「一键调用草料正式生码」。', 'warning');
+          handleOpenQrModal([savedDevice]);
+        }
       }
     }
     setEditingDevice(null);
@@ -2433,7 +2736,7 @@ export default function App() {
           onQuickApprovals={() => setActiveTab('approvals')}
           onOpenMobileNotifications={() => setIsMobileNotificationDrawerOpen(true)}
           onSwitchToVendorPortal={handleLoginAsVendor}
-          pendingAlertsCount={stats.faultCount + pendingApprovalCount}
+          pendingAlertsCount={stats.faultCount + pendingApprovalCount + pendingDispatchNotices.length}
           faultCount={stats.faultCount}
           isClinicalQuickMode={isClinicalQuickMode}
           onToggleDualTrackMode={
@@ -2475,6 +2778,7 @@ export default function App() {
             ? 'p-2 sm:p-2.5 gap-2 overflow-hidden bg-[var(--app-bg)]' 
             : activeTab === 'ledger' ||
               activeTab === 'non_medical_ledger' ||
+              activeTab === 'terminal_management' ||
               activeTab === 'laminar_health' ||
               activeTab === 'special_equipment' ||
               activeTab === 'hyperbaric_chamber' ||
@@ -2484,6 +2788,7 @@ export default function App() {
               activeTab === 'project_ledger' ||
               activeTab === 'maintenance' ||
               activeTab === 'repairs' ||
+              activeTab === 'form_records_center' ||
               activeTab === 'parts_inventory' ||
               activeTab === 'emergency_reserve' ||
               activeTab === 'approvals' ||
@@ -2579,9 +2884,6 @@ export default function App() {
                  equipmentList={statsScopeEquipment}
                  activeStatusFilter={filterState.status}
                  onFilterByStatus={(status) => setFilterState(prev => ({ ...prev, status }))}
-                 includeNonMedicalSpecial={includeNonMedicalSpecial}
-                 onToggleIncludeNonMedicalSpecial={setIncludeNonMedicalSpecial}
-                 nonMedicalSpecialCount={nonMedicalSpecialCount}
                />
 
                <div className="bg-[var(--app-surface)] rounded-2xl border border-[var(--app-border)] shadow-[var(--app-shadow-card)] flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -2611,15 +2913,6 @@ export default function App() {
                    onOpenQrModal={() => handleOpenQrModal()}
                    onExportCsv={handleExportCsv}
                    onOpenAiDimensionModal={() => handleOpenAiDimensionModal()}
-                   onOpenLaminarModal={(tab) => {
-                     setLaminarModalTab(tab);
-                     setLaminarTargetDeviceId(null);
-                     setLaminarPreselectedStages(null);
-                     setIsLaminarModalOpen(true);
-                   }}
-                   onOpenLaminarHealth={() => setActiveTab('laminar_health')}
-                   onOpenNonMedicalLedger={() => setActiveTab('non_medical_ledger')}
-                   nonMedicalSpecialCount={nonMedicalSpecialCount}
                  />
 
                  {/* Segment 2: Data Table */}
@@ -2688,11 +2981,6 @@ export default function App() {
                    onPrintQrLabel={(device) => handleOpenQrModal([device])}
                    onOpenOverdueFiling={(device) => setOverdueFilingDevice(device)}
                    onOpenTroubleshootModal={handleOpenAiTroubleshoot}
-                   onOpenLaminarScan={(item) => {
-                     setLaminarTargetDeviceId(item.id);
-                     setLaminarModalTab('scan_replace');
-                     setIsLaminarModalOpen(true);
-                   }}
                    currentUser={currentUser}
                  />
 
@@ -2795,6 +3083,35 @@ export default function App() {
                }}
                onUpdateEquipment={(updated) => {
                  setEquipmentList(prev => prev.map(e => e.id === updated.id ? updated : e));
+                 void enqueueBidirectionalWritebackSafe({
+                   scenario: 'inspection_pm',
+                   eventAction: 'pm_maintenance_updated',
+                   eventLabel: '预防性保养 (PM) 与维保记录更新',
+                   businessEntityId: `PM-${updated.id}-${Date.now().toString().slice(-4)}`,
+                   businessTitle: `${updated.name} PM 维保执行回写`,
+                   equipmentId: updated.id,
+                   equipmentName: updated.name,
+                   equipmentModel: updated.model,
+                   department: updated.department,
+                   codeId: updated.codeId,
+                   rawFields: {
+                     equipmentId: updated.id,
+                     recordTypeLabel: '预防性保养 (PM) / 质控维护',
+                     resultLabel: `已完成 · 设备状态：${updated.status}`,
+                     checklistSummary: `下次检定/维保日期：${updated.nextCalibrationDate || updated.nextMaintenanceDate || '按计划周期'}`,
+                     inspectorName: currentUser?.name || '医工维保工程师',
+                     nextDueDate: updated.nextCalibrationDate || updated.nextMaintenanceDate || '—',
+                     operatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+                   },
+                   mobilePreviewLines: [
+                     { label: '任务类型', value: '预防性保养 (PM) 与质控', emphasis: 'accent' },
+                     { label: '核验结论', value: `已完成 · ${updated.status}`, emphasis: 'positive' },
+                     { label: '下次维保', value: updated.nextCalibrationDate || updated.nextMaintenanceDate || '按年度周期' },
+                     { label: '执行人员', value: currentUser?.name || '医学工程科' }
+                   ],
+                   operatorName: currentUser?.name || '医学工程科',
+                   operatorRole: currentUser?.role || '临床工程师'
+                 });
                }}
                onViewDeviceDetail={(device) => setDetailDevice(device)}
                onOpenLaminarScan={(device, stages) => {
@@ -2835,6 +3152,16 @@ export default function App() {
                onNavigateToTab={setActiveTab}
                onShowToast={showToast}
              />
+           )}
+
+           {activeTab === 'terminal_management' && (
+             <div className="h-full overflow-y-auto pr-0.5">
+               <TerminalManagementView
+                 departmentOptions={departments.map(d => d.name)}
+                 canEdit={canAddEquipment(currentUser)}
+                 onShowToast={showToast}
+               />
+             </div>
            )}
 
            {activeTab === 'laminar_health' && (
@@ -2932,6 +3259,19 @@ export default function App() {
                onNavigateToTab={(tab) => setActiveTab(tab)}
                onOpenRegulation={handleOpenRegulation}
                onDirectDispatch={handleOpenDirectDispatch}
+             />
+           )}
+
+           {activeTab === 'form_records_center' && (
+             <FormRecordsCenterView
+               equipmentList={userAccessibleEquipment}
+               currentUser={currentUser}
+               onViewEquipmentDetails={(item, initialTab) => {
+                 const fullItem = equipmentList.find(e => e.id === item.id || (item.codeId && String(e.codeId) === String(item.codeId))) || item;
+                 setDetailDevice(fullItem);
+                 setDetailInitialTab(initialTab as any);
+               }}
+               onNavigateToTab={(tab) => setActiveTab(tab)}
              />
            )}
 
@@ -3035,6 +3375,7 @@ export default function App() {
                  setIsQrModalOpen(true);
                }}
                onUpdateEquipmentLocation={(id, newLocation, newBuilding, newFloor, newDept) => {
+                 const target = equipmentList.find(e => e.id === id);
                  setEquipmentList(prev => prev.map(e => {
                    if (e.id === id) {
                      return {
@@ -3048,6 +3389,37 @@ export default function App() {
                    }
                    return e;
                  }));
+                 if (target) {
+                   void enqueueBidirectionalWritebackSafe({
+                     scenario: 'inspection_pm',
+                     eventAction: 'mobile_inspection_verified',
+                     eventLabel: `移动巡检与位置核验：${newLocation}`,
+                     businessEntityId: `INSP-${target.id}-${Date.now().toString().slice(-4)}`,
+                     businessTitle: `${target.name} 临床移动巡检盘点`,
+                     equipmentId: target.id,
+                     equipmentName: target.name,
+                     equipmentModel: target.model,
+                     department: newDept || target.department,
+                     codeId: target.codeId,
+                     rawFields: {
+                       equipmentId: target.id,
+                       recordTypeLabel: '移动巡检与位置校准',
+                       resultLabel: '在位正常 · 位置已核验',
+                       checklistSummary: `核验位置：${newLocation}${newDept ? `（科室：${newDept}）` : ''}`,
+                       inspectorName: currentUser?.name || '巡检工程师',
+                       nextDueDate: target.nextCalibrationDate || '—',
+                       operatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+                     },
+                     mobilePreviewLines: [
+                       { label: '巡检类型', value: '临床移动巡检盘点', emphasis: 'accent' },
+                       { label: '巡检结论', value: '在位核验通过', emphasis: 'positive' },
+                       { label: '核验位置', value: newLocation },
+                       { label: '巡检人员', value: currentUser?.name || '医工巡检员' }
+                     ],
+                     operatorName: currentUser?.name || '医工巡检员',
+                     operatorRole: currentUser?.role || '医学工程科'
+                   });
+                 }
                }}
                onSubmitStatusChange={handleSubmitStatusChange}
                onSubmitRepair={handleSubmitRepair}
@@ -3249,6 +3621,11 @@ export default function App() {
               onOpenWallboard={() => setIsWallboardMode(true)}
               equipmentList={equipmentList}
               onUpdateEquipment={setEquipmentList}
+              onOpenQrPrint={(items) => handleOpenQrModal(items)}
+              onOpenAddEquipment={() => {
+                setEditingDevice(null);
+                setIsAddModalOpen(true);
+              }}
               onViewEquipmentDetails={(item, initialTab) => {
                 // Find full item from equipmentList if possible
                 const fullItem = equipmentList.find(e => e.id === item.id || (item.codeId && String(e.codeId) === String(item.codeId))) || item;
@@ -3296,6 +3673,13 @@ export default function App() {
         onClose={() => setIsMobileNotificationDrawerOpen(false)}
         onNavigateToMobileCollaboration={() => setActiveTab('mobile_collaboration')}
         currentUserName={currentUser?.name}
+        currentUser={currentUser}
+        onAcceptDispatchNotice={handleAcceptDispatchNotice}
+        onOpenDispatchOrder={(workOrderId) => {
+          setIsMobileNotificationDrawerOpen(false);
+          setFocusedDispatchOrderId(workOrderId);
+          setActiveTab('dispatch');
+        }}
       />
       )}
 
@@ -3367,6 +3751,9 @@ export default function App() {
         onNavigateToScrap={() => {
           setDetailDevice(null);
           setActiveTab('scrap_workflow');
+        }}
+        onSelectEquipment={(nextEq) => {
+          setDetailDevice(nextEq);
         }}
       />
       )}
@@ -3609,9 +3996,9 @@ export default function App() {
       <ExportModal
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
-        allEquipment={userAccessibleEquipment}
+        allEquipment={medicalDeviceLedgerEquipment}
         filteredEquipment={filteredEquipment}
-        selectedEquipment={userAccessibleEquipment.filter(e => selectedIds.includes(e.id))}
+        selectedEquipment={medicalDeviceLedgerEquipment.filter(e => selectedIds.includes(e.id))}
       />
       )}
 
@@ -3620,6 +4007,11 @@ export default function App() {
         isOpen={isQrModalOpen}
         onClose={() => setIsQrModalOpen(false)}
         equipmentList={qrModalEquipment}
+        onEquipmentUpdated={(updatedItems) => {
+          const map = new Map(updatedItems.map((e) => [e.id, e]));
+          setEquipmentList((prev) => prev.map((e) => map.get(e.id) || e));
+          setQrModalEquipment((prev) => prev.map((e) => map.get(e.id) || e));
+        }}
       />
       )}
 
@@ -3979,6 +4371,17 @@ export default function App() {
           setActiveTab('project_ledger');
         }}
       />
+      )}
+      {/* 实时工程师派工任务通知弹窗（调度派工后被指派工程师即时收到） */}
+      {pendingDispatchNotices.length > 0 && (
+        <EngineerDispatchAlertModal
+          notice={pendingDispatchNotices[0]}
+          currentUser={currentUser}
+          pendingCount={pendingDispatchNotices.length}
+          onAcceptOrder={handleAcceptDispatchNotice}
+          onOpenDispatchHall={handleOpenDispatchFromNotice}
+          onDismiss={handleDismissDispatchNotice}
+        />
       )}
       </Suspense>
     </div>

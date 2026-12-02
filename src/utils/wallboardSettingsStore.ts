@@ -17,6 +17,102 @@ export type WallboardCardSurfaceStyle = 'standard' | 'crisp' | 'elevated';
 export type WallboardMetricFontScale = 'compact' | 'standard' | 'large';
 export type WallboardColumnLayoutId = 'balanced' | 'ai_focus' | 'wide_wings';
 
+export type WallboardPerspectiveId =
+  | 'engineer'
+  | 'dean'
+  | 'supervisor'
+  | 'department'
+  | 'annual'
+  | 'accreditation'
+  | 'roi';
+
+export type WallboardDepartmentMode = 'rotate_priority' | 'locked';
+
+export interface WallboardPerspectiveMeta {
+  id: WallboardPerspectiveId;
+  shortName: string;
+  label: string;
+  headerTitle: string;
+  headerSubtitle: string;
+  audience: string;
+  desc: string;
+}
+
+export const WALLBOARD_PERSPECTIVES: WallboardPerspectiveMeta[] = [
+  {
+    id: 'engineer',
+    shortName: '工程师运维',
+    label: '工程师实时运维视角',
+    headerTitle: 'AI 医学装备态势感知指挥大屏',
+    headerSubtitle: '全院装备态势感知 · 供气与维修双轨值守 · AI 主动风险研判',
+    audience: '医工处值班室 / 维修调度中心',
+    desc: '双轨值班、气体站与层流 9 机组遥测、AI 态势中枢、急救调配池与楼层热力全景',
+  },
+  {
+    id: 'dean',
+    shortName: '院长决策',
+    label: '院长决策视角',
+    headerTitle: '医院医学装备宏观决策指挥大屏',
+    headerSubtitle: '全院资产规模 · 生命支持完好红线 · 维保投入产出与院务决策摘要',
+    audience: '院长办公会 / 行政大厅主屏',
+    desc: '资产总值结构、核心完好率、维保占原值比、重点临床片区健康榜与高管决策要点',
+  },
+  {
+    id: 'supervisor',
+    shortName: '主管调度',
+    label: '科主任 / 主管视角',
+    headerTitle: '医工运维效能与班组 SLA 调度大屏',
+    headerSubtitle: 'P1-P4 响应履约 · 班组工单负荷 · 积压督办与平均修复时长监测',
+    audience: '医工科长办公室 / 晨会调度屏',
+    desc: '工单闭环率、MTTR 修复时长、SLA 四级达成率、工程师绩效负荷与超时督办清单',
+  },
+  {
+    id: 'department',
+    shortName: '临床科室',
+    label: '临床科室保障视角',
+    headerTitle: '临床科室医学装备专属保障大屏',
+    headerSubtitle: '本科室在用装备健康 · 报修实时进度 · 急救借调倒计时与责任医工直联',
+    audience: 'ICU / 手术室 / 急诊 / 重点临床护士站',
+    desc: '支持锁定单科室专屏投屏或重点临床科室自动轮播，透明呈现本科室设备与维修状态',
+  },
+  {
+    id: 'annual',
+    shortName: '年度总结',
+    label: '年度总结汇报视角',
+    headerTitle: '年度医学装备运维保障战报大屏',
+    headerSubtitle: '全年运保里程碑 · 月度故障与 AI 压降复盘 · 降本增效与优秀保障榜',
+    audience: '年终总结大会 / 职代会 / 领导视察汇报',
+    desc: '全年修复闭环总览、12 个月故障与预维压降复盘、服务科室贡献榜与工程师荣誉榜',
+  },
+  {
+    id: 'accreditation',
+    shortName: '三甲迎检',
+    label: '三甲评审迎检视角',
+    headerTitle: '三级甲等医院装备评审合规全景大屏',
+    headerSubtitle: '国家三甲评审红线 100% 达标墙 · 特种与射线装置定检 · 计量强检零盲区',
+    audience: '三甲等级评审现场 / 质控迎检汇报屏',
+    desc: '生命支持/特种/射线/层流/气站/不良事件全条款合规率与评审风险零盲区核查',
+  },
+  {
+    id: 'roi',
+    shortName: '大型效益',
+    label: '大型设备效益与成本视角',
+    headerTitle: '大型医学装备效益与止损决策大屏',
+    headerSubtitle: '单机维保原值比 30% 止损红线 · 役龄衰减梯队 · 更新换代与跨科共享测算',
+    audience: '装备管理委员会 / 财务绩效分析会',
+    desc: '高值资产原值结构、役龄与维保比散点红线预警、淘汰更新预算建议与共享效益',
+  },
+];
+
+export const WALLBOARD_PERSPECTIVE_MAP: Record<WallboardPerspectiveId, WallboardPerspectiveMeta> =
+  WALLBOARD_PERSPECTIVES.reduce(
+    (acc, item) => {
+      acc[item.id] = item;
+      return acc;
+    },
+    {} as Record<WallboardPerspectiveId, WallboardPerspectiveMeta>
+  );
+
 export interface WallboardSettings {
   // 1. 品牌与主标题
   hospitalName: string;
@@ -51,6 +147,14 @@ export interface WallboardSettings {
   screenBurnInProtection: boolean;
   announcementEnabled: boolean;
   announcementText: string;
+
+  // 5. 多视角分屏投屏与自动轮播策略
+  defaultPerspective: WallboardPerspectiveId;
+  carouselEnabled: boolean;
+  carouselPerspectives: WallboardPerspectiveId[];
+  carouselIntervalSec: number; // 30 | 60 | 120 | 300
+  departmentMode: WallboardDepartmentMode;
+  lockedDepartment: string;
 
   updatedAt?: string;
 }
@@ -239,6 +343,13 @@ export const DEFAULT_WALLBOARD_SETTINGS: WallboardSettings = {
   screenBurnInProtection: true,
   announcementEnabled: false,
   announcementText: WALLBOARD_ANNOUNCEMENT_TEMPLATES[0].text,
+
+  defaultPerspective: 'engineer',
+  carouselEnabled: false,
+  carouselPerspectives: ['engineer', 'dean', 'supervisor', 'accreditation'],
+  carouselIntervalSec: 60,
+  departmentMode: 'rotate_priority',
+  lockedDepartment: '',
 };
 
 export const WALLBOARD_SETTINGS_STORAGE_KEY = 'medtech_wallboard_settings_v1';
@@ -391,8 +502,62 @@ export function normalizeWallboardSettings(
       typeof input.announcementText === 'string'
         ? input.announcementText.trim().slice(0, 140)
         : DEFAULT_WALLBOARD_SETTINGS.announcementText,
+
+    defaultPerspective:
+      input.defaultPerspective && input.defaultPerspective in WALLBOARD_PERSPECTIVE_MAP
+        ? input.defaultPerspective
+        : DEFAULT_WALLBOARD_SETTINGS.defaultPerspective,
+    carouselEnabled:
+      typeof input.carouselEnabled === 'boolean'
+        ? input.carouselEnabled
+        : DEFAULT_WALLBOARD_SETTINGS.carouselEnabled,
+    carouselPerspectives:
+      Array.isArray(input.carouselPerspectives) && input.carouselPerspectives.length > 0
+        ? Array.from(
+            new Set(
+              input.carouselPerspectives.filter(
+                (p): p is WallboardPerspectiveId =>
+                  typeof p === 'string' && p in WALLBOARD_PERSPECTIVE_MAP
+              )
+            )
+          )
+        : [...DEFAULT_WALLBOARD_SETTINGS.carouselPerspectives],
+    carouselIntervalSec: [30, 60, 120, 300].includes(Number(input.carouselIntervalSec))
+      ? Number(input.carouselIntervalSec)
+      : DEFAULT_WALLBOARD_SETTINGS.carouselIntervalSec,
+    departmentMode:
+      input.departmentMode === 'locked' || input.departmentMode === 'rotate_priority'
+        ? input.departmentMode
+        : DEFAULT_WALLBOARD_SETTINGS.departmentMode,
+    lockedDepartment:
+      typeof input.lockedDepartment === 'string' ? input.lockedDepartment.trim().slice(0, 48) : '',
+
     updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : undefined,
   };
+}
+
+export function buildWallboardPerspectiveUrl(
+  perspective: WallboardPerspectiveId,
+  options?: { dept?: string; rotate?: boolean }
+): string {
+  if (typeof window === 'undefined') {
+    const params = new URLSearchParams({ mode: 'wallboard', view: perspective });
+    if (perspective === 'department' && options?.dept) params.set('dept', options.dept);
+    if (options?.rotate) params.set('rotate', '1');
+    return `?${params.toString()}`;
+  }
+  const u = new URL(window.location.href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set('mode', 'wallboard');
+  u.searchParams.set('view', perspective);
+  if (perspective === 'department' && options?.dept) {
+    u.searchParams.set('dept', options.dept);
+  }
+  if (options?.rotate) {
+    u.searchParams.set('rotate', '1');
+  }
+  return u.toString();
 }
 
 export function loadWallboardSettings(): WallboardSettings {

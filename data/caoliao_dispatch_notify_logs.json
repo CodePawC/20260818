@@ -1,0 +1,363 @@
+[
+  {
+    "workOrderId": "WO-CL-120073",
+    "equipmentId": "9865",
+    "equipmentName": "治疗呼吸机(生命支持)",
+    "department": "重症医学科",
+    "codeId": "133382556",
+    "triggerStage": "manual_resend",
+    "channels": [
+      "form_notify",
+      "at_collab"
+    ],
+    "recipients": [
+      {
+        "role": "engineer",
+        "roleLabel": "承接维修工程师",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "dept_director",
+        "roleLabel": "重症医学科主任",
+        "name": "毛明亮",
+        "phone": "13863371041",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "pending_push",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "reporter",
+        "roleLabel": "临床报修人员",
+        "name": "陈艳飞",
+        "phone": "18765268852",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      }
+    ],
+    "atMentionText": "@崔伟 @毛明亮 @陈艳飞",
+    "messageBody": "@崔伟 @毛明亮 @陈艳飞 【派工通知】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给院内工程师【待指派】。指令：【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 派工给崔伟工程师，请三方查收确认。",
+    "writebackTaskId": "WB-637524-F40F",
+    "caoliaoRecordId": "90050461",
+    "executionMode": "live",
+    "status": "sent",
+    "operatorName": "系统总管 (管理员)",
+    "id": "CLN-638115-8924",
+    "sentAt": "2026/12/2 03:03:58"
+  },
+  {
+    "workOrderId": "WO-CL-120073",
+    "equipmentId": "9865",
+    "equipmentName": "治疗呼吸机(生命支持)",
+    "department": "重症医学科",
+    "codeId": "133382556",
+    "triggerStage": "manual_resend",
+    "channels": [
+      "form_notify",
+      "at_collab"
+    ],
+    "recipients": [
+      {
+        "role": "dept_director",
+        "roleLabel": "重症医学科主任",
+        "name": "毛明亮",
+        "phone": "13863371041",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "pending_push",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "reporter",
+        "roleLabel": "临床报修人员",
+        "name": "陈艳飞",
+        "phone": "18765268852",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      }
+    ],
+    "atMentionText": "@毛明亮 @陈艳飞",
+    "messageBody": "@毛明亮 @陈艳飞 【派工通知】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给院内工程师【待指派】。指令：【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给崔伟工程师，请@崔伟 @毛明亮 @陈艳飞 查收草料微信通知并确认。",
+    "writebackTaskId": "WB-615605-F5FE",
+    "caoliaoRecordId": "90050449",
+    "executionMode": "live",
+    "status": "sent",
+    "operatorName": "系统总管 (管理员)",
+    "id": "CLN-616220-C714",
+    "sentAt": "2026/12/2 03:03:36"
+  },
+  {
+    "workOrderId": "WO-CL-120073",
+    "equipmentId": "9865",
+    "equipmentName": "治疗呼吸机(生命支持)",
+    "department": "重症医学科",
+    "codeId": "133382556",
+    "triggerStage": "dispatch",
+    "channels": [
+      "form_notify",
+      "at_collab"
+    ],
+    "recipients": [
+      {
+        "role": "engineer",
+        "roleLabel": "承接维修工程师",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "dept_director",
+        "roleLabel": "重症医学科主任",
+        "name": "毛明亮",
+        "phone": "13863371041",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "pending_push",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "reporter",
+        "roleLabel": "临床报修人员",
+        "name": "陈艳飞",
+        "phone": "18765268852",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      }
+    ],
+    "atMentionText": "@崔伟 @毛明亮 @陈艳飞",
+    "messageBody": "@崔伟 @毛明亮 @陈艳飞 【派工通知】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给院内工程师【崔伟】。指令：【特级生命支持抢修指令】请携带急修专用检测箱与原厂核心配件，务必在15分钟内到场响应排查！",
+    "writebackTaskId": "WB-357188-DBF5",
+    "caoliaoRecordId": "DRY-188-DBF5",
+    "executionMode": "dry_run",
+    "status": "dry_run",
+    "operatorName": "系统总管 (管理员)",
+    "id": "CLN-357195-CACC",
+    "sentAt": "2026/12/2 02:59:17"
+  },
+  {
+    "workOrderId": "WO-CL-120073",
+    "equipmentId": "9865",
+    "equipmentName": "治疗呼吸机(生命支持)",
+    "department": "重症医学科",
+    "codeId": "133382556",
+    "triggerStage": "dispatch",
+    "channels": [
+      "form_notify",
+      "at_collab"
+    ],
+    "recipients": [
+      {
+        "role": "engineer",
+        "roleLabel": "承接维修工程师",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "dept_director",
+        "roleLabel": "重症医学科主任",
+        "name": "毛明亮",
+        "phone": "13863371041",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "pending_push",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "reporter",
+        "roleLabel": "临床报修人员",
+        "name": "陈艳飞",
+        "phone": "18765268852",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      }
+    ],
+    "atMentionText": "@崔伟 @毛明亮 @陈艳飞",
+    "messageBody": "@崔伟 @毛明亮 @陈艳飞 【派工通知】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给院内工程师【崔伟】。指令：【特级生命支持抢修指令】请携带急修专用检测箱与原厂核心配件，务必在15分钟内到场响应排查！",
+    "writebackTaskId": "WB-343827-E860",
+    "caoliaoRecordId": "DRY-827-E860",
+    "executionMode": "dry_run",
+    "status": "dry_run",
+    "operatorName": "系统总管 (管理员)",
+    "id": "CLN-343831-C690",
+    "sentAt": "2026/12/2 02:59:03"
+  },
+  {
+    "workOrderId": "WO-CL-L12311",
+    "equipmentId": "10195",
+    "equipmentName": "超声手术设备",
+    "department": "麻醉手术科",
+    "codeId": "133382893",
+    "triggerStage": "dispatch",
+    "channels": [
+      "form_notify",
+      "at_collab"
+    ],
+    "recipients": [
+      {
+        "role": "engineer",
+        "roleLabel": "承接维修工程师",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "dept_director",
+        "roleLabel": "麻醉手术科主任",
+        "name": "孔世杰",
+        "phone": "13863371085",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "pending_push",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "reporter",
+        "roleLabel": "临床报修人员",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      }
+    ],
+    "atMentionText": "@崔伟 @孔世杰",
+    "messageBody": "@崔伟 @孔世杰 【派工通知】麻醉手术科「超声手术设备」(单号 WO-CL-L12311) 已派发给院内工程师【崔伟】。指令：请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。",
+    "writebackTaskId": "WB-335952-20BA",
+    "caoliaoRecordId": "DRY-952-20BA",
+    "executionMode": "dry_run",
+    "status": "dry_run",
+    "operatorName": "系统总管 (管理员)",
+    "id": "CLN-335959-FFE4",
+    "sentAt": "2026/12/1 23:55:35"
+  },
+  {
+    "workOrderId": "WO-CL-L12311",
+    "equipmentId": "10195",
+    "equipmentName": "超声手术设备",
+    "department": "麻醉手术科",
+    "codeId": "133382893",
+    "triggerStage": "dispatch",
+    "channels": [
+      "form_notify",
+      "at_collab"
+    ],
+    "recipients": [
+      {
+        "role": "engineer",
+        "roleLabel": "承接维修工程师",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "dept_director",
+        "roleLabel": "麻醉手术科主任",
+        "name": "孔世杰",
+        "phone": "13863371085",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "pending_push",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "reporter",
+        "roleLabel": "临床报修人员",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      }
+    ],
+    "atMentionText": "@崔伟 @孔世杰",
+    "messageBody": "@崔伟 @孔世杰 【派工通知】麻醉手术科「超声手术设备」(单号 WO-CL-L12311) 已派发给院内工程师【崔伟】。指令：请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。",
+    "writebackTaskId": "WB-872502-EE70",
+    "caoliaoRecordId": "DRY-502-EE70",
+    "executionMode": "dry_run",
+    "status": "dry_run",
+    "operatorName": "系统总管 (管理员)",
+    "id": "CLN-872505-682B",
+    "sentAt": "2026/12/1 23:47:52"
+  },
+  {
+    "workOrderId": "WO-CL-L12311",
+    "equipmentId": "10195",
+    "equipmentName": "超声手术设备",
+    "department": "麻醉手术科",
+    "codeId": "133382893",
+    "triggerStage": "dispatch",
+    "channels": [
+      "form_notify",
+      "at_collab"
+    ],
+    "recipients": [
+      {
+        "role": "engineer",
+        "roleLabel": "承接维修工程师",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "dept_director",
+        "roleLabel": "麻醉手术科主任",
+        "name": "孔世杰",
+        "phone": "13863371085",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "pending_push",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      },
+      {
+        "role": "reporter",
+        "roleLabel": "临床报修人员",
+        "name": "崔伟",
+        "phone": "15865997717",
+        "isCaoliaoMember": false,
+        "wechatBindStatus": "auth_participant",
+        "inAppDelivered": true,
+        "caoliaoTriggered": true
+      }
+    ],
+    "atMentionText": "@崔伟 @孔世杰",
+    "messageBody": "@崔伟 @孔世杰 【派工通知】麻醉手术科「超声手术设备」(单号 WO-CL-L12311) 已派发给院内工程师【崔伟】。指令：请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。",
+    "writebackTaskId": "WB-860599-DE8C",
+    "caoliaoRecordId": "DRY-599-DE8C",
+    "executionMode": "dry_run",
+    "status": "dry_run",
+    "operatorName": "系统总管 (管理员)",
+    "id": "CLN-860603-6B2C",
+    "sentAt": "2026/12/1 23:47:40"
+  }
+]

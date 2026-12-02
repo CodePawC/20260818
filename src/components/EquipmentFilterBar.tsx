@@ -141,9 +141,15 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
         map.set(c.code, { code: c.code, name: c.name });
       });
 
-      // 2. Also incorporate any additional categories from master list
+      // 2. Also incorporate any additional medical categories from master list (excluding non-medical category 99)
       categoryMaster.forEach(item => {
-        if (item.categoryCode && item.categoryName && !map.has(item.categoryCode)) {
+        if (
+          item.categoryCode &&
+          item.categoryName &&
+          item.categoryCode !== '99' &&
+          !item.categoryName.includes('非医') &&
+          !map.has(item.categoryCode)
+        ) {
           map.set(item.categoryCode, { code: item.categoryCode, name: item.categoryName });
         }
       });
@@ -151,8 +157,8 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
       return Array.from(map.values()).sort((a, b) => a.code.localeCompare(b.code, 'zh-CN', { numeric: true }));
     }
     
-    // Fallback to default mock categories
-    return CATEGORIES.filter(c => c !== '全部分类').map(cat => {
+    // Fallback to default mock categories (medical only)
+    return CATEGORIES.filter(c => c !== '全部分类' && !c.startsWith('99') && !c.includes('非医')).map(cat => {
       const match = cat.match(/^(\d{2})/);
       return {
         code: match ? match[1] : '',
@@ -192,17 +198,14 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
     Boolean(filterState.validityRisk) ||
     Boolean(filterState.overdueStatus) ||
     Boolean(filterState.calibrationStatus) ||
-    Boolean(filterState.assetCategoryType && filterState.assetCategoryType !== 'all') ||
     Boolean(filterState.quickFilter && filterState.quickFilter !== 'all');
-
-  const activeCategoryType = filterState.assetCategoryType || 'all';
 
   return (
     <div className="px-4 py-3 border-b border-[var(--app-border)] bg-[var(--app-surface)] flex-none flex flex-col gap-2.5">
       
       {/* 行 1: 台账核心业务工具栏 */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        {/* 左侧：搜索框、资产属性分段筛查、台账数量 */}
+        {/* 左侧：搜索框、台账数量 */}
         <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
           <div className="relative shrink-0">
             <input
@@ -220,29 +223,6 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
                 className="absolute right-2.5 top-2 text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer p-0.5"
               >
                 <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* 医疗器械合规口径指示 + 一键直达非医设备独立台账 */}
-          <div className="inline-flex items-center gap-2 shrink-0">
-            <span className="text-[0.76rem] font-medium text-[var(--app-accent)] whitespace-nowrap">
-              医疗器械合规口径
-            </span>
-            {onOpenNonMedicalLedger && (
-              <button
-                type="button"
-                onClick={onOpenNonMedicalLedger}
-                className="px-2.5 py-1 rounded-lg text-[0.76rem] font-medium text-[var(--app-text-secondary)] hover:text-[var(--app-accent)] bg-[var(--app-surface-subtle)] hover:bg-[var(--app-surface-hover)] border border-[var(--app-border-subtle)] transition cursor-pointer whitespace-nowrap flex items-center gap-1"
-                title="非医设备已按医疗器械监管要求单独建账管理，点击前往非医设备台账"
-              >
-                <Layers className="w-3 h-3" />
-                <span>非医独立台账</span>
-                {nonMedicalSpecialCount > 0 && (
-                  <span className="font-mono tabular-nums text-[0.72rem] opacity-75">
-                    ({nonMedicalSpecialCount})
-                  </span>
-                )}
               </button>
             )}
           </div>
@@ -870,16 +850,6 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px]">
               <span>寿命: {filterState.overdueStatus}</span>
               <button type="button" onClick={() => handleChange('overdueStatus', '')} className="hover:text-amber-900 cursor-pointer p-0.5">
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          )}
-          {filterState.assetCategoryType && filterState.assetCategoryType !== 'all' && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-800 border border-cyan-200 text-[11px] font-medium">
-              <span>
-                设备属性: {filterState.assetCategoryType === 'non_medical_special' ? '非医特殊设备' : '医疗器械'}
-              </span>
-              <button type="button" onClick={() => handleChange('assetCategoryType', 'all')} className="hover:text-cyan-950 cursor-pointer p-0.5">
                 <X className="w-3 h-3" />
               </button>
             </span>

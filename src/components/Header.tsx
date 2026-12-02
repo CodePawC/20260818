@@ -88,12 +88,16 @@ export const Header: React.FC<HeaderProps> = ({
           return { title: '应急调配中心', badge: '全院急救与生命支持机具借调共享', category: '资产与库房' };
         case 'repairs':
           return { title: `【${userDept}】科室报修跟踪`, badge: '报修发起与技术维修进度追踪', category: '运维与质控' };
+        case 'form_records_center':
+          return { title: `【${userDept}】科室表单记录中心`, badge: '按日期与表单类别垂直汇总查询维修/维保/巡检/计量/借还与草料在线表单', category: '运维与质控' };
         case 'maintenance':
           return { title: `【${userDept}】维保强检计划`, badge: `${userDept} 预防性维护与计量强检计划`, category: '运维与质控' };
         case 'duty_roster':
           return { title: '医工值班排班管理', badge: '24H 应急值班通讯录 · 各技术组当班工程师 · 定期维保排班', category: '运维与质控' };
         case 'non_medical_ledger':
           return { title: `【${userDept}】科室非医台账`, badge: '无医疗器械注册证资产隔离台账（气水/冷链/卫消证字）', category: '专项与非医' };
+        case 'terminal_management':
+          return { title: `【${userDept}】科室终端管理`, badge: '全院计算机与手持终端(PDA)台账 · 直连草料「电脑及终端」活码目录', category: '专项与非医' };
         case 'laminar_health':
           return { title: '层流净化管理', badge: '洁净手术间台账 · 滤网更换存证 · 压差与洁净度检测', category: '专项与非医' };
         case 'special_equipment':
@@ -173,6 +177,8 @@ export const Header: React.FC<HeaderProps> = ({
         return { title: '医学工程备品配件仓库', badge: '核心配件出入库核销 / 安全库存动态警戒', category: '资产与库房' };
       case 'repairs':
         return { title: '全院临床报修与处置记录', badge: '全流程维修工单跟踪与故障处置复盘', category: '运维与质控' };
+      case 'form_records_center':
+        return { title: '全院表单记录中心', badge: '跨设备按日期垂直查询维修 / 维保PM / 巡检 / 计量强检 / 借还及草料在线表单', category: '运维与质控' };
       case 'dispatch':
         return { title: '医工智能派工与SLA履约调度', badge: '工单调度大厅 / 响应时效SLA / 维修工单全闭环', category: '运维与质控' };
       case 'duty_roster':
@@ -181,6 +187,8 @@ export const Header: React.FC<HeaderProps> = ({
         return { title: '预防性维护(PM)与法定计量强检', badge: '计量强检检定排程 / PM计划与超期防范', category: '运维与质控' };
       case 'non_medical_ledger':
         return { title: '非医设备台账', badge: '无医疗器械注册证资产隔离管理 · 医用气水 / 冷链辅助 / 卫消证字感控', category: '专项与非医' };
+      case 'terminal_management':
+        return { title: '电脑终端管理', badge: '全院台式计算机 / 手持终端(PDA) / 工作站 / 服务器 · 直连草料「电脑及终端」目录', category: '专项与非医' };
       case 'laminar_health':
         return { title: '层流净化管理', badge: '洁净手术间台账 · 初/中/高效滤网更换存证 · 压差与沉降菌年度检测', category: '专项与非医' };
       case 'special_equipment':

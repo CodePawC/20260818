@@ -375,5 +375,416 @@
       "matchedCount": 0,
       "notes": "电动起立床、减重步态训练器、上肢关节康复器(CPM)等"
     }
-  ]
+  ],
+  "scenarioRoutes": [
+    {
+      "scenarioKey": "approval",
+      "title": "院内审批全流程双向联动",
+      "shortTitle": "审批流回写",
+      "description": "覆盖增配采购、高额换件、报废鉴定、借用延期、超期备案与返厂大修等全类型审批单；发起、科审、医工论证、院领导终审与驳回每一节点自动写回草料活码。",
+      "enabled": true,
+      "writeChannel": "record_add",
+      "targetTplId": "",
+      "targetFormName": "设备电子审批进度同步表",
+      "targetTemplateId": "131886095",
+      "triggerEvents": [
+        "approval_submitted",
+        "approval_node_agreed",
+        "approval_approved",
+        "approval_rejected",
+        "approval_archived"
+      ],
+      "fieldMappings": [
+        {
+          "sourceField": "businessEntityId",
+          "sourceLabel": "审批流水号",
+          "targetFieldId": "approval_no",
+          "targetFieldName": "审批单号",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "approvalTypeLabel",
+          "sourceLabel": "审批事项分类",
+          "targetFieldId": "approval_type",
+          "targetFieldName": "审批类型",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "currentNode",
+          "sourceLabel": "当前流转节点",
+          "targetFieldId": "approval_node",
+          "targetFieldName": "当前节点",
+          "fieldType": "status",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "decisionSummary",
+          "sourceLabel": "节点签批结论",
+          "targetFieldId": "approval_decision",
+          "targetFieldName": "审批结论",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "operatorSummary",
+          "sourceLabel": "经办/签批人及角色",
+          "targetFieldId": "approval_operator",
+          "targetFieldName": "签批人",
+          "fieldType": "text",
+          "enabled": true
+        },
+        {
+          "sourceField": "commentSummary",
+          "sourceLabel": "审批批注与技术意见",
+          "targetFieldId": "approval_comment",
+          "targetFieldName": "意见摘要",
+          "fieldType": "textarea",
+          "enabled": true
+        },
+        {
+          "sourceField": "nextApproverRole",
+          "sourceLabel": "下一流转角色",
+          "targetFieldId": "approval_next_role",
+          "targetFieldName": "下一审批岗",
+          "fieldType": "text",
+          "enabled": true
+        },
+        {
+          "sourceField": "operatedAt",
+          "sourceLabel": "签批存证时间",
+          "targetFieldId": "approval_time",
+          "targetFieldName": "操作时间",
+          "fieldType": "date",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "scenarioKey": "work_order",
+      "title": "维修派工、进度与验收单回写",
+      "shortTitle": "维修工单回写",
+      "description": "临床扫码报修转入派工大厅后，正式派工、工程师接单、到场排查、待配件、外协转派、修复待验收与临床五星验收结单全程实时回写设备活码。",
+      "enabled": true,
+      "writeChannel": "record_add",
+      "targetTplId": "728998",
+      "targetFormName": "医疗设备派工与进度通知单",
+      "targetTemplateId": "131886095",
+      "triggerEvents": [
+        "wo_dispatched",
+        "wo_accepted",
+        "wo_arrived",
+        "wo_waiting_parts",
+        "wo_repaired",
+        "wo_clinical_accepted",
+        "wo_outsourced"
+      ],
+      "fieldMappings": [
+        {
+          "sourceField": "businessEntityId",
+          "sourceLabel": "工单编号",
+          "targetFieldId": "96587893178369",
+          "targetFieldName": "工单编号",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "stageLabel",
+          "sourceLabel": "当前维修阶段",
+          "targetFieldId": "96587893178370",
+          "targetFieldName": "当前维修阶段",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "priorityLabel",
+          "sourceLabel": "紧急级别",
+          "targetFieldId": "96587893178371",
+          "targetFieldName": "紧急级别",
+          "fieldType": "text",
+          "required": false,
+          "enabled": true
+        },
+        {
+          "sourceField": "engineerSummary",
+          "sourceLabel": "维保执行人",
+          "targetFieldId": "96587893178372",
+          "targetFieldName": "维保执行人",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "atMentionLine",
+          "sourceLabel": "@协作人员",
+          "targetFieldId": "96587893178373",
+          "targetFieldName": "@协作人员",
+          "fieldType": "text",
+          "required": false,
+          "enabled": true
+        },
+        {
+          "sourceField": "notifyRecipients",
+          "sourceLabel": "消息通知对象",
+          "targetFieldId": "96587893178374",
+          "targetFieldName": "消息通知对象",
+          "fieldType": "text",
+          "required": false,
+          "enabled": true
+        },
+        {
+          "sourceField": "notifyChannels",
+          "sourceLabel": "微信通知频道",
+          "targetFieldId": "96587893178375",
+          "targetFieldName": "微信通知频道",
+          "fieldType": "text",
+          "required": false,
+          "enabled": true
+        },
+        {
+          "sourceField": "actionSummary",
+          "sourceLabel": "派工指令与维修说明",
+          "targetFieldId": "96587893178376",
+          "targetFieldName": "派工指令与维修说明",
+          "fieldType": "textarea",
+          "required": false,
+          "enabled": true
+        },
+        {
+          "sourceField": "partsSummary",
+          "sourceLabel": "换件记录",
+          "targetFieldId": "96587893178377",
+          "targetFieldName": "换件记录",
+          "fieldType": "text",
+          "required": false,
+          "enabled": true
+        },
+        {
+          "sourceField": "acceptanceSummary",
+          "sourceLabel": "验收结论",
+          "targetFieldId": "96587893178378",
+          "targetFieldName": "验收结论",
+          "fieldType": "text",
+          "required": false,
+          "enabled": true
+        },
+        {
+          "sourceField": "operatedAt",
+          "sourceLabel": "更新时间",
+          "targetFieldId": "96587893178379",
+          "targetFieldName": "更新时间",
+          "fieldType": "text",
+          "required": false,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "scenarioKey": "equipment_ledger",
+      "title": "设备台账变更回写活码",
+      "shortTitle": "台账变更回写",
+      "description": "设备跨科调拨、运行状态变更、计量强检/校准有效期更新及主档案修订时，直接通过 OpenAPI V2 更新草料子码基础属性并留存变更流水。",
+      "enabled": true,
+      "writeChannel": "dual",
+      "targetTplId": "",
+      "targetFormName": "设备台账属性变更记录表",
+      "targetTemplateId": "131886095",
+      "triggerEvents": [
+        "eq_transferred",
+        "eq_status_changed",
+        "eq_calibration_updated",
+        "eq_profile_updated"
+      ],
+      "fieldMappings": [
+        {
+          "sourceField": "changeType",
+          "sourceLabel": "变更事项类型",
+          "targetFieldId": "eq_change_type",
+          "targetFieldName": "变更类型",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "department",
+          "sourceLabel": "当前归属科室",
+          "targetFieldId": "2647288",
+          "targetFieldName": "科室名称",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "equipmentStatus",
+          "sourceLabel": "当前运行状态",
+          "targetFieldId": "eq_status",
+          "targetFieldName": "设备状态",
+          "fieldType": "status",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "changeDiff",
+          "sourceLabel": "变更前后对照",
+          "targetFieldId": "eq_diff",
+          "targetFieldName": "变更明细",
+          "fieldType": "textarea",
+          "enabled": true
+        },
+        {
+          "sourceField": "calibrationDue",
+          "sourceLabel": "计量检定有效期",
+          "targetFieldId": "eq_cal_due",
+          "targetFieldName": "下次检定日",
+          "fieldType": "date",
+          "enabled": true
+        },
+        {
+          "sourceField": "operatorName",
+          "sourceLabel": "变更操作人",
+          "targetFieldId": "eq_operator",
+          "targetFieldName": "操作人",
+          "fieldType": "text",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "scenarioKey": "inspection_pm",
+      "title": "巡检、保养与质控记录回写",
+      "shortTitle": "巡检保养质控",
+      "description": "移动扫码巡检、预防性维护保养(PM)、电气安全/质控检测及手术室层流滤网更换完工后，自动回写合规凭证至对应设备草料活码。",
+      "enabled": true,
+      "writeChannel": "record_add",
+      "targetTplId": "",
+      "targetFormName": "设备巡检与预防性保养记录表",
+      "targetTemplateId": "131886095",
+      "triggerEvents": [
+        "mobile_inspection_submitted",
+        "pm_completed",
+        "laminar_filter_replaced",
+        "qc_recorded"
+      ],
+      "fieldMappings": [
+        {
+          "sourceField": "jobTypeLabel",
+          "sourceLabel": "作业类型",
+          "targetFieldId": "pm_type",
+          "targetFieldName": "作业类别",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "resultLabel",
+          "sourceLabel": "检查/维保结论",
+          "targetFieldId": "pm_result",
+          "targetFieldName": "检测结论",
+          "fieldType": "status",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "detailSummary",
+          "sourceLabel": "检查项与参数摘要",
+          "targetFieldId": "pm_detail",
+          "targetFieldName": "作业详情",
+          "fieldType": "textarea",
+          "enabled": true
+        },
+        {
+          "sourceField": "nextDueDate",
+          "sourceLabel": "下次计划周期日",
+          "targetFieldId": "pm_next_date",
+          "targetFieldName": "下次计划日",
+          "fieldType": "date",
+          "enabled": true
+        },
+        {
+          "sourceField": "operatorName",
+          "sourceLabel": "执行工程师",
+          "targetFieldId": "pm_operator",
+          "targetFieldName": "执行人",
+          "fieldType": "text",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "scenarioKey": "loan_scrap",
+      "title": "借用、归还与报废状态自动同步",
+      "shortTitle": "借用归还报废",
+      "description": "全院应急储备设备借出、延期、归还核验及技术鉴定报废停用时，即时更新草料子码在位状态与流转台账，防止临床误用停用或外借设备。",
+      "enabled": true,
+      "writeChannel": "dual",
+      "targetTplId": "",
+      "targetFormName": "设备调配借还与报废处置表",
+      "targetTemplateId": "131886095",
+      "triggerEvents": [
+        "loan_borrowed",
+        "loan_extended",
+        "loan_returned",
+        "equipment_scrapped"
+      ],
+      "fieldMappings": [
+        {
+          "sourceField": "lifecycleAction",
+          "sourceLabel": "流转处置动作",
+          "targetFieldId": "ls_action",
+          "targetFieldName": "处置类型",
+          "fieldType": "status",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "targetDepartment",
+          "sourceLabel": "借入/当前科室",
+          "targetFieldId": "2647288",
+          "targetFieldName": "科室名称",
+          "fieldType": "text",
+          "required": true,
+          "enabled": true
+        },
+        {
+          "sourceField": "dueOrDisposeDate",
+          "sourceLabel": "预计归还/生效日期",
+          "targetFieldId": "ls_date",
+          "targetFieldName": "生效/到期日",
+          "fieldType": "date",
+          "enabled": true
+        },
+        {
+          "sourceField": "reasonSummary",
+          "sourceLabel": "借调事由或报废鉴定结论",
+          "targetFieldId": "ls_reason",
+          "targetFieldName": "处置说明",
+          "fieldType": "textarea",
+          "enabled": true
+        },
+        {
+          "sourceField": "operatorName",
+          "sourceLabel": "经办人",
+          "targetFieldId": "ls_operator",
+          "targetFieldName": "经办人",
+          "fieldType": "text",
+          "enabled": true
+        }
+      ]
+    }
+  ],
+  "writebackPolicy": {
+    "globalEnabled": true,
+    "mode": "live",
+    "maxCallsPerSecond": 5,
+    "maxRetries": 3,
+    "enablePiiSanitization": true,
+    "autoFallbackDryRunWhenUnconfigured": true
+  }
 }

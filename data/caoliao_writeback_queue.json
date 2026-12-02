@@ -1,0 +1,1358 @@
+[
+  {
+    "taskId": "WB-637524-F40F",
+    "idempotencyKey": "wo_notify_resend_WO-CL-120073_1796180637523",
+    "scenario": "work_order",
+    "eventAction": "wo_dispatched",
+    "eventLabel": "维修工单流转 → 待调度室派工",
+    "businessEntityId": "WO-CL-120073",
+    "businessTitle": "治疗呼吸机(生命支持) · 待调度室派工",
+    "equipmentId": "9865",
+    "equipmentName": "治疗呼吸机(生命支持)",
+    "equipmentModel": "e360",
+    "department": "重症医学科",
+    "codeId": "133382556",
+    "writeChannel": "record_add",
+    "targetTplId": "728998",
+    "targetFormName": "医疗设备派工与进度通知单",
+    "status": "succeeded",
+    "executionMode": "live",
+    "sanitizedPayload": {
+      "scenario": "work_order",
+      "writeChannel": "record_add",
+      "code_id": 133382556,
+      "tpl_id": "728998",
+      "fields": [
+        {
+          "field_id": "96587893178369",
+          "field_type": "text",
+          "field_value": "WO-CL-120073"
+        },
+        {
+          "field_id": "96587893178370",
+          "field_type": "text",
+          "field_value": "待调度室派工"
+        },
+        {
+          "field_id": "96587893178371",
+          "field_type": "text",
+          "field_value": "P1 特级紧急 (15分钟SLA)"
+        },
+        {
+          "field_id": "96587893178372",
+          "field_type": "text",
+          "field_value": "待指派（急救生命支持技术组）"
+        },
+        {
+          "field_id": "96587893178373",
+          "field_type": "text",
+          "field_value": "@崔伟 @毛明亮 @陈艳飞"
+        },
+        {
+          "field_id": "96587893178374",
+          "field_type": "text",
+          "field_value": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)"
+        },
+        {
+          "field_id": "96587893178375",
+          "field_type": "text",
+          "field_value": "表单填写通知 + @协作消息"
+        },
+        {
+          "field_id": "96587893178376",
+          "field_type": "textarea",
+          "field_value": "@崔伟 @毛明亮 @陈艳飞 【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 派工给崔伟工程师，请三方查收确认。"
+        },
+        {
+          "field_id": "96587893178377",
+          "field_type": "text",
+          "field_value": "暂无换件"
+        },
+        {
+          "field_id": "96587893178378",
+          "field_type": "text",
+          "field_value": "维修推进中"
+        },
+        {
+          "field_id": "96587893178379",
+          "field_type": "text",
+          "field_value": "2026/12/2 03:03:57"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "WO-CL-120073",
+      "stageLabel": "待调度室派工",
+      "priorityLabel": "P1 特级紧急 (15分钟SLA)",
+      "engineerSummary": "待指派（急救生命支持技术组）",
+      "atMentionLine": "@崔伟 @毛明亮 @陈艳飞",
+      "notifyRecipients": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)",
+      "notifyChannels": "表单填写通知 + @协作消息",
+      "actionSummary": "@崔伟 @毛明亮 @陈艳飞 【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 派工给崔伟工程师，请三方查收确认。",
+      "partsSummary": "暂无换件",
+      "acceptanceSummary": "维修推进中",
+      "operatedAt": "2026/12/2 03:03:57"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "工单编号",
+        "value": "WO-CL-120073",
+        "emphasis": "accent"
+      },
+      {
+        "label": "当前进度",
+        "value": "待调度室派工",
+        "emphasis": "warning"
+      },
+      {
+        "label": "响应等级",
+        "value": "P1 特级紧急 (15分钟SLA)"
+      },
+      {
+        "label": "维保执行",
+        "value": "待指派（急救生命支持技术组）"
+      },
+      {
+        "label": "@协作提醒",
+        "value": "@崔伟 @毛明亮 @陈艳飞",
+        "emphasis": "accent"
+      },
+      {
+        "label": "通知三方",
+        "value": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)"
+      },
+      {
+        "label": "微信频道",
+        "value": "表单填写通知 + @协作消息",
+        "emphasis": "positive"
+      },
+      {
+        "label": "处置说明",
+        "value": "@崔伟 @毛明亮 @陈艳飞 【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 派工给崔伟工程师，请三方查收确认。"
+      },
+      {
+        "label": "换件/验收",
+        "value": "暂无换件"
+      }
+    ],
+    "piiRedactedCount": 3,
+    "piiRedactedTypes": [
+      "手机号掩码"
+    ],
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 588,
+    "operatorName": "系统总管 (管理员)",
+    "operatorRole": "医学工程科",
+    "createdAt": "2026/12/2 03:03:57",
+    "updatedAt": "2026/12/2 03:03:57",
+    "caoliaoRecordId": "90050461",
+    "caoliaoResponse": {
+      "recordAdd": {
+        "recordId": "90050461",
+        "rawResponse": {
+          "version": "v1",
+          "org_id": 9886251,
+          "record_id": "90050461",
+          "record_number": "L12314",
+          "record_code": "r0zwgg2gm6U96XborAT71aa",
+          "record_url": "https://qr61.cn/oTiEcM/r0zwgg2gm6U96XborAT71aa",
+          "submit_at": 1796180637,
+          "submit_at_iso": "2026-12-02 11:03:57(UTC+08:00)"
+        }
+      }
+    },
+    "completedAt": "2026/12/2 03:03:58"
+  },
+  {
+    "taskId": "WB-615605-F5FE",
+    "idempotencyKey": "wo_notify_resend_WO-CL-120073_1796180615601",
+    "scenario": "work_order",
+    "eventAction": "wo_dispatched",
+    "eventLabel": "维修工单流转 → 待调度室派工",
+    "businessEntityId": "WO-CL-120073",
+    "businessTitle": "治疗呼吸机(生命支持) · 待调度室派工",
+    "equipmentId": "9865",
+    "equipmentName": "治疗呼吸机(生命支持)",
+    "equipmentModel": "e360",
+    "department": "重症医学科",
+    "codeId": "133382556",
+    "writeChannel": "record_add",
+    "targetTplId": "728998",
+    "targetFormName": "医疗设备派工与进度通知单",
+    "status": "succeeded",
+    "executionMode": "live",
+    "sanitizedPayload": {
+      "scenario": "work_order",
+      "writeChannel": "record_add",
+      "code_id": 133382556,
+      "tpl_id": "728998",
+      "fields": [
+        {
+          "field_id": "96587893178369",
+          "field_type": "text",
+          "field_value": "WO-CL-120073"
+        },
+        {
+          "field_id": "96587893178370",
+          "field_type": "text",
+          "field_value": "待调度室派工"
+        },
+        {
+          "field_id": "96587893178371",
+          "field_type": "text",
+          "field_value": "P1 特级紧急 (15分钟SLA)"
+        },
+        {
+          "field_id": "96587893178372",
+          "field_type": "text",
+          "field_value": "待指派（急救生命支持技术组）"
+        },
+        {
+          "field_id": "96587893178373",
+          "field_type": "text",
+          "field_value": "@毛明亮 @陈艳飞"
+        },
+        {
+          "field_id": "96587893178374",
+          "field_type": "text",
+          "field_value": "重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)"
+        },
+        {
+          "field_id": "96587893178375",
+          "field_type": "text",
+          "field_value": "表单填写通知 + @协作消息"
+        },
+        {
+          "field_id": "96587893178376",
+          "field_type": "textarea",
+          "field_value": "@毛明亮 @陈艳飞 【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给崔伟工程师，请@崔伟 @毛明亮 @陈艳飞 查收草料微信通知并确认。"
+        },
+        {
+          "field_id": "96587893178377",
+          "field_type": "text",
+          "field_value": "暂无换件"
+        },
+        {
+          "field_id": "96587893178378",
+          "field_type": "text",
+          "field_value": "维修推进中"
+        },
+        {
+          "field_id": "96587893178379",
+          "field_type": "text",
+          "field_value": "2026/12/2 03:03:35"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "WO-CL-120073",
+      "stageLabel": "待调度室派工",
+      "priorityLabel": "P1 特级紧急 (15分钟SLA)",
+      "engineerSummary": "待指派（急救生命支持技术组）",
+      "atMentionLine": "@毛明亮 @陈艳飞",
+      "notifyRecipients": "重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)",
+      "notifyChannels": "表单填写通知 + @协作消息",
+      "actionSummary": "@毛明亮 @陈艳飞 【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给崔伟工程师，请@崔伟 @毛明亮 @陈艳飞 查收草料微信通知并确认。",
+      "partsSummary": "暂无换件",
+      "acceptanceSummary": "维修推进中",
+      "operatedAt": "2026/12/2 03:03:35"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "工单编号",
+        "value": "WO-CL-120073",
+        "emphasis": "accent"
+      },
+      {
+        "label": "当前进度",
+        "value": "待调度室派工",
+        "emphasis": "warning"
+      },
+      {
+        "label": "响应等级",
+        "value": "P1 特级紧急 (15分钟SLA)"
+      },
+      {
+        "label": "维保执行",
+        "value": "待指派（急救生命支持技术组）"
+      },
+      {
+        "label": "@协作提醒",
+        "value": "@毛明亮 @陈艳飞",
+        "emphasis": "accent"
+      },
+      {
+        "label": "通知三方",
+        "value": "重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)"
+      },
+      {
+        "label": "微信频道",
+        "value": "表单填写通知 + @协作消息",
+        "emphasis": "positive"
+      },
+      {
+        "label": "处置说明",
+        "value": "@毛明亮 @陈艳飞 【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给崔伟工程师，请@崔伟 @毛明亮 @陈艳飞 查收草料微信通知并确认。"
+      },
+      {
+        "label": "换件/验收",
+        "value": "暂无换件"
+      }
+    ],
+    "piiRedactedCount": 2,
+    "piiRedactedTypes": [
+      "手机号掩码"
+    ],
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 611,
+    "operatorName": "系统总管 (管理员)",
+    "operatorRole": "医学工程科",
+    "createdAt": "2026/12/2 03:03:35",
+    "updatedAt": "2026/12/2 03:03:35",
+    "caoliaoRecordId": "90050449",
+    "caoliaoResponse": {
+      "recordAdd": {
+        "recordId": "90050449",
+        "rawResponse": {
+          "version": "v1",
+          "org_id": 9886251,
+          "record_id": "90050449",
+          "record_number": "L12313",
+          "record_code": "r0SEafyTDflHjuhSgapILj2",
+          "record_url": "https://qr61.cn/oTiEcM/r0SEafyTDflHjuhSgapILj2",
+          "submit_at": 1796180616,
+          "submit_at_iso": "2026-12-02 11:03:36(UTC+08:00)"
+        }
+      }
+    },
+    "completedAt": "2026/12/2 03:03:36"
+  },
+  {
+    "taskId": "WB-357188-DBF5",
+    "idempotencyKey": "wo_WO-CL-120073_dispatched_wo_dispatched_179618035",
+    "scenario": "work_order",
+    "eventAction": "wo_dispatched",
+    "eventLabel": "维修工单流转 → 已正式派工 · 工程师响应中",
+    "businessEntityId": "WO-CL-120073",
+    "businessTitle": "治疗呼吸机(生命支持) · 已正式派工 · 工程师响应中",
+    "equipmentId": "9865",
+    "equipmentName": "治疗呼吸机(生命支持)",
+    "equipmentModel": "e360",
+    "department": "重症医学科",
+    "codeId": "133382556",
+    "writeChannel": "record_add",
+    "targetFormName": "医疗设备维保进度回执表",
+    "status": "dry_run",
+    "executionMode": "dry_run",
+    "sanitizedPayload": {
+      "scenario": "work_order",
+      "writeChannel": "record_add",
+      "code_id": 133382556,
+      "tpl_id": null,
+      "fields": [
+        {
+          "field_id": "wo_no",
+          "field_type": "text",
+          "field_value": "WO-CL-120073"
+        },
+        {
+          "field_id": "wo_stage",
+          "field_type": "text",
+          "field_value": "已正式派工 · 工程师响应中"
+        },
+        {
+          "field_id": "wo_priority",
+          "field_type": "text",
+          "field_value": "P1 特级紧急 (15分钟SLA)"
+        },
+        {
+          "field_id": "wo_engineer",
+          "field_type": "text",
+          "field_value": "崔伟（急救生命支持技术组）"
+        },
+        {
+          "field_id": "wo_at_mentions",
+          "field_type": "text",
+          "field_value": "@崔伟 @毛明亮 @陈艳飞"
+        },
+        {
+          "field_id": "wo_notify_recipients",
+          "field_type": "text",
+          "field_value": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)"
+        },
+        {
+          "field_id": "wo_notify_channels",
+          "field_type": "text",
+          "field_value": "表单填写通知 + @协作消息"
+        },
+        {
+          "field_id": "wo_action",
+          "field_type": "textarea",
+          "field_value": "@崔伟 @毛明亮 @陈艳飞 【特级生命支持抢修指令】请携带急修专用检测箱与原厂核心配件，务必在15分钟内到场响应排查！"
+        },
+        {
+          "field_id": "wo_parts",
+          "field_type": "text",
+          "field_value": "暂无换件"
+        },
+        {
+          "field_id": "wo_acceptance",
+          "field_type": "text",
+          "field_value": "维修推进中"
+        },
+        {
+          "field_id": "wo_time",
+          "field_type": "date",
+          "field_value": "2026/12/2 02:59:17"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "WO-CL-120073",
+      "stageLabel": "已正式派工 · 工程师响应中",
+      "priorityLabel": "P1 特级紧急 (15分钟SLA)",
+      "engineerSummary": "崔伟（急救生命支持技术组）",
+      "atMentionLine": "@崔伟 @毛明亮 @陈艳飞",
+      "notifyRecipients": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)",
+      "notifyChannels": "表单填写通知 + @协作消息",
+      "actionSummary": "@崔伟 @毛明亮 @陈艳飞 【特级生命支持抢修指令】请携带急修专用检测箱与原厂核心配件，务必在15分钟内到场响应排查！",
+      "partsSummary": "暂无换件",
+      "acceptanceSummary": "维修推进中",
+      "operatedAt": "2026/12/2 02:59:17"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "工单编号",
+        "value": "WO-CL-120073",
+        "emphasis": "accent"
+      },
+      {
+        "label": "当前进度",
+        "value": "已正式派工 · 工程师响应中",
+        "emphasis": "warning"
+      },
+      {
+        "label": "响应等级",
+        "value": "P1 特级紧急 (15分钟SLA)"
+      },
+      {
+        "label": "维保执行",
+        "value": "崔伟（急救生命支持技术组）"
+      },
+      {
+        "label": "@协作提醒",
+        "value": "@崔伟 @毛明亮 @陈艳飞",
+        "emphasis": "accent"
+      },
+      {
+        "label": "通知三方",
+        "value": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)"
+      },
+      {
+        "label": "微信频道",
+        "value": "表单填写通知 + @协作消息",
+        "emphasis": "positive"
+      },
+      {
+        "label": "处置说明",
+        "value": "@崔伟 @毛明亮 @陈艳飞 【特级生命支持抢修指令】请携带急修专用检测箱与原厂核心配件，务必在15分钟内到场响应排查！"
+      },
+      {
+        "label": "换件/验收",
+        "value": "暂无换件"
+      }
+    ],
+    "piiRedactedCount": 3,
+    "piiRedactedTypes": [
+      "手机号掩码"
+    ],
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 8,
+    "operatorName": "系统总管 (管理员)",
+    "operatorRole": "医学工程科",
+    "createdAt": "2026/12/2 02:59:17",
+    "updatedAt": "2026/12/2 02:59:17",
+    "completedAt": "2026/12/2 02:59:17",
+    "caoliaoRecordId": "DRY-188-DBF5",
+    "caoliaoResponse": {
+      "mode": "dry_run",
+      "validated": true,
+      "code_id": "133382556",
+      "targetTplId": "(待配置)",
+      "mappedFieldCount": 11,
+      "note": "尚未绑定「医疗设备维保进度回执表」的草料表单 tpl_id，已自动完成字段映射与隐私脱敏演练"
+    }
+  },
+  {
+    "taskId": "WB-343827-E860",
+    "idempotencyKey": "wo_WO-CL-120073_dispatched_wo_dispatched_179618034",
+    "scenario": "work_order",
+    "eventAction": "wo_dispatched",
+    "eventLabel": "维修工单流转 → 已正式派工 · 工程师响应中",
+    "businessEntityId": "WO-CL-120073",
+    "businessTitle": "治疗呼吸机(生命支持) · 已正式派工 · 工程师响应中",
+    "equipmentId": "9865",
+    "equipmentName": "治疗呼吸机(生命支持)",
+    "equipmentModel": "e360",
+    "department": "重症医学科",
+    "codeId": "133382556",
+    "writeChannel": "record_add",
+    "targetFormName": "医疗设备维保进度回执表",
+    "status": "dry_run",
+    "executionMode": "dry_run",
+    "sanitizedPayload": {
+      "scenario": "work_order",
+      "writeChannel": "record_add",
+      "code_id": 133382556,
+      "tpl_id": null,
+      "fields": [
+        {
+          "field_id": "wo_no",
+          "field_type": "text",
+          "field_value": "WO-CL-120073"
+        },
+        {
+          "field_id": "wo_stage",
+          "field_type": "text",
+          "field_value": "已正式派工 · 工程师响应中"
+        },
+        {
+          "field_id": "wo_priority",
+          "field_type": "text",
+          "field_value": "P1 特级紧急 (15分钟SLA)"
+        },
+        {
+          "field_id": "wo_engineer",
+          "field_type": "text",
+          "field_value": "崔伟（急救生命支持技术组）"
+        },
+        {
+          "field_id": "wo_at_mentions",
+          "field_type": "text",
+          "field_value": "@崔伟 @毛明亮 @陈艳飞"
+        },
+        {
+          "field_id": "wo_notify_recipients",
+          "field_type": "text",
+          "field_value": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)"
+        },
+        {
+          "field_id": "wo_notify_channels",
+          "field_type": "text",
+          "field_value": "表单填写通知 + @协作消息"
+        },
+        {
+          "field_id": "wo_action",
+          "field_type": "textarea",
+          "field_value": "@崔伟 @毛明亮 @陈艳飞 【特级生命支持抢修指令】请携带急修专用检测箱与原厂核心配件，务必在15分钟内到场响应排查！"
+        },
+        {
+          "field_id": "wo_parts",
+          "field_type": "text",
+          "field_value": "暂无换件"
+        },
+        {
+          "field_id": "wo_acceptance",
+          "field_type": "text",
+          "field_value": "维修推进中"
+        },
+        {
+          "field_id": "wo_time",
+          "field_type": "date",
+          "field_value": "2026/12/2 02:59:03"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "WO-CL-120073",
+      "stageLabel": "已正式派工 · 工程师响应中",
+      "priorityLabel": "P1 特级紧急 (15分钟SLA)",
+      "engineerSummary": "崔伟（急救生命支持技术组）",
+      "atMentionLine": "@崔伟 @毛明亮 @陈艳飞",
+      "notifyRecipients": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)",
+      "notifyChannels": "表单填写通知 + @协作消息",
+      "actionSummary": "@崔伟 @毛明亮 @陈艳飞 【特级生命支持抢修指令】请携带急修专用检测箱与原厂核心配件，务必在15分钟内到场响应排查！",
+      "partsSummary": "暂无换件",
+      "acceptanceSummary": "维修推进中",
+      "operatedAt": "2026/12/2 02:59:03"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "工单编号",
+        "value": "WO-CL-120073",
+        "emphasis": "accent"
+      },
+      {
+        "label": "当前进度",
+        "value": "已正式派工 · 工程师响应中",
+        "emphasis": "warning"
+      },
+      {
+        "label": "响应等级",
+        "value": "P1 特级紧急 (15分钟SLA)"
+      },
+      {
+        "label": "维保执行",
+        "value": "崔伟（急救生命支持技术组）"
+      },
+      {
+        "label": "@协作提醒",
+        "value": "@崔伟 @毛明亮 @陈艳飞",
+        "emphasis": "accent"
+      },
+      {
+        "label": "通知三方",
+        "value": "承接维修工程师：崔伟(158****7717)；重症医学科主任：毛明亮(138****1041)；临床报修人员：陈艳飞(187****8852)"
+      },
+      {
+        "label": "微信频道",
+        "value": "表单填写通知 + @协作消息",
+        "emphasis": "positive"
+      },
+      {
+        "label": "处置说明",
+        "value": "@崔伟 @毛明亮 @陈艳飞 【特级生命支持抢修指令】请携带急修专用检测箱与原厂核心配件，务必在15分钟内到场响应排查！"
+      },
+      {
+        "label": "换件/验收",
+        "value": "暂无换件"
+      }
+    ],
+    "piiRedactedCount": 3,
+    "piiRedactedTypes": [
+      "手机号掩码"
+    ],
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 8,
+    "operatorName": "系统总管 (管理员)",
+    "operatorRole": "医学工程科",
+    "createdAt": "2026/12/2 02:59:03",
+    "updatedAt": "2026/12/2 02:59:03",
+    "completedAt": "2026/12/2 02:59:03",
+    "caoliaoRecordId": "DRY-827-E860",
+    "caoliaoResponse": {
+      "mode": "dry_run",
+      "validated": true,
+      "code_id": "133382556",
+      "targetTplId": "(待配置)",
+      "mappedFieldCount": 11,
+      "note": "尚未绑定「医疗设备维保进度回执表」的草料表单 tpl_id，已自动完成字段映射与隐私脱敏演练"
+    }
+  },
+  {
+    "taskId": "WB-335952-20BA",
+    "idempotencyKey": "wo_WO-CL-L12311_dispatched_wo_dispatched_179616933",
+    "scenario": "work_order",
+    "eventAction": "wo_dispatched",
+    "eventLabel": "维修工单流转 → 已正式派工 · 工程师响应中",
+    "businessEntityId": "WO-CL-L12311",
+    "businessTitle": "超声手术设备 · 已正式派工 · 工程师响应中",
+    "equipmentId": "10195",
+    "equipmentName": "超声手术设备",
+    "equipmentModel": "FT-207",
+    "department": "麻醉手术科",
+    "codeId": "133382893",
+    "writeChannel": "record_add",
+    "targetFormName": "医疗设备维保进度回执表",
+    "status": "dry_run",
+    "executionMode": "dry_run",
+    "sanitizedPayload": {
+      "scenario": "work_order",
+      "writeChannel": "record_add",
+      "code_id": 133382893,
+      "tpl_id": null,
+      "fields": [
+        {
+          "field_id": "wo_no",
+          "field_type": "text",
+          "field_value": "WO-CL-L12311"
+        },
+        {
+          "field_id": "wo_stage",
+          "field_type": "text",
+          "field_value": "已正式派工 · 工程师响应中"
+        },
+        {
+          "field_id": "wo_priority",
+          "field_type": "text",
+          "field_value": "P3 标准常规"
+        },
+        {
+          "field_id": "wo_engineer",
+          "field_type": "text",
+          "field_value": "崔伟（急救生命支持技术组）"
+        },
+        {
+          "field_id": "wo_at_mentions",
+          "field_type": "text",
+          "field_value": "@崔伟 @孔世杰"
+        },
+        {
+          "field_id": "wo_notify_recipients",
+          "field_type": "text",
+          "field_value": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)"
+        },
+        {
+          "field_id": "wo_notify_channels",
+          "field_type": "text",
+          "field_value": "表单填写通知 + @协作消息"
+        },
+        {
+          "field_id": "wo_action",
+          "field_type": "textarea",
+          "field_value": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。"
+        },
+        {
+          "field_id": "wo_parts",
+          "field_type": "text",
+          "field_value": "暂无换件"
+        },
+        {
+          "field_id": "wo_acceptance",
+          "field_type": "text",
+          "field_value": "维修推进中"
+        },
+        {
+          "field_id": "wo_time",
+          "field_type": "date",
+          "field_value": "2026/12/1 23:55:35"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "WO-CL-L12311",
+      "stageLabel": "已正式派工 · 工程师响应中",
+      "priorityLabel": "P3 标准常规",
+      "engineerSummary": "崔伟（急救生命支持技术组）",
+      "atMentionLine": "@崔伟 @孔世杰",
+      "notifyRecipients": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)",
+      "notifyChannels": "表单填写通知 + @协作消息",
+      "actionSummary": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。",
+      "partsSummary": "暂无换件",
+      "acceptanceSummary": "维修推进中",
+      "operatedAt": "2026/12/1 23:55:35"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "工单编号",
+        "value": "WO-CL-L12311",
+        "emphasis": "accent"
+      },
+      {
+        "label": "当前进度",
+        "value": "已正式派工 · 工程师响应中",
+        "emphasis": "warning"
+      },
+      {
+        "label": "响应等级",
+        "value": "P3 标准常规"
+      },
+      {
+        "label": "维保执行",
+        "value": "崔伟（急救生命支持技术组）"
+      },
+      {
+        "label": "@协作提醒",
+        "value": "@崔伟 @孔世杰",
+        "emphasis": "accent"
+      },
+      {
+        "label": "通知三方",
+        "value": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)"
+      },
+      {
+        "label": "微信频道",
+        "value": "表单填写通知 + @协作消息",
+        "emphasis": "positive"
+      },
+      {
+        "label": "处置说明",
+        "value": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。"
+      },
+      {
+        "label": "换件/验收",
+        "value": "暂无换件"
+      }
+    ],
+    "piiRedactedCount": 3,
+    "piiRedactedTypes": [
+      "手机号掩码"
+    ],
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 8,
+    "operatorName": "系统总管 (管理员)",
+    "operatorRole": "医学工程科",
+    "createdAt": "2026/12/1 23:55:35",
+    "updatedAt": "2026/12/1 23:55:35",
+    "completedAt": "2026/12/1 23:55:35",
+    "caoliaoRecordId": "DRY-952-20BA",
+    "caoliaoResponse": {
+      "mode": "dry_run",
+      "validated": true,
+      "code_id": "133382893",
+      "targetTplId": "(待配置)",
+      "mappedFieldCount": 11,
+      "note": "尚未绑定「医疗设备维保进度回执表」的草料表单 tpl_id，已自动完成字段映射与隐私脱敏演练"
+    }
+  },
+  {
+    "taskId": "WB-872502-EE70",
+    "idempotencyKey": "wo_WO-CL-L12311_dispatched_wo_dispatched_179616887",
+    "scenario": "work_order",
+    "eventAction": "wo_dispatched",
+    "eventLabel": "维修工单流转 → 已正式派工 · 工程师响应中",
+    "businessEntityId": "WO-CL-L12311",
+    "businessTitle": "超声手术设备 · 已正式派工 · 工程师响应中",
+    "equipmentId": "10195",
+    "equipmentName": "超声手术设备",
+    "equipmentModel": "FT-207",
+    "department": "麻醉手术科",
+    "codeId": "133382893",
+    "writeChannel": "record_add",
+    "targetFormName": "医疗设备维保进度回执表",
+    "status": "dry_run",
+    "executionMode": "dry_run",
+    "sanitizedPayload": {
+      "scenario": "work_order",
+      "writeChannel": "record_add",
+      "code_id": 133382893,
+      "tpl_id": null,
+      "fields": [
+        {
+          "field_id": "wo_no",
+          "field_type": "text",
+          "field_value": "WO-CL-L12311"
+        },
+        {
+          "field_id": "wo_stage",
+          "field_type": "text",
+          "field_value": "已正式派工 · 工程师响应中"
+        },
+        {
+          "field_id": "wo_priority",
+          "field_type": "text",
+          "field_value": "P3 标准常规"
+        },
+        {
+          "field_id": "wo_engineer",
+          "field_type": "text",
+          "field_value": "崔伟（急救生命支持技术组）"
+        },
+        {
+          "field_id": "wo_at_mentions",
+          "field_type": "text",
+          "field_value": "@崔伟 @孔世杰"
+        },
+        {
+          "field_id": "wo_notify_recipients",
+          "field_type": "text",
+          "field_value": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)"
+        },
+        {
+          "field_id": "wo_notify_channels",
+          "field_type": "text",
+          "field_value": "表单填写通知 + @协作消息"
+        },
+        {
+          "field_id": "wo_action",
+          "field_type": "textarea",
+          "field_value": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。"
+        },
+        {
+          "field_id": "wo_parts",
+          "field_type": "text",
+          "field_value": "暂无换件"
+        },
+        {
+          "field_id": "wo_acceptance",
+          "field_type": "text",
+          "field_value": "维修推进中"
+        },
+        {
+          "field_id": "wo_time",
+          "field_type": "date",
+          "field_value": "2026/12/1 23:47:52"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "WO-CL-L12311",
+      "stageLabel": "已正式派工 · 工程师响应中",
+      "priorityLabel": "P3 标准常规",
+      "engineerSummary": "崔伟（急救生命支持技术组）",
+      "atMentionLine": "@崔伟 @孔世杰",
+      "notifyRecipients": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)",
+      "notifyChannels": "表单填写通知 + @协作消息",
+      "actionSummary": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。",
+      "partsSummary": "暂无换件",
+      "acceptanceSummary": "维修推进中",
+      "operatedAt": "2026/12/1 23:47:52"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "工单编号",
+        "value": "WO-CL-L12311",
+        "emphasis": "accent"
+      },
+      {
+        "label": "当前进度",
+        "value": "已正式派工 · 工程师响应中",
+        "emphasis": "warning"
+      },
+      {
+        "label": "响应等级",
+        "value": "P3 标准常规"
+      },
+      {
+        "label": "维保执行",
+        "value": "崔伟（急救生命支持技术组）"
+      },
+      {
+        "label": "@协作提醒",
+        "value": "@崔伟 @孔世杰",
+        "emphasis": "accent"
+      },
+      {
+        "label": "通知三方",
+        "value": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)"
+      },
+      {
+        "label": "微信频道",
+        "value": "表单填写通知 + @协作消息",
+        "emphasis": "positive"
+      },
+      {
+        "label": "处置说明",
+        "value": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。"
+      },
+      {
+        "label": "换件/验收",
+        "value": "暂无换件"
+      }
+    ],
+    "piiRedactedCount": 3,
+    "piiRedactedTypes": [
+      "手机号掩码"
+    ],
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 8,
+    "operatorName": "系统总管 (管理员)",
+    "operatorRole": "医学工程科",
+    "createdAt": "2026/12/1 23:47:52",
+    "updatedAt": "2026/12/1 23:47:52",
+    "completedAt": "2026/12/1 23:47:52",
+    "caoliaoRecordId": "DRY-502-EE70",
+    "caoliaoResponse": {
+      "mode": "dry_run",
+      "validated": true,
+      "code_id": "133382893",
+      "targetTplId": "(待配置)",
+      "mappedFieldCount": 11,
+      "note": "尚未绑定「医疗设备维保进度回执表」的草料表单 tpl_id，已自动完成字段映射与隐私脱敏演练"
+    }
+  },
+  {
+    "taskId": "WB-860599-DE8C",
+    "idempotencyKey": "wo_WO-CL-L12311_dispatched_wo_dispatched_179616886",
+    "scenario": "work_order",
+    "eventAction": "wo_dispatched",
+    "eventLabel": "维修工单流转 → 已正式派工 · 工程师响应中",
+    "businessEntityId": "WO-CL-L12311",
+    "businessTitle": "超声手术设备 · 已正式派工 · 工程师响应中",
+    "equipmentId": "10195",
+    "equipmentName": "超声手术设备",
+    "equipmentModel": "FT-207",
+    "department": "麻醉手术科",
+    "codeId": "133382893",
+    "writeChannel": "record_add",
+    "targetFormName": "医疗设备维保进度回执表",
+    "status": "dry_run",
+    "executionMode": "dry_run",
+    "sanitizedPayload": {
+      "scenario": "work_order",
+      "writeChannel": "record_add",
+      "code_id": 133382893,
+      "tpl_id": null,
+      "fields": [
+        {
+          "field_id": "wo_no",
+          "field_type": "text",
+          "field_value": "WO-CL-L12311"
+        },
+        {
+          "field_id": "wo_stage",
+          "field_type": "text",
+          "field_value": "已正式派工 · 工程师响应中"
+        },
+        {
+          "field_id": "wo_priority",
+          "field_type": "text",
+          "field_value": "P3 标准常规"
+        },
+        {
+          "field_id": "wo_engineer",
+          "field_type": "text",
+          "field_value": "崔伟（急救生命支持技术组）"
+        },
+        {
+          "field_id": "wo_at_mentions",
+          "field_type": "text",
+          "field_value": "@崔伟 @孔世杰"
+        },
+        {
+          "field_id": "wo_notify_recipients",
+          "field_type": "text",
+          "field_value": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)"
+        },
+        {
+          "field_id": "wo_notify_channels",
+          "field_type": "text",
+          "field_value": "表单填写通知 + @协作消息"
+        },
+        {
+          "field_id": "wo_action",
+          "field_type": "textarea",
+          "field_value": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。"
+        },
+        {
+          "field_id": "wo_parts",
+          "field_type": "text",
+          "field_value": "暂无换件"
+        },
+        {
+          "field_id": "wo_acceptance",
+          "field_type": "text",
+          "field_value": "维修推进中"
+        },
+        {
+          "field_id": "wo_time",
+          "field_type": "date",
+          "field_value": "2026/12/1 23:47:40"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "WO-CL-L12311",
+      "stageLabel": "已正式派工 · 工程师响应中",
+      "priorityLabel": "P3 标准常规",
+      "engineerSummary": "崔伟（急救生命支持技术组）",
+      "atMentionLine": "@崔伟 @孔世杰",
+      "notifyRecipients": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)",
+      "notifyChannels": "表单填写通知 + @协作消息",
+      "actionSummary": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。",
+      "partsSummary": "暂无换件",
+      "acceptanceSummary": "维修推进中",
+      "operatedAt": "2026/12/1 23:47:40"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "工单编号",
+        "value": "WO-CL-L12311",
+        "emphasis": "accent"
+      },
+      {
+        "label": "当前进度",
+        "value": "已正式派工 · 工程师响应中",
+        "emphasis": "warning"
+      },
+      {
+        "label": "响应等级",
+        "value": "P3 标准常规"
+      },
+      {
+        "label": "维保执行",
+        "value": "崔伟（急救生命支持技术组）"
+      },
+      {
+        "label": "@协作提醒",
+        "value": "@崔伟 @孔世杰",
+        "emphasis": "accent"
+      },
+      {
+        "label": "通知三方",
+        "value": "承接维修工程师：崔伟(158****7717)；麻醉手术科主任：孔世杰(138****1085)；临床报修人员：崔伟(158****7717)"
+      },
+      {
+        "label": "微信频道",
+        "value": "表单填写通知 + @协作消息",
+        "emphasis": "positive"
+      },
+      {
+        "label": "处置说明",
+        "value": "@崔伟 @孔世杰 请工程师现场排查设备故障，按规范执行电气安全与性能测试后交由科室核实验收。"
+      },
+      {
+        "label": "换件/验收",
+        "value": "暂无换件"
+      }
+    ],
+    "piiRedactedCount": 3,
+    "piiRedactedTypes": [
+      "手机号掩码"
+    ],
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 8,
+    "operatorName": "系统总管 (管理员)",
+    "operatorRole": "医学工程科",
+    "createdAt": "2026/12/1 23:47:40",
+    "updatedAt": "2026/12/1 23:47:40",
+    "completedAt": "2026/12/1 23:47:40",
+    "caoliaoRecordId": "DRY-599-DE8C",
+    "caoliaoResponse": {
+      "mode": "dry_run",
+      "validated": true,
+      "code_id": "133382893",
+      "targetTplId": "(待配置)",
+      "mappedFieldCount": 11,
+      "note": "尚未绑定「医疗设备维保进度回执表」的草料表单 tpl_id，已自动完成字段映射与隐私脱敏演练"
+    }
+  },
+  {
+    "taskId": "WB-SEED-APP-001",
+    "idempotencyKey": "seed_approval_APP-2026-0818-002_node3",
+    "scenario": "approval",
+    "eventAction": "approval_node_agreed",
+    "eventLabel": "医工处技术论证通过 → 流转分管院长终审",
+    "businessEntityId": "APP-2026-0818-002",
+    "businessTitle": "DR 高压发生器球管组件更换重大维修审批",
+    "equipmentId": "EQ-002",
+    "equipmentName": "数字化医用X射线摄影系统 (DR)",
+    "equipmentModel": "Discovery XR656",
+    "department": "医学影像科",
+    "codeId": "133382883",
+    "writeChannel": "record_add",
+    "targetTplId": "",
+    "targetFormName": "设备电子审批进度同步表",
+    "status": "dry_run",
+    "executionMode": "dry_run",
+    "sanitizedPayload": {
+      "channel": "record/addRecord",
+      "code_id": 133382883,
+      "tpl_id": "(待绑定表单ID)",
+      "fields": [
+        {
+          "field_id": "approval_no",
+          "field_type": "text",
+          "field_value": "APP-2026-0818-002"
+        },
+        {
+          "field_id": "approval_node",
+          "field_type": "status",
+          "field_value": "待医学装备委员会/分管院长终审"
+        },
+        {
+          "field_id": "approval_decision",
+          "field_type": "text",
+          "field_value": "医工处技术论证通过"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "APP-2026-0818-002",
+      "approvalTypeLabel": "高额配件更换与重大维修",
+      "currentNode": "待医学装备委员会/分管院长终审",
+      "decisionSummary": "医工处技术论证通过（推荐原厂质保方案）",
+      "operatorSummary": "王建国 · 医学装备科主任",
+      "commentSummary": "球管曝光次数已达极限，三家比价已完成，建议提请分管院长终审。",
+      "nextApproverRole": "分管副院长",
+      "operatedAt": "2026/12/1 23:07:54"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "审批流水号",
+        "value": "APP-2026-0818-002",
+        "emphasis": "accent"
+      },
+      {
+        "label": "审批类型",
+        "value": "高额配件更换与重大维修"
+      },
+      {
+        "label": "当前节点",
+        "value": "待分管院长终审",
+        "emphasis": "warning"
+      },
+      {
+        "label": "最新签批",
+        "value": "医工处技术论证通过 · 王建国",
+        "emphasis": "positive"
+      },
+      {
+        "label": "意见摘要",
+        "value": "球管曝光次数已达极限，三家比价已完成，建议提请分管院长终审。"
+      }
+    ],
+    "piiRedactedCount": 0,
+    "piiRedactedTypes": [],
+    "caoliaoResponse": {
+      "mode": "dry_run",
+      "note": "干跑演练校验通过：已生成符合 OpenAPI V2 协议的审批写回载荷"
+    },
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 18,
+    "operatorName": "王建国",
+    "operatorRole": "医学装备科主任",
+    "createdAt": "2026/12/1 23:07:54",
+    "updatedAt": "2026/12/1 23:07:54",
+    "completedAt": "2026/12/1 23:07:54"
+  },
+  {
+    "taskId": "WB-SEED-WO-002",
+    "idempotencyKey": "seed_wo_dispatch_001",
+    "scenario": "work_order",
+    "eventAction": "wo_dispatched",
+    "eventLabel": "调度大厅已正式派工 → 工程师响应在途",
+    "businessEntityId": "WO-20261130-001",
+    "businessTitle": "病人监护仪血氧模块报警抢修派工",
+    "equipmentId": "EQ-001",
+    "equipmentName": "病人监护仪",
+    "equipmentModel": "BeneView T8",
+    "department": "重症医学科 (ICU)",
+    "codeId": "133382885",
+    "writeChannel": "record_add",
+    "targetTplId": "",
+    "targetFormName": "医疗设备维保进度回执表",
+    "status": "dry_run",
+    "executionMode": "dry_run",
+    "sanitizedPayload": {
+      "channel": "record/addRecord",
+      "code_id": 133382885,
+      "tpl_id": "(待绑定表单ID)",
+      "fields": [
+        {
+          "field_id": "wo_no",
+          "field_type": "text",
+          "field_value": "WO-20261130-001"
+        },
+        {
+          "field_id": "wo_stage",
+          "field_type": "status",
+          "field_value": "已正式派工 · 工程师响应中"
+        },
+        {
+          "field_id": "wo_engineer",
+          "field_type": "text",
+          "field_value": "李明（急救生命支持技术组）"
+        }
+      ]
+    },
+    "rawFieldsSummary": {
+      "businessEntityId": "WO-20261130-001",
+      "stageLabel": "已正式派工（等待到场排查）",
+      "priorityLabel": "P1 特级紧急 · 15分钟SLA",
+      "engineerSummary": "李明（急救生命支持技术组）",
+      "actionSummary": "已携带备用 SpO2 传感器与导联线前往 ICU 排查",
+      "operatedAt": "2026/12/1 23:23:54"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "维修工单",
+        "value": "WO-20261130-001",
+        "emphasis": "accent"
+      },
+      {
+        "label": "处理进度",
+        "value": "已正式派工 · 15分钟SLA响应中",
+        "emphasis": "warning"
+      },
+      {
+        "label": "负责工程师",
+        "value": "李明 · 急救生命支持技术组"
+      },
+      {
+        "label": "处置说明",
+        "value": "已携带备用 SpO2 传感器与导联线前往 ICU 排查"
+      }
+    ],
+    "piiRedactedCount": 0,
+    "piiRedactedTypes": [],
+    "caoliaoResponse": {
+      "mode": "dry_run",
+      "note": "干跑演练校验通过：配置维保回执表 tpl_id 后将实时写回"
+    },
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 14,
+    "operatorName": "医工调度中心",
+    "operatorRole": "设备调度主管",
+    "createdAt": "2026/12/1 23:23:54",
+    "updatedAt": "2026/12/1 23:23:54",
+    "completedAt": "2026/12/1 23:23:54"
+  },
+  {
+    "taskId": "WB-SEED-EQ-003",
+    "idempotencyKey": "seed_eq_transfer_001",
+    "scenario": "equipment_ledger",
+    "eventAction": "eq_transferred",
+    "eventLabel": "台账跨科调拨与计量有效期同步活码",
+    "businessEntityId": "EQ-005",
+    "businessTitle": "除颤监护仪跨科调拨（急诊科 → 心内科重症）",
+    "equipmentId": "EQ-005",
+    "equipmentName": "除颤监护仪",
+    "equipmentModel": "BeneHeart D6",
+    "department": "心血管内科",
+    "codeId": "133382891",
+    "writeChannel": "dual",
+    "targetTplId": "",
+    "targetFormName": "设备台账属性变更记录表",
+    "status": "dry_run",
+    "executionMode": "dry_run",
+    "sanitizedPayload": {
+      "channel": "qrcodeChildren/edit + record/addRecord",
+      "code_id": 133382891,
+      "subcodeUpdates": {
+        "2647288": "心血管内科"
+      }
+    },
+    "rawFieldsSummary": {
+      "changeType": "跨科调拨与状态同步",
+      "department": "心血管内科",
+      "equipmentStatus": "正常运行",
+      "changeDiff": "使用科室：急诊科 → 心血管内科；检定有效期：2027-06-30",
+      "calibrationDue": "2027-06-30",
+      "operatorName": "张伟"
+    },
+    "mobilePreviewLines": [
+      {
+        "label": "变更事项",
+        "value": "跨科调拨与检定同步",
+        "emphasis": "accent"
+      },
+      {
+        "label": "最新归属科室",
+        "value": "心血管内科",
+        "emphasis": "positive"
+      },
+      {
+        "label": "变更对照",
+        "value": "急诊科 → 心血管内科"
+      },
+      {
+        "label": "计量有效期",
+        "value": "2027-06-30"
+      }
+    ],
+    "piiRedactedCount": 0,
+    "piiRedactedTypes": [],
+    "caoliaoResponse": {
+      "mode": "dry_run",
+      "note": "已就绪：切入实网模式后将自动更新子码科室字段 (2647288)"
+    },
+    "attempts": 1,
+    "maxAttempts": 3,
+    "latencyMs": 16,
+    "operatorName": "张伟",
+    "operatorRole": "临床医学工程师",
+    "createdAt": "2026/12/1 23:30:54",
+    "updatedAt": "2026/12/1 23:30:54",
+    "completedAt": "2026/12/1 23:30:54"
+  }
+]

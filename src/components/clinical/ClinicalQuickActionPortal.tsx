@@ -281,9 +281,9 @@ export const ClinicalQuickActionPortal: React.FC<ClinicalQuickActionPortalProps>
         )}
 
         {/* 主体左右分栏：左侧科室设备快选 + 右侧极速操作面板 */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-y-auto lg:overflow-hidden overscroll-contain">
           {/* 左侧：所在科室设备列表 */}
-          <div className="lg:col-span-5 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-[var(--app-border)] bg-[var(--app-surface-subtle)]/35">
+          <div className="lg:col-span-5 flex flex-col min-h-[220px] lg:min-h-0 border-b lg:border-b-0 lg:border-r border-[var(--app-border)] bg-[var(--app-surface-subtle)]/35">
             <div className="p-3.5 space-y-2.5 border-b border-[var(--app-border)] shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--app-text)] flex items-center gap-1.5">

@@ -37,12 +37,30 @@ export type BiomedicalGroup =
 
 export type FaultCategory = 
   | 'electrical_power'    // 电源供电与高压元器件
-  | 'mechanical_wear'     // 机械传动、齿轮导轨磨损
-  | 'optical_sensor'      // 光路探测器、激光头与传感器漂移
-  | 'software_system'     // 系统崩溃、通信总线握手中断
+  | 'battery_power'       // 电池老化与充电回路故障
   | 'accessory_cable'     // 导联线缆、超声探头管路破损
-  | 'user_operation'      // 临床参数设置偏差或误操作
-  | 'environment';        // 供电地线不良、机房温湿度失衡
+  | 'mechanical_wear'     // 机械传动、齿轮导轨磨损
+  | 'gas_fluid_circuit'   // 气路液路泄漏、堵塞与阀门故障
+  | 'optical_sensor'      // 光路探测器、激光头与传感器漂移
+  | 'software_system'     // 系统崩溃、显示异常与通信总线中断
+  | 'environment'         // 温控散热异常、地线不良与环境失衡
+  | 'user_operation'      // 临床参数设置偏差、跌落进液等误操作
+  | 'pm_calibration';     // 定期预防性保养、巡检与计量校准
+
+export type FaultSeverityLevel = 'full_downtime' | 'degraded' | 'intermittent' | 'preventive';
+export type FaultResponsibilityType =
+  | 'natural_wear'
+  | 'user_operation'
+  | 'oem_defect'
+  | 'consumable_life'
+  | 'environment';
+
+export interface FieldMeasurementTelemetry {
+  groundResistanceOhm?: string;      // 保护接地阻抗 (Ω, GB 9706.1 ≤0.1Ω)
+  leakageCurrentMa?: string;         // 对地漏电流 (mA, GB 9706.1 ≤0.5mA)
+  performanceDeviationPct?: string;  // 输出/计量误差 (%, 如 ±1.2%)
+  testInstrument?: string;           // 检测仪器名称
+}
 
 export interface WorkOrderPart {
   partNo: string;
@@ -93,6 +111,7 @@ export interface OutsourcedDispatchMeta {
   estimatedCost?: number;
   costTriggerStage?: 'dispatch' | 'field_operation';
   autoCreateProjectLedger?: boolean;
+  caoliaoNotifyConfig?: import('./caoliaoMemberTypes').CaoliaoDispatchNotifyConfig;
 }
 
 export interface MergedCaoliaoFollowupRecord {
@@ -213,11 +232,18 @@ export interface EngineeringWorkOrder {
   arrivedTime?: string; // YYYY-MM-DD HH:mm
   transitTimeMinutes?: number; // 在途耗时（接单至到场）
   faultCategory?: FaultCategory;
+  faultSubCauses?: string[]; // 工程师点选的具体故障细分原因（可多选）
+  faultSeverity?: FaultSeverityLevel; // 故障停机影响等级
+  faultResponsibility?: FaultResponsibilityType; // 故障责任归因
   faultAnalysis?: string; // 现场检测结论与故障点定位
   repairAction?: string; // 修复措施与工艺
   partsReplaced: WorkOrderPart[];
   electricalSafetyPassed?: boolean; // 修复后电气安全质控检测
   performanceCalibrationPassed?: boolean; // 性能计量自检
+  fieldMeasurements?: FieldMeasurementTelemetry; // 现场实测电气/性能量化数据
+  backupUnitProvided?: boolean; // 维修期间是否已为临床提供应急备用机
+  backupUnitInfo?: string; // 备用机名称/编号说明
+  engineerProgressUpdatedAt?: string; // 工程师最近一次保存过程数据时间
   repairFinishedTime?: string; // 维修完成时间
   laborHours?: number; // 实际工时
   totalRepairCost: number; // 零件 + 工时费用合计

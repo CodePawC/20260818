@@ -38,7 +38,9 @@ import {
   Radiation,
   Droplets,
   CalendarClock,
-  CalendarRange
+  CalendarRange,
+  MonitorSmartphone,
+  LayoutList
 } from 'lucide-react';
 import { ActiveTab, AuthUser } from '../types';
 import { canAccessTab, isHeadNurse, isDepartmentRestricted, getUserDepartment } from '../utils/authUtils';
@@ -259,6 +261,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           description: '无医疗器械注册证资产隔离台账（医用气水、冷链辅助、卫消证字感控等）'
         },
         {
+          key: 'terminal_management',
+          label: '电脑终端管理',
+          nurseLabel: '科室终端管理',
+          icon: MonitorSmartphone,
+          description: '全院计算机、工作站及手持终端(PDA)台账，直连草料「电脑及终端」活码目录'
+        },
+        {
           key: 'laminar_health',
           label: '层流净化管理',
           nurseLabel: '手术层流管理',
@@ -298,6 +307,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           nurseLabel: '科室报修跟踪',
           icon: Wrench,
           description: isNurse ? '科室报修跟踪、外协零修进度与复核验收签字' : '临床报修发起与维修闭环处置'
+        },
+        {
+          key: 'form_records_center',
+          label: '全院表单记录中心',
+          nurseLabel: '科室表单记录中心',
+          icon: LayoutList,
+          description: '按日期与表单类型跨设备垂直汇总查询维修、维保、巡检、计量、借还及草料在线表单'
         },
         {
           key: 'repair_closed_loop',
@@ -463,6 +479,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           nurseLabel: '系统运维中心',
           icon: Sliders,
           description: '系统健康体检、业务闭环测试、AI大模型配置、数据库灾备管理与性能优化'
+        },
+        {
+          key: 'caoliao_integration',
+          label: '草料双向中枢',
+          nurseLabel: '草料活码联动',
+          icon: QrCode,
+          description: '草料 OpenAPI V2 审批/工单/台账/巡检/借用双向写回、队列监控与活码映射'
         },
         {
           key: 'caoliao_webhook_logs',

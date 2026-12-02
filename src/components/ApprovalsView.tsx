@@ -31,7 +31,9 @@ import {
   CheckCircle,
   HelpCircle,
   Inbox,
-  ArrowUpRight
+  ArrowUpRight,
+  QrCode,
+  Smartphone
 } from 'lucide-react';
 import { 
   ApprovalApplication, 
@@ -52,6 +54,14 @@ import {
 import { SmartEquipmentPicker } from './SmartEquipmentPicker';
 import { isHeadNurse, getUserDepartment, isClinicalStaff } from '../utils/authUtils';
 import { Pagination } from './Pagination';
+import { CaoliaoMobileScanPreviewModal } from './CaoliaoMobileScanPreviewModal';
+import { CaoliaoSyncReceiptSummary } from '../types/caoliaoBidirectionalTypes';
+import {
+  CAOLIAO_WRITEBACK_UPDATED_EVENT,
+  WRITEBACK_STATUS_META,
+  enqueueBidirectionalWriteback,
+  fetchEntitySyncReceipt
+} from '../utils/caoliaoWritebackClient';
 
 interface ApprovalsViewProps {
   applications: ApprovalApplication[];
@@ -109,6 +119,115 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
   const [isSubmittingAudit, setIsSubmittingAudit] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [aiGeneratingField, setAiGeneratingField] = useState<string | null>(null);
+
+  // 草料二维码双向写回回执与微信扫码预览状态
+  const [approvalSyncReceipt, setApprovalSyncReceipt] = useState<CaoliaoSyncReceiptSummary | null>(null);
+  const [isPushingApprovalToCaoliao, setIsPushingApprovalToCaoliao] = useState<boolean>(false);
+  const [isScanPreviewOpen, setIsScanPreviewOpen] = useState<boolean>(false);
+
+  const selectedApprovalEquipment = useMemo(() => {
+    if (!selectedAppDetail) return undefined;
+    const targetEqId = selectedAppDetail.equipmentId || selectedAppDetail.targetEquipmentId;
+    if (!targetEqId) return undefined;
+    return equipmentList.find((eq) => eq.id === targetEqId);
+  }, [selectedAppDetail, equipmentList]);
+
+  useEffect(() => {
+    if (!selectedAppDetail) {
+      setApprovalSyncReceipt(null);
+      return;
+    }
+    let cancelled = false;
+    const loadReceipt = async () => {
+      try {
+        const receipt = await fetchEntitySyncReceipt({
+          businessEntityId: selectedAppDetail.id,
+          codeId: selectedApprovalEquipment?.codeId
+        });
+        if (!cancelled) setApprovalSyncReceipt(receipt);
+      } catch {
+        if (!cancelled) setApprovalSyncReceipt(null);
+      }
+    };
+    loadReceipt();
+    const handleUpdated = () => loadReceipt();
+    window.addEventListener(CAOLIAO_WRITEBACK_UPDATED_EVENT, handleUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(CAOLIAO_WRITEBACK_UPDATED_EVENT, handleUpdated);
+    };
+  }, [selectedAppDetail?.id, selectedAppDetail?.status, selectedApprovalEquipment?.codeId]);
+
+  const handleManualPushApprovalToCaoliao = async (app: ApprovalApplication) => {
+    setIsPushingApprovalToCaoliao(true);
+    try {
+      const linkedEq = equipmentList.find((eq) => eq.id === (app.equipmentId || app.targetEquipmentId));
+      const latestAudit = Array.isArray(app.auditLogs) && app.auditLogs.length > 0
+        ? app.auditLogs[app.auditLogs.length - 1]
+        : undefined;
+      const typeLabelMap: Record<string, string> = {
+        procurement_increase: '临床增配/采购论证',
+        part_replacement: '高额配件更换/重大维修',
+        scrap_disposal: '设备报废技术鉴定',
+        loan_extension: '应急借用延期特批',
+        overdue_filing: '超期服役整修备案',
+        return_factory_repair: '精密器械返厂大修'
+      };
+      const statusLabelMap: Record<string, string> = {
+        draft: '草稿待提交',
+        pending_dept: '待科室主任审核',
+        pending_engineering: '待医学工程处论证',
+        pending_committee: '待分管院长/装备委终审',
+        approved: '审批已通过生效',
+        rejected: '审批已驳回',
+        archived: '已办结归档'
+      };
+      const task = await enqueueBidirectionalWriteback({
+        scenario: 'approval',
+        eventAction: `approval_manual_sync_${app.status}`,
+        eventLabel: `审批进展手动回写：${statusLabelMap[app.status] || app.currentApprovalNode}`,
+        businessEntityId: app.id,
+        businessTitle: app.title,
+        equipmentId: linkedEq?.id || app.equipmentId || app.targetEquipmentId || '',
+        equipmentName: app.equipmentName || linkedEq?.name || app.targetEquipmentName || app.title,
+        equipmentModel: app.equipmentModel || linkedEq?.model || '',
+        department: app.applicantDepartment || linkedEq?.department || '临床科室',
+        codeId: linkedEq?.codeId,
+        rawFields: {
+          businessEntityId: app.id,
+          approvalTypeLabel: typeLabelMap[app.type] || app.type,
+          currentNode: app.currentApprovalNode || statusLabelMap[app.status] || app.status,
+          decisionSummary: latestAudit ? `${latestAudit.nodeName} · ${latestAudit.action === 'rejected' ? '驳回' : '通过'}` : statusLabelMap[app.status] || '流转中',
+          operatorSummary: `${currentUser?.name || app.applicantName} · ${app.applicantDepartment}`,
+          commentSummary: latestAudit?.comment || app.technicalAssessment || app.clinicalNecessityReason || '审批进展同步至草料活码',
+          nextApproverRole: app.nextApproverRole || '已办结',
+          operatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+        },
+        mobilePreviewLines: [
+          { label: '审批类别', value: typeLabelMap[app.type] || app.type, emphasis: 'accent' },
+          { label: '当前节点', value: app.currentApprovalNode || statusLabelMap[app.status] || app.status, emphasis: app.status === 'approved' ? 'positive' : app.status === 'rejected' ? 'danger' : 'warning' },
+          { label: '下一处理人', value: app.nextApproverRole || '已办结' },
+          { label: '最新批注', value: latestAudit?.comment || '审批单进展已同步更新' }
+        ],
+        operatorName: currentUser?.name || app.applicantName,
+        operatorRole: currentUser?.role || '审批经办人'
+      });
+      if (task) {
+        const receipt = await fetchEntitySyncReceipt({
+          businessEntityId: app.id,
+          codeId: linkedEq?.codeId
+        });
+        setApprovalSyncReceipt(receipt);
+        setToastMessage(`已同步至草料双向中枢（${WRITEBACK_STATUS_META[task.status]?.label || task.status}）`);
+        setTimeout(() => setToastMessage(null), 3500);
+      }
+    } catch (err: any) {
+      setToastMessage(err?.message || '触发草料审批同步失败');
+      setTimeout(() => setToastMessage(null), 3500);
+    } finally {
+      setIsPushingApprovalToCaoliao(false);
+    }
+  };
 
   // 触发 AI 生成现场故障现象
   const handleGenerateAiFaultSymptoms = (preset?: string) => {
@@ -1256,6 +1375,47 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>打印表单</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 草料二维码双向写回回执条 */}
+            <div className="px-4 py-2 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-600">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                  <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+                  草料活码联动
+                </span>
+                <span className="text-slate-300">·</span>
+                <span className="font-mono tabular-nums text-[11px]">
+                  活码：{approvalSyncReceipt?.codeId || selectedApprovalEquipment?.codeId || '未绑码'}
+                </span>
+                <span className="text-slate-300">·</span>
+                {approvalSyncReceipt?.latestStatus ? (
+                  <span className={`font-medium ${WRITEBACK_STATUS_META[approvalSyncReceipt.latestStatus]?.toneClass || 'text-slate-600'}`}>
+                    {WRITEBACK_STATUS_META[approvalSyncReceipt.latestStatus]?.label}（已回写 {approvalSyncReceipt.totalSyncedNodes} 个节点）
+                  </span>
+                ) : (
+                  <span className="text-slate-500">审批节点流转时自动回写草料</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsScanPreviewOpen(true)}
+                  className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <Smartphone className="w-3.5 h-3.5 text-slate-500" />
+                  <span>预览扫码端进度</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isPushingApprovalToCaoliao}
+                  onClick={() => handleManualPushApprovalToCaoliao(selectedAppDetail)}
+                  className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-medium inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>{isPushingApprovalToCaoliao ? '同步中...' : '补推当前节点至草料'}</span>
                 </button>
               </div>
             </div>
@@ -2547,8 +2707,25 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
           equipmentName={selectedAppDetail?.equipmentName}
           equipmentModel={selectedAppDetail?.equipmentModel}
           equipmentSn={selectedAppDetail?.equipmentSn}
-          department={selectedAppDetail?.department}
+          department={selectedAppDetail?.applicantDepartment}
           onClose={() => setPreviewingThirdPartyReport(null)}
+        />
+      )}
+
+      {/* 草料微信扫码端审批进度预览弹窗 */}
+      {selectedAppDetail && isScanPreviewOpen && (
+        <CaoliaoMobileScanPreviewModal
+          isOpen={isScanPreviewOpen}
+          onClose={() => setIsScanPreviewOpen(false)}
+          equipmentName={selectedAppDetail.equipmentName || selectedApprovalEquipment?.name || selectedAppDetail.title}
+          equipmentModel={selectedAppDetail.equipmentModel || selectedApprovalEquipment?.model}
+          department={selectedAppDetail.applicantDepartment}
+          equipmentId={selectedAppDetail.equipmentId || selectedAppDetail.targetEquipmentId}
+          codeId={approvalSyncReceipt?.codeId || selectedApprovalEquipment?.codeId}
+          businessEntityId={selectedAppDetail.id}
+          initialTasks={approvalSyncReceipt?.tasks}
+          onTriggerSyncNow={() => handleManualPushApprovalToCaoliao(selectedAppDetail)}
+          syncButtonLabel="补推最新审批节点至草料"
         />
       )}
 

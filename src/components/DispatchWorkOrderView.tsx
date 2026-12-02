@@ -509,10 +509,11 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
       console.warn('[PreDispatch] Server sync warning:', err);
     }
 
+    const isPreOutsourced = dispatchMeta?.dispatchChannel === 'outsourced';
     setWorkOrders(prev => {
       const next = prev.map(o => {
         if (o.id !== orderId) return o;
-        if (updatedOrder) return { ...o, ...updatedOrder };
+        if (updatedOrder) return updatedOrder;
         const noteEntry = {
           id: `DISC-${Date.now()}`,
           authorName: dispatcher,
@@ -531,7 +532,26 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
           preDispatcherName: dispatcher,
           preDispatchTime: nowStr,
           preDispatchNotes: notes,
-          ...(dispatchMeta || {}),
+          ...(isPreOutsourced
+            ? (dispatchMeta || {})
+            : {
+                ...(dispatchMeta || {}),
+                dispatchChannel: 'internal' as const,
+                externalVendorId: undefined,
+                externalPartner: undefined,
+                externalVendorShortName: undefined,
+                externalVendorType: undefined,
+                externalVendorContact: undefined,
+                externalVendorPhone: undefined,
+                externalContractNo: undefined,
+                outsourceServiceMode: undefined,
+                outsourceReason: undefined,
+                estimatedOutsourceCost: undefined,
+                requiresVendorQuote: undefined,
+                vendorDispatchTime: undefined,
+                vendorStatus: undefined,
+                linkedVendorOrderId: undefined
+              }),
           internalDiscussions: [...(o.internalDiscussions || []), noteEntry]
         };
         updatedOrder = built;
@@ -708,7 +728,7 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
       const next = prev.map(o => {
         if (o.id === orderId) {
           if (serverUpdatedOrder) {
-            return { ...o, ...serverUpdatedOrder };
+            return serverUpdatedOrder;
           }
           const confirmNote = {
             id: `DISC-${Date.now()}`,
@@ -730,14 +750,33 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
             assignedEngineerId: engineer.id,
             assignedEngineerName: engineer.name,
             assignedEngineerPhone: engineer.phone,
-            ...(dispatchMeta || {}),
-            vendorDispatchTime: isOutsourced ? nowStr : o.vendorDispatchTime,
-            vendorStatus: isOutsourced
-              ? dispatchMeta?.requiresVendorQuote
-                ? 'pending_quote'
-                : 'dispatched_to_vendor'
-              : o.vendorStatus,
-            linkedVendorOrderId: isOutsourced ? expectedVendorOrderId : o.linkedVendorOrderId,
+            ...(isOutsourced
+              ? {
+                  ...(dispatchMeta || {}),
+                  vendorDispatchTime: nowStr,
+                  vendorStatus: dispatchMeta?.requiresVendorQuote
+                    ? 'pending_quote'
+                    : 'dispatched_to_vendor',
+                  linkedVendorOrderId: expectedVendorOrderId
+                }
+              : {
+                  ...(dispatchMeta || {}),
+                  dispatchChannel: 'internal' as const,
+                  externalVendorId: undefined,
+                  externalPartner: undefined,
+                  externalVendorShortName: undefined,
+                  externalVendorType: undefined,
+                  externalVendorContact: undefined,
+                  externalVendorPhone: undefined,
+                  externalContractNo: undefined,
+                  outsourceServiceMode: undefined,
+                  outsourceReason: undefined,
+                  estimatedOutsourceCost: undefined,
+                  requiresVendorQuote: undefined,
+                  vendorDispatchTime: undefined,
+                  vendorStatus: undefined,
+                  linkedVendorOrderId: undefined
+                }),
             internalDiscussions: [...(o.internalDiscussions || []), confirmNote]
           };
           finalOrder = built;

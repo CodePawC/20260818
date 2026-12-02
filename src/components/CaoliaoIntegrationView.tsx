@@ -36,20 +36,40 @@ import {
   EyeOff,
   Radio,
   Upload,
-  X
+  X,
+  Activity,
+  GitBranch,
+  Users
 } from 'lucide-react';
 import jsQR from 'jsqr';
-import { ActiveTab } from '../types';
+import { ActiveTab, MedicalEquipment } from '../types';
 import { CaoliaoLabelCard, decodeQrFromImageFile } from './CaoliaoLabelCard';
+import { CaoliaoBatchMintPanel } from './CaoliaoBatchMintPanel';
+import { CaoliaoBidirectionalHubPanel } from './CaoliaoBidirectionalHubPanel';
+import { CaoliaoScenarioRoutingPanel } from './CaoliaoScenarioRoutingPanel';
+import { CaoliaoMemberManagementPanel } from './CaoliaoMemberManagementPanel';
+import { CaoliaoBidirectionalOverview } from '../types/caoliaoBidirectionalTypes';
+import {
+  fetchBidirectionalOverview,
+  saveBidirectionalConfig
+} from '../utils/caoliaoWritebackClient';
 
 interface CaoliaoIntegrationViewProps {
+  equipmentList?: MedicalEquipment[];
   onViewEquipmentDetails?: (item: any, initialTab?: string) => void;
   onNavigateTab?: (tab: ActiveTab) => void;
+  onOpenQrPrint?: (items: MedicalEquipment[]) => void;
+  onOpenAddEquipment?: () => void;
+  onEquipmentUpdated?: (updatedItems: MedicalEquipment[]) => void;
 }
 
 export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
+  equipmentList = [],
   onViewEquipmentDetails,
-  onNavigateTab
+  onNavigateTab,
+  onOpenQrPrint,
+  onOpenAddEquipment,
+  onEquipmentUpdated
 }) => {
   // 运行模式：混合云专线直通 vs 纯内网局域网私有码解析（等保2.0应急容灾）
   const [runMode, setRunMode] = useState<'hybrid_cloud' | 'intranet_private'>('hybrid_cloud');
@@ -92,8 +112,12 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
     ]
   });
 
-  // 视图子板块切换
-  const [activeSubSection, setActiveSubSection] = useState<'scan_workbench' | 'ledger_linkage' | 'all_codes'>('scan_workbench');
+  // 视图子板块切换（默认进入草料双向交互中枢）
+  const [activeSubSection, setActiveSubSection] = useState<
+    'bidirectional_hub' | 'member_management' | 'scenario_routes' | 'batch_mint_print' | 'scan_workbench' | 'ledger_linkage' | 'all_codes'
+  >('bidirectional_hub');
+  const [bidirectionalOverview, setBidirectionalOverview] = useState<CaoliaoBidirectionalOverview | null>(null);
+  const [isLoadingBidirectional, setIsLoadingBidirectional] = useState(false);
 
   // 台账关联同步状态
   const [isSyncingCodes, setIsSyncingCodes] = useState(false);
@@ -156,8 +180,26 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
     setTimeout(() => setToastNotice(null), 3500);
   };
 
-  // 初始加载统计与最新报修记录、台账关联数据
+  const loadBidirectionalOverview = async () => {
+    setIsLoadingBidirectional(true);
+    try {
+      const data = await fetchBidirectionalOverview();
+      setBidirectionalOverview(data);
+      if (data.policy?.mode === 'offline_hold') {
+        setRunMode('intranet_private');
+      } else {
+        setRunMode('hybrid_cloud');
+      }
+    } catch (e) {
+      console.warn('Fetch bidirectional overview error:', e);
+    } finally {
+      setIsLoadingBidirectional(false);
+    }
+  };
+
+  // 初始加载统计与最新报修记录、台账关联数据及双向中枢概览
   useEffect(() => {
+    loadBidirectionalOverview();
     handleTestConnection(true);
     fetchStats();
     fetchRepairs();
@@ -473,15 +515,15 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
             <span className="p-2 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md shadow-emerald-100">
               <QrCode className="w-5 h-5" />
             </span>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              草料二维码报修数据库联动接口
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+              草料二维码双向交互中枢
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              阿里云 RDS MySQL 专线直通
+            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              OpenAPI V2 双向写回 · 阿里云 RDS 上行直通
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            连接五莲县人民医院官方草料二维码数据库 (cli_9833874)，实现全院设备技术台账按 <strong className="text-emerald-700">code_id</strong> 实时双向精准关联与扫码闭环联动
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+            以本系统为主库、草料为临床扫码前端：实现院内审批全节点、维修派工验收、台账变更、巡检保养及借用报废的受控双向写回与上行报修闭环
           </p>
         </div>
 
@@ -605,7 +647,7 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                经过官方开放平台协议与阿里云 RDS 权限核验：草料数据库为<strong>只读从库 (SELECT ONLY)</strong>，且官方声明<em>“数据API服务只支持单向推送，暂不支持将外部数据写入草料”</em>。因此，“让草料二维码仅负责报修，院内系统单向拉取并全权闭环”是性价比最高且绝对安全的战略方案。
+                已全面升级为 <strong>OpenAPI V2 读写建码 + 阿里云 RDS 报修拉取双通道</strong>：新增/未贴码设备可直接在本系统调用草料 V2 接口批量建码、自动回绑 <code className="text-emerald-300">code_id</code> 并一键导出官方 60×40mm 标牌打印贴码；临床微信扫码报修仍由院内后台单向安全拉取闭环。
               </p>
             </div>
           </div>
@@ -713,14 +755,24 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 const nextMode = runMode === 'hybrid_cloud' ? 'intranet_private' : 'hybrid_cloud';
                 setRunMode(nextMode);
+                try {
+                  await saveBidirectionalConfig({
+                    writebackPolicy: {
+                      mode: nextMode === 'intranet_private' ? 'offline_hold' : 'dry_run'
+                    }
+                  });
+                  await loadBidirectionalOverview();
+                } catch {
+                  // 忽略无写权限用户的后端策略切换错误，保持前端视图切换
+                }
                 showToast(
                   'success',
                   nextMode === 'intranet_private'
-                    ? '已切换为【纯内网局域网私有码解析模式】，数据完全脱网运行，外部攻防演练不受影响！'
-                    : '已恢复【混合云专线直通模式】，连接官方阿里云RDS并实时双向同步！'
+                    ? '已切换为【纯内网脱机模式】：双向写回通道已自动转入脱机暂存，恢复联网后可一键补推！'
+                    : '已恢复【混合云双向联动模式】：双向写回引擎已就绪（当前为安全演练模式，可在中枢内切为实网写回）！'
                 );
               }}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer ${
@@ -816,17 +868,70 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
       </div>
 
       {/* 视图切换按钮栏 */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3 flex-wrap">
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 overflow-x-auto">
+        <button
+          onClick={() => setActiveSubSection('bidirectional_hub')}
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubSection === 'bidirectional_hub'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <Activity className="w-4 h-4" />
+          <span>双向写回与队列监控</span>
+          {bidirectionalOverview && (
+            <span className="font-mono tabular-nums text-[11px] opacity-75">
+              ({bidirectionalOverview.stats.totalTasks})
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setActiveSubSection('member_management')}
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubSection === 'member_management'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>成员管理与微信互动</span>
+        </button>
+
+        <button
+          onClick={() => setActiveSubSection('scenario_routes')}
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubSection === 'scenario_routes'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <GitBranch className="w-4 h-4" />
+          <span>五大场景路由与映射</span>
+        </button>
+
+        <button
+          onClick={() => setActiveSubSection('batch_mint_print')}
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            activeSubSection === 'batch_mint_print'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>新建生码与标牌打印</span>
+        </button>
+
         <button
           onClick={() => setActiveSubSection('scan_workbench')}
-          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubSection === 'scan_workbench'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200 dark:border-slate-800'
           }`}
         >
           <Zap className="w-4 h-4" />
-          <span>扫码联动与实时报修工单流</span>
+          <span>上行扫码与报修工单流</span>
         </button>
 
         <button
@@ -834,17 +939,14 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
             setActiveSubSection('ledger_linkage');
             fetchLinkedEquipment(ledgerKeyword, ledgerPage);
           }}
-          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubSection === 'ledger_linkage'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200 dark:border-slate-800'
           }`}
         >
           <Table2 className="w-4 h-4" />
-          <span>台账与草料 code_id 关联大盘 ({linkedEquipData.total}台)</span>
-          <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-emerald-800">
-            {linkedEquipData.linkedTotal} 已关联
-          </span>
+          <span>台账关联 ({linkedEquipData.linkedTotal}/{linkedEquipData.total})</span>
         </button>
 
         <button
@@ -852,16 +954,59 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
             setActiveSubSection('all_codes');
             fetchAllCaoliaoCodes(allCodesKeyword, allCodesTemplate, allCodesPage);
           }}
-          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+          className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
             activeSubSection === 'all_codes'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200 dark:border-slate-800'
           }`}
         >
           <QrCode className="w-4 h-4" />
-          <span>草料全量活码与标识牌库 ({stats.totalQrCodes})</span>
+          <span>全量活码库 ({stats.totalQrCodes})</span>
         </button>
       </div>
+
+      {/* 视图一：双向写回全景与队列监控台 (OpenAPI V2 主视图) */}
+      {activeSubSection === 'bidirectional_hub' && (
+        <CaoliaoBidirectionalHubPanel
+          overview={bidirectionalOverview}
+          isLoadingOverview={isLoadingBidirectional}
+          onRefreshOverview={loadBidirectionalOverview}
+          onNavigateToRoutes={() => setActiveSubSection('scenario_routes')}
+          onShowToast={showToast}
+        />
+      )}
+
+      {/* 视图一B：草料成员管理与派工微信消息三方互动 */}
+      {activeSubSection === 'member_management' && (
+        <CaoliaoMemberManagementPanel
+          onShowToast={showToast}
+          onNavigateToRoutes={() => setActiveSubSection('scenario_routes')}
+        />
+      )}
+
+      {/* 视图二：五大业务场景写回路由与字段映射 */}
+      {activeSubSection === 'scenario_routes' && bidirectionalOverview && (
+        <CaoliaoScenarioRoutingPanel
+          scenarioRoutes={bidirectionalOverview.scenarioRoutes}
+          scenarioStats={bidirectionalOverview.stats.byScenario}
+          onSaved={() => loadBidirectionalOverview()}
+          onShowToast={showToast}
+        />
+      )}
+
+      {/* 视图三：新建生码与打印贴码工作台 (OpenAPI V2) */}
+      {activeSubSection === 'batch_mint_print' && (
+        <CaoliaoBatchMintPanel
+          equipmentList={equipmentList}
+          onOpenQrPrint={onOpenQrPrint}
+          onOpenAddEquipment={onOpenAddEquipment}
+          onOpenSyncSettings={onNavigateTab ? () => onNavigateTab('caoliao_sync_settings') : undefined}
+          onEquipmentUpdated={(updated) => {
+            if (onEquipmentUpdated) onEquipmentUpdated(updated);
+            fetchLinkedEquipment(ledgerKeyword, ledgerPage);
+          }}
+        />
+      )}
 
       {/* 视图一：扫码联动与实时报修流 */}
       {activeSubSection === 'scan_workbench' && (

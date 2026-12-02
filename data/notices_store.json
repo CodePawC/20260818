@@ -1,5 +1,99 @@
 [
   {
+    "id": "NTC-STK-REP-120073-8115",
+    "title": "【报修进度回执】重症医学科 · 治疗呼吸机(生命支持) 已正式派工受理",
+    "content": "系统总管 (管理员)已对工单 WO-CL-120073 完成派工，承接人：院内维修工程师【医工科】。处置说明：【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 派工给崔伟工程师，请三方查收确认。（已同步草料：表单填写通知 + @协作消息）",
+    "category": "工作协同",
+    "priority": "urgent",
+    "senderName": "系统总管 (管理员)",
+    "senderRole": "医工调度中心",
+    "senderDepartment": "医疗设备科",
+    "senderArchetype": "engineering_supervisor",
+    "targetScope": "specific_user",
+    "targetUserIds": [],
+    "targetUserNames": [
+      "陈艳飞"
+    ],
+    "relatedWorkOrderId": "WO-CL-120073",
+    "requireAck": false,
+    "targetTab": "dispatch",
+    "relatedEquipmentSn": "N13360422922",
+    "createdAt": "2026-12-02 03:03",
+    "readReceipts": []
+  },
+  {
+    "id": "NTC-STK-DIR-120073-8114",
+    "title": "【科室主任知会】重症医学科 · 治疗呼吸机(生命支持) 已正式派工受理",
+    "content": "系统总管 (管理员)已对工单 WO-CL-120073 完成派工，承接人：院内维修工程师【医工科】。处置说明：【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 派工给崔伟工程师，请三方查收确认。（已同步草料：表单填写通知 + @协作消息）",
+    "category": "工作协同",
+    "priority": "urgent",
+    "senderName": "系统总管 (管理员)",
+    "senderRole": "医工调度中心",
+    "senderDepartment": "医疗设备科",
+    "senderArchetype": "engineering_supervisor",
+    "targetScope": "specific_user",
+    "targetUserIds": [
+      "STAFF-261-01",
+      "EMP-2611"
+    ],
+    "targetUserNames": [
+      "毛明亮"
+    ],
+    "relatedWorkOrderId": "WO-CL-120073",
+    "requireAck": false,
+    "targetTab": "dispatch",
+    "relatedEquipmentSn": "N13360422922",
+    "createdAt": "2026-12-02 03:03",
+    "readReceipts": []
+  },
+  {
+    "id": "NTC-STK-REP-120073-6220",
+    "title": "【报修进度回执】重症医学科 · 治疗呼吸机(生命支持) 已正式派工受理",
+    "content": "系统总管 (管理员)已对工单 WO-CL-120073 完成派工，承接人：院内维修工程师【医工科】。处置说明：【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给崔伟工程师，请@崔伟 @毛明亮 @陈艳飞 查收草料微信通知并确认。（已同步草料：表单填写通知 + @协作消息）",
+    "category": "工作协同",
+    "priority": "urgent",
+    "senderName": "系统总管 (管理员)",
+    "senderRole": "医工调度中心",
+    "senderDepartment": "医疗设备科",
+    "senderArchetype": "engineering_supervisor",
+    "targetScope": "specific_user",
+    "targetUserIds": [],
+    "targetUserNames": [
+      "陈艳飞"
+    ],
+    "relatedWorkOrderId": "WO-CL-120073",
+    "requireAck": false,
+    "targetTab": "dispatch",
+    "relatedEquipmentSn": "N13360422922",
+    "createdAt": "2026-12-02 03:03",
+    "readReceipts": []
+  },
+  {
+    "id": "NTC-STK-DIR-120073-6219",
+    "title": "【科室主任知会】重症医学科 · 治疗呼吸机(生命支持) 已正式派工受理",
+    "content": "系统总管 (管理员)已对工单 WO-CL-120073 完成派工，承接人：院内维修工程师【医工科】。处置说明：【实网派工联调测试】重症医学科「治疗呼吸机(生命支持)」(单号 WO-CL-120073) 已派发给崔伟工程师，请@崔伟 @毛明亮 @陈艳飞 查收草料微信通知并确认。（已同步草料：表单填写通知 + @协作消息）",
+    "category": "工作协同",
+    "priority": "urgent",
+    "senderName": "系统总管 (管理员)",
+    "senderRole": "医工调度中心",
+    "senderDepartment": "医疗设备科",
+    "senderArchetype": "engineering_supervisor",
+    "targetScope": "specific_user",
+    "targetUserIds": [
+      "STAFF-261-01",
+      "EMP-2611"
+    ],
+    "targetUserNames": [
+      "毛明亮"
+    ],
+    "relatedWorkOrderId": "WO-CL-120073",
+    "requireAck": false,
+    "targetTab": "dispatch",
+    "relatedEquipmentSn": "N13360422922",
+    "createdAt": "2026-12-02 03:03",
+    "readReceipts": []
+  },
+  {
     "id": "NTC-20261113-001",
     "title": "【安全警示】全院急救呼吸机与监护仪氧电池、电源模块专项排查与强检送检通知",
     "content": "接省药监与医院质控办安全提示：请各临床使用科室重点核查在用有创/无创呼吸机、多参数监护仪备用电池蓄电时长及氧传感器失效告警情况；临近强检有效期设备请于本周五前配合计量组完成上门定标。发现异常请立即登记故障并借用应急库备用机。",

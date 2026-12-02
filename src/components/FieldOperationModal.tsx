@@ -3,9 +3,19 @@ import {
   EngineeringWorkOrder,
   WorkOrderStatus,
   FaultCategory,
+  FaultSeverityLevel,
+  FaultResponsibilityType,
   WorkOrderPart,
   OutsourceServiceMode
 } from '../types/dispatchTypes';
+import {
+  FAULT_CAUSE_CATALOG,
+  FAULT_RESPONSIBILITY_OPTIONS,
+  FAULT_SEVERITY_OPTIONS,
+  TEST_INSTRUMENT_PRESETS,
+  getFaultCauseMeta,
+  inferFaultCategoryFromText
+} from '../utils/faultCauseRegistry';
 import {
   getAvailableOutsourcedVendors,
   recommendVendorForOrder,
@@ -34,7 +44,10 @@ import {
   FolderKanban,
   Scale,
   Coins,
-  ChevronRight
+  ChevronRight,
+  Save,
+  Gauge,
+  Activity
 } from 'lucide-react';
 import { IssueSparePartModal } from './IssueSparePartModal';
 import { SparePartItem } from '../types/sparePartsTypes';
@@ -68,7 +81,37 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
   onNavigateToAcceptance
 }) => {
   const [faultCategory, setFaultCategory] = useState<FaultCategory>(
-    workOrder?.faultCategory || 'optical_sensor'
+    inferFaultCategoryFromText(workOrder?.faultDescription, workOrder?.faultCategory)
+  );
+  const [faultSubCauses, setFaultSubCauses] = useState<string[]>(
+    workOrder?.faultSubCauses || []
+  );
+  const [faultSeverity, setFaultSeverity] = useState<FaultSeverityLevel>(
+    workOrder?.faultSeverity || 'full_downtime'
+  );
+  const [faultResponsibility, setFaultResponsibility] = useState<FaultResponsibilityType>(
+    workOrder?.faultResponsibility || 'natural_wear'
+  );
+  const [laborHoursInput, setLaborHoursInput] = useState<string>(
+    workOrder?.laborHours ? String(workOrder.laborHours) : '1.0'
+  );
+  const [backupUnitProvided, setBackupUnitProvided] = useState<boolean>(
+    Boolean(workOrder?.backupUnitProvided)
+  );
+  const [backupUnitInfo, setBackupUnitInfo] = useState<string>(
+    workOrder?.backupUnitInfo || ''
+  );
+  const [groundResistanceOhm, setGroundResistanceOhm] = useState<string>(
+    workOrder?.fieldMeasurements?.groundResistanceOhm || ''
+  );
+  const [leakageCurrentMa, setLeakageCurrentMa] = useState<string>(
+    workOrder?.fieldMeasurements?.leakageCurrentMa || ''
+  );
+  const [performanceDeviationPct, setPerformanceDeviationPct] = useState<string>(
+    workOrder?.fieldMeasurements?.performanceDeviationPct || ''
+  );
+  const [testInstrument, setTestInstrument] = useState<string>(
+    workOrder?.fieldMeasurements?.testInstrument || 'Fluke ESA620 电气安全分析仪'
   );
   const [faultAnalysis, setFaultAnalysis] = useState<string>(
     workOrder?.faultAnalysis || ''
@@ -126,7 +169,17 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
 
   useEffect(() => {
     if (isOpen && workOrder) {
-      setFaultCategory(workOrder.faultCategory || 'optical_sensor');
+      setFaultCategory(inferFaultCategoryFromText(workOrder.faultDescription, workOrder.faultCategory));
+      setFaultSubCauses(workOrder.faultSubCauses || []);
+      setFaultSeverity(workOrder.faultSeverity || 'full_downtime');
+      setFaultResponsibility(workOrder.faultResponsibility || 'natural_wear');
+      setLaborHoursInput(workOrder.laborHours ? String(workOrder.laborHours) : '1.0');
+      setBackupUnitProvided(Boolean(workOrder.backupUnitProvided));
+      setBackupUnitInfo(workOrder.backupUnitInfo || '');
+      setGroundResistanceOhm(workOrder.fieldMeasurements?.groundResistanceOhm || '');
+      setLeakageCurrentMa(workOrder.fieldMeasurements?.leakageCurrentMa || '');
+      setPerformanceDeviationPct(workOrder.fieldMeasurements?.performanceDeviationPct || '');
+      setTestInstrument(workOrder.fieldMeasurements?.testInstrument || 'Fluke ESA620 电气安全分析仪');
       setFaultAnalysis(workOrder.faultAnalysis || '');
       setRepairAction(workOrder.repairAction || '');
       setParts(workOrder.partsReplaced || []);
@@ -250,6 +303,35 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
   const fieldHasCost = hasCost || effectiveFieldCost > 0;
   const fieldComplianceMode = resolveProcurementMode(fieldHasCost, effectiveFieldCost);
 
+  const buildStructuredFieldPayload = () => {
+    const parsedLabor = Number(laborHoursInput);
+    const measurements =
+      groundResistanceOhm.trim() ||
+      leakageCurrentMa.trim() ||
+      performanceDeviationPct.trim() ||
+      testInstrument.trim()
+        ? {
+            groundResistanceOhm: groundResistanceOhm.trim() || undefined,
+            leakageCurrentMa: leakageCurrentMa.trim() || undefined,
+            performanceDeviationPct: performanceDeviationPct.trim() || undefined,
+            testInstrument: testInstrument.trim() || undefined,
+          }
+        : undefined;
+    return {
+      faultCategory,
+      faultSubCauses: faultSubCauses.length > 0 ? faultSubCauses : undefined,
+      faultSeverity,
+      faultResponsibility,
+      laborHours: Number.isFinite(parsedLabor) && parsedLabor > 0 ? parsedLabor : undefined,
+      backupUnitProvided,
+      backupUnitInfo: backupUnitProvided ? backupUnitInfo.trim() || '已调配院内应急备用机' : undefined,
+      fieldMeasurements: measurements,
+      electricalSafetyPassed,
+      performanceCalibrationPassed: performancePassed,
+      engineerProgressUpdatedAt: nowStr(),
+    };
+  };
+
   // 3. 缺货挂起待件
   const handleMarkWaitingPartsFromModal = (reason: string) => {
     const note = `【备件缺货调配】${reason}`;
@@ -259,9 +341,9 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
 
     const updated: EngineeringWorkOrder = {
       ...workOrder,
+      ...buildStructuredFieldPayload(),
       status: 'waiting_parts',
       faultAnalysis: newAnalysis,
-      faultCategory,
       repairAction,
       partsReplaced: parts,
       hasCost: fieldHasCost,
@@ -350,8 +432,8 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
     const computedCost = Math.max(effectiveFieldCost, totalPartsCost);
     const updated: EngineeringWorkOrder = {
       ...workOrder,
+      ...buildStructuredFieldPayload(),
       status: 'waiting_parts',
-      faultCategory,
       faultAnalysis: faultAnalysis || '正在申请关键备品备件或等待原厂技术专家支援。',
       repairAction,
       partsReplaced: parts,
@@ -362,6 +444,32 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
       totalRepairCost: computedCost
     };
     onUpdateWorkOrder(updated);
+  };
+
+  // 3.5 保存现场排查与过程数据（不改变工单闭环状态，实时同步大屏与追踪）
+  const handleSaveProgressData = () => {
+    const computedCost = Math.max(effectiveFieldCost, totalPartsCost);
+    const selectedMeta = getFaultCauseMeta(faultCategory);
+    const updated: EngineeringWorkOrder = {
+      ...workOrder,
+      ...buildStructuredFieldPayload(),
+      faultAnalysis: faultAnalysis.trim() || undefined,
+      repairAction: repairAction.trim() || undefined,
+      partsReplaced: parts,
+      externalPartner: externalPartner.trim() || undefined,
+      hasCost: fieldHasCost || computedCost > 0,
+      estimatedCost: fieldHasCost ? computedCost : 0,
+      costTriggerStage: fieldHasCost ? (workOrder.costTriggerStage || 'field_operation') : undefined,
+      requiredComplianceMode: resolveProcurementMode(fieldHasCost || computedCost > 0, computedCost),
+      totalRepairCost: computedCost
+    };
+    onUpdateWorkOrder(updated);
+    setInlineNotice({
+      text: `已保存过程数据（故障原因：${selectedMeta.shortLabel}${
+        faultSubCauses.length > 0 ? ` · ${faultSubCauses.join(' / ')}` : ''
+      }），已实时同步至追踪轴与临床科室大屏`,
+      type: 'success'
+    });
   };
 
   // 4. 恢复现场检修
@@ -383,19 +491,20 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
     const isRepairMet = downtimeHours <= workOrder.slaRepairLimitHours;
     const finalCost = Math.max(effectiveFieldCost, totalPartsCost);
     const finalHasCost = fieldHasCost || finalCost > 0;
+    const structured = buildStructuredFieldPayload();
+    const selectedMeta = getFaultCauseMeta(faultCategory);
+    const subCausePrefix = faultSubCauses.length > 0 ? `【${selectedMeta.shortLabel}：${faultSubCauses.join('、')}】` : `【${selectedMeta.shortLabel}】`;
 
     const updated: EngineeringWorkOrder = {
       ...workOrder,
+      ...structured,
       status: 'repaired_pending_acceptance',
-      faultCategory,
-      faultAnalysis: faultAnalysis || '设备故障已彻底排查排除，电气及物理性能恢复正常。',
-      repairAction: repairAction || '按标准技术规范更换配件与重新参数定标测试合格。',
+      faultAnalysis: faultAnalysis.trim() || `${subCausePrefix}经现场拆机排查定位故障点，电气及物理性能已恢复正常。`,
+      repairAction: repairAction.trim() || '按标准技术规范完成修复/换件并经参数定标与安全复测合格。',
       partsReplaced: parts,
       externalPartner: externalPartner.trim() || undefined,
-      electricalSafetyPassed,
-      performanceCalibrationPassed: performancePassed,
       repairFinishedTime: finishTime,
-      laborHours: Math.min(downtimeHours, 2.5),
+      laborHours: structured.laborHours ?? Math.min(downtimeHours, 2.5),
       hasCost: finalHasCost,
       estimatedCost: finalHasCost ? finalCost : 0,
       costTriggerStage: finalHasCost ? (workOrder.costTriggerStage || 'field_operation') : undefined,
@@ -448,7 +557,7 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
         </div>
 
         {/* Step Flow Banner */}
-        <div className="bg-slate-100/90 border-b border-slate-200 px-5 py-3 overflow-x-auto">
+        <div className="bg-slate-100/90 border-b border-slate-200 px-5 py-3 overflow-x-auto shrink-0">
           <div className="flex items-center justify-between min-w-[580px] text-xs">
             {/* Step 1: Dispatched */}
             <div className={`flex items-center gap-1.5 font-bold ${
@@ -513,7 +622,7 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="p-5 max-h-[68vh] overflow-y-auto space-y-4 text-xs">
+        <div className="p-5 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 text-xs">
           {/* Quick Action Prompt for Current Status */}
           {workOrder.status === 'dispatched' && (
             <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between">
@@ -646,35 +755,206 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
                 )}
               </div>
 
-              {/* Fault Category Selection */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  故障根因分类 (三甲质控归因) <span className="text-rose-500">*</span>
-                </label>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                  {[
-                    { id: 'electrical_power', label: '电源供电与高压元器件' },
-                    { id: 'mechanical_wear', label: '机械传动与轴承磨损' },
-                    { id: 'optical_sensor', label: '光路传感器与探测器' },
-                    { id: 'software_system', label: '软件死机与总线通信' },
-                    { id: 'accessory_cable', label: '导联线缆与耗材探头破损' },
-                    { id: 'user_operation', label: '临床误操作与设置偏差' },
-                    { id: 'environment', label: '温湿度与地线电磁干扰' }
-                  ].map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
+              {/* Fault Category Selection (10 Iconified Categories synced with Clinical Wallboard) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between flex-wrap gap-1.5">
+                  <label className="text-xs font-bold text-slate-700">
+                    故障原因大类（图标同步至科室大屏与三甲质控归因） <span className="text-rose-500">*</span>
+                  </label>
+                  {workOrder.engineerProgressUpdatedAt && (
+                    <span className="text-[11px] font-mono text-emerald-700">
+                      最近过程保存：{workOrder.engineerProgressUpdatedAt}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {FAULT_CAUSE_CATALOG.map((cat) => {
+                    const IconComp = cat.Icon;
+                    const selected = faultCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        disabled={isClosed}
+                        onClick={() => {
+                          setFaultCategory(cat.id);
+                          setFaultSubCauses((prev) =>
+                            prev.filter((item) => cat.subCauses.includes(item))
+                          );
+                        }}
+                        title={cat.description}
+                        className="p-2 rounded-lg border text-left transition cursor-pointer flex items-center gap-2 disabled:opacity-70"
+                        style={{
+                          borderColor: selected ? cat.color : '#E2E8F0',
+                          backgroundColor: selected ? cat.bg : '#FFFFFF',
+                          boxShadow: selected ? `0 0 0 1px ${cat.color}` : undefined,
+                        }}
+                      >
+                        <span
+                          className="w-7 h-7 rounded-md border flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: cat.bg,
+                            borderColor: cat.border,
+                            color: cat.color,
+                          }}
+                        >
+                          <IconComp className="w-4 h-4" strokeWidth={2.2} />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {cat.shortLabel}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate">
+                            {cat.label.slice(0, 8)}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Selectable Concrete Sub-Causes for the chosen category */}
+                {(() => {
+                  const activeMeta = getFaultCauseMeta(faultCategory);
+                  return (
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-slate-700">
+                          细化故障原因快选（{activeMeta.label} · 可多选）：
+                        </span>
+                        {faultSubCauses.length > 0 && !isClosed && (
+                          <button
+                            type="button"
+                            onClick={() => setFaultSubCauses([])}
+                            className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                          >
+                            清空已选
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeMeta.subCauses.map((sub) => {
+                          const active = faultSubCauses.includes(sub);
+                          return (
+                            <button
+                              key={sub}
+                              type="button"
+                              disabled={isClosed}
+                              onClick={() => {
+                                setFaultSubCauses((prev) =>
+                                  prev.includes(sub)
+                                    ? prev.filter((x) => x !== sub)
+                                    : [...prev, sub]
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded-md border text-[11px] font-medium transition cursor-pointer"
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: activeMeta.color,
+                                      borderColor: activeMeta.color,
+                                      color: '#FFFFFF',
+                                    }
+                                  : {
+                                      backgroundColor: '#FFFFFF',
+                                      borderColor: '#CBD5E1',
+                                      color: '#334155',
+                                    }
+                              }
+                            >
+                              {active ? `✓ ${sub}` : `+ ${sub}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Structured Engineering Process Telemetry Row */}
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-0.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      故障停机影响等级
+                    </label>
+                    <select
+                      value={faultSeverity}
                       disabled={isClosed}
-                      onClick={() => setFaultCategory(cat.id as FaultCategory)}
-                      className={`p-2 rounded-lg border text-left text-xs transition cursor-pointer ${
-                        faultCategory === cat.id
-                          ? 'border-indigo-600 bg-indigo-50 font-bold text-indigo-900 ring-1 ring-indigo-500'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
+                      onChange={(e) => setFaultSeverity(e.target.value as FaultSeverityLevel)}
+                      className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-medium text-slate-800"
                     >
-                      {cat.label}
-                    </button>
-                  ))}
+                      {FAULT_SEVERITY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      故障责任归因
+                    </label>
+                    <select
+                      value={faultResponsibility}
+                      disabled={isClosed}
+                      onChange={(e) =>
+                        setFaultResponsibility(e.target.value as FaultResponsibilityType)
+                      }
+                      className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-medium text-slate-800"
+                    >
+                      {FAULT_RESPONSIBILITY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      实际/累计维修工时 (小时)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      max="120"
+                      disabled={isClosed}
+                      value={laborHoursInput}
+                      onChange={(e) => setLaborHoursInput(e.target.value)}
+                      placeholder="1.5"
+                      className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-900 tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      临床应急备用机保障
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <label className="inline-flex items-center gap-1.5 px-2 py-2 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-700 cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          disabled={isClosed}
+                          checked={backupUnitProvided}
+                          onChange={(e) => setBackupUnitProvided(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded text-indigo-600"
+                        />
+                        <span>已配替机</span>
+                      </label>
+                      {backupUnitProvided && (
+                        <input
+                          type="text"
+                          disabled={isClosed}
+                          value={backupUnitInfo}
+                          onChange={(e) => setBackupUnitInfo(e.target.value)}
+                          placeholder="如 备用机EM-03"
+                          className="flex-1 min-w-0 text-xs p-2 bg-white border border-slate-200 rounded-lg"
+                        />
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -887,12 +1167,18 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
                 )}
               </div>
 
-              {/* Quality & Electrical Safety Checkboxes */}
-              <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-lg space-y-2">
-                <span className="font-bold text-emerald-900 text-xs flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <span>三甲医疗安全与电气质控复核</span>
-                </span>
+              {/* Quality & Electrical Safety Checkboxes + Quantified Field Telemetry */}
+              <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-lg space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="font-bold text-emerald-900 text-xs flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    <span>三甲医疗安全、电气质控复核与现场实测数据</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-emerald-700 flex items-center gap-1">
+                    <Gauge className="w-3.5 h-3.5" />
+                    GB 9706.1 标准限值：接地 ≤0.1Ω · 漏电 ≤0.5mA
+                  </span>
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer text-slate-800">
                     <input
@@ -914,6 +1200,66 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
                     />
                     <span>计量性能校准及自检通过 (输出能量/流速/压力误差在允许范围)</span>
                   </label>
+                </div>
+
+                {/* Quantified Test Measurement Inputs */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-1.5 border-t border-emerald-200/70">
+                  <div>
+                    <label className="block text-[10.5px] font-semibold text-emerald-900 mb-0.5">
+                      保护接地阻抗 (Ω)
+                    </label>
+                    <input
+                      type="text"
+                      disabled={isClosed}
+                      value={groundResistanceOhm}
+                      onChange={(e) => setGroundResistanceOhm(e.target.value)}
+                      placeholder="如 0.05"
+                      className="w-full text-xs p-1.5 bg-white border border-emerald-200 rounded font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold text-emerald-900 mb-0.5">
+                      对地漏电流 (mA)
+                    </label>
+                    <input
+                      type="text"
+                      disabled={isClosed}
+                      value={leakageCurrentMa}
+                      onChange={(e) => setLeakageCurrentMa(e.target.value)}
+                      placeholder="如 0.08"
+                      className="w-full text-xs p-1.5 bg-white border border-emerald-200 rounded font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold text-emerald-900 mb-0.5">
+                      关键参数实测误差
+                    </label>
+                    <input
+                      type="text"
+                      disabled={isClosed}
+                      value={performanceDeviationPct}
+                      onChange={(e) => setPerformanceDeviationPct(e.target.value)}
+                      placeholder="如 ±1.2%"
+                      className="w-full text-xs p-1.5 bg-white border border-emerald-200 rounded font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold text-emerald-900 mb-0.5">
+                      所用检测仪器
+                    </label>
+                    <select
+                      value={testInstrument}
+                      disabled={isClosed}
+                      onChange={(e) => setTestInstrument(e.target.value)}
+                      className="w-full text-xs p-1.5 bg-white border border-emerald-200 rounded text-slate-800"
+                    >
+                      {TEST_INSTRUMENT_PRESETS.map((inst) => (
+                        <option key={inst} value={inst}>
+                          {inst}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -1258,7 +1604,7 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+        <div className="apple-modal-footer flex-wrap gap-2">
           <div className="text-2xs text-slate-500">
             {workOrder.status === 'dispatched' && '状态：已派单未响应，请接单'}
             {workOrder.status === 'accepted' && '状态：已接单在途中，请到场打卡'}
@@ -1278,14 +1624,24 @@ export const FieldOperationModal: React.FC<FieldOperationModalProps> = ({
             </button>
 
             {['arrived_inspecting', 'waiting_parts'].includes(workOrder.status) && (
-              <button
-                type="button"
-                onClick={handleFinishRepair}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>提报完工 · 提交临床验收</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleSaveProgressData}
+                  className="px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>保存排查过程数据</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFinishRepair}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>提报完工 · 提交临床验收</span>
+                </button>
+              </>
             )}
           </div>
         </div>

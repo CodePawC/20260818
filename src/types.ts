@@ -19,7 +19,7 @@ export interface MetrologyCatalogueItem {
   notes?: string;
 }
 
-export type ActiveTab = 'welcome' | 'department_timeline' | 'ledger' | 'non_medical_ledger' | 'special_equipment' | 'hyperbaric_chamber' | 'radiation_safety' | 'project_ledger' | 'contract_invoice' | 'dashboard' | 'maintenance' | 'laminar_health' | 'repairs' | 'dispatch' | 'duty_roster' | 'parts_inventory' | 'adverse_events' | 'emergency_reserve' | 'tracking' | 'analytics' | 'roi' | 'drg_cost_audit' | 'ai' | 'partners' | 'master_data' | 'approvals' | 'mobile_inspection' | 'vendor_collaboration' | 'factory_repair_workflow' | 'repair_closed_loop' | 'regulations' | 'project_concluding' | 'ai_config' | 'database_backup' | 'system_update' | 'system_ops' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'mobile_collaboration' | 'accreditation_quality' | 'scrap_workflow' | 'smart_management' | 'digital_twin_sandbox' | 'user_manual' | 'regulatory_platforms' | 'personal_settings';
+export type ActiveTab = 'welcome' | 'department_timeline' | 'ledger' | 'non_medical_ledger' | 'terminal_management' | 'special_equipment' | 'hyperbaric_chamber' | 'radiation_safety' | 'project_ledger' | 'contract_invoice' | 'dashboard' | 'maintenance' | 'laminar_health' | 'repairs' | 'form_records_center' | 'dispatch' | 'duty_roster' | 'parts_inventory' | 'adverse_events' | 'emergency_reserve' | 'tracking' | 'analytics' | 'roi' | 'drg_cost_audit' | 'ai' | 'partners' | 'master_data' | 'approvals' | 'mobile_inspection' | 'vendor_collaboration' | 'factory_repair_workflow' | 'repair_closed_loop' | 'regulations' | 'project_concluding' | 'ai_config' | 'database_backup' | 'system_update' | 'system_ops' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'mobile_collaboration' | 'accreditation_quality' | 'scrap_workflow' | 'smart_management' | 'digital_twin_sandbox' | 'user_manual' | 'regulatory_platforms' | 'personal_settings';
 
 // ==================== 草料二维码接口对接与分类映射规则配置 ====================
 export interface CaoliaoCategoryMappingRule {
@@ -316,6 +316,10 @@ export interface RepairRecord {
   recordNo?: string;
   followupRecordNos?: string[];
   workOrderId?: string;
+  faultCategory?: import('./types/dispatchTypes').FaultCategory;
+  faultSubCauses?: string[];
+  faultResponsibility?: import('./types/dispatchTypes').FaultResponsibilityType;
+  laborHours?: number;
   downtimeHours?: number;
   photoUrl?: string;
   photoUrls?: string[];
@@ -1005,7 +1009,7 @@ export interface EmergencySimulationScenario {
 // ==================== 全院分级消息通知与统一下发模型 ====================
 export type NoticePriority = 'urgent' | 'important' | 'normal';
 export type NoticeCategory = '安全警示' | '强检召回' | '维保排期' | '财务结算' | '院级通告' | '工作协同';
-export type NoticeTargetScope = 'all' | 'clinical_all' | 'department' | 'role_archetype';
+export type NoticeTargetScope = 'all' | 'clinical_all' | 'department' | 'role_archetype' | 'specific_user';
 
 export interface NoticeReadReceipt {
   userId: string;
@@ -1014,6 +1018,25 @@ export interface NoticeReadReceipt {
   department: string;
   readAt: string;
   acknowledged: boolean;
+}
+
+export interface DispatchNoticeMeta {
+  workOrderId: string;
+  equipmentId?: string;
+  equipmentName: string;
+  equipmentModel?: string;
+  department: string;
+  location?: string;
+  priority: string;
+  faultDescription: string;
+  dispatcherName: string;
+  dispatchTime: string;
+  dispatchNotes?: string;
+  dispatchChannel?: 'internal' | 'outsourced';
+  externalPartner?: string;
+  reporterName?: string;
+  reporterPhone?: string;
+  isPreDispatch?: boolean;
 }
 
 export interface HospitalNotice {
@@ -1029,6 +1052,10 @@ export interface HospitalNotice {
   targetScope: NoticeTargetScope;
   targetDepartments?: string[];
   targetRoles?: string[];
+  targetUserIds?: string[];
+  targetUserNames?: string[];
+  relatedWorkOrderId?: string;
+  dispatchMeta?: DispatchNoticeMeta;
   requireAck: boolean;
   targetTab?: ActiveTab;
   relatedEquipmentSn?: string;
@@ -1269,3 +1296,109 @@ export interface DutyHandoverLog {
   handoverTime: string;
   status: 'pending_confirm' | 'confirmed';
 }
+
+// ==================== 全院计算机与手持终端管理模型（直连草料「电脑及终端」活码目录 362574628） ====================
+export type TerminalDeviceType =
+  | 'desktop_pc'       // 台式计算机 / 医护办公电脑
+  | 'handheld_pda'     // 手持终端 / 移动护理 PDA / 扫码枪
+  | 'workstation'      // 临床专业工作站 / 影像阅片站
+  | 'server'           // 院内业务服务器 / 机房主机
+  | 'mobile_cart'      // 笔记本 / 移动查房车一体机
+  | 'kiosk_other';     // 自助终端 / 打印机 / 其他信息终端
+
+export type TerminalStatus = '在用正常' | '借用中' | '备用库房' | '故障待修' | '停用/待报废';
+
+export type TerminalCirculationAction =
+  | 'transfer'
+  | 'borrow'
+  | 'return'
+  | 'fault_replace'
+  | 'status_change'
+  | 'create';
+
+export interface TerminalActiveLoan {
+  loanNo: string;                    // 借用单号 (JYD-...)
+  borrowDepartment: string;          // 借用科室
+  borrowerName: string;              // 借用人姓名
+  borrowerPhone?: string;            // 借用人联系电话
+  borrowLocation?: string;           // 临时使用位置
+  loanReason: string;                // 借用事由
+  accessories?: string[];            // 随行配件清单
+  loanDate: string;                  // 借出日期 (YYYY-MM-DD)
+  expectedReturnDate: string;        // 预计归还日期 (YYYY-MM-DD)
+  operatorName: string;              // 经办人
+  previousStatus: TerminalStatus;    // 借出前原状态（归还时恢复）
+  previousLocation?: string;         // 借出前原位置（归还时恢复）
+  replacedFaultTerminalId?: string;  // 关联的原故障终端 ID（备机顶替）
+  replacedFaultTerminalName?: string;// 关联的原故障终端名称
+  notes?: string;
+}
+
+export interface TerminalCirculationLog {
+  id: string;
+  voucherNo: string;                 // 流转/借用/归还单号 (DBD / JYD / GHD)
+  action: TerminalCirculationAction;
+  timestamp: string;
+  operatorName: string;
+  fromDepartment?: string;
+  toDepartment?: string;
+  fromLocation?: string;
+  toLocation?: string;
+  fromCustodian?: string;
+  toCustodian?: string;
+  fromIp?: string;
+  toIp?: string;
+  borrowerName?: string;
+  borrowerPhone?: string;
+  expectedReturnDate?: string;
+  actualReturnDate?: string;
+  accessories?: string[];
+  returnCondition?: '完好齐全' | '配件缺失' | '存在故障';
+  relatedTerminalId?: string;
+  relatedTerminalName?: string;
+  reason?: string;
+  notes?: string;
+  caoliaoSynced?: boolean;
+  caoliaoSyncNote?: string;
+}
+
+export interface TerminalAssetRecord {
+  id: string;
+  name: string;                    // 名称 (草料 64002422997020)
+  terminalType: TerminalDeviceType;
+  model: string;                   // 产品型号 (草料 64002422997021)
+  sn: string;                      // SN (草料 64002422997024)
+  department: string;              // 归属科室 (草料 64002422997025)
+  serialFlowNo: string;            // 流水号 (草料 64002422997026)
+  enableDate: string;              // 投用日期 (草料 64006652952577, YYYY-MM-DD)
+  ipAddress?: string;              // IP地址 (草料 64009786097665)
+  hostLevel?: string;              // 当前主机等级 (草料 64009786097666)
+  displayInterface?: string;       // 显示接口 (草料 64009786097667)
+  cpuSpec?: string;                // CPU (草料 64009786097668)
+  hostname?: string;               // 主机名 (草料 64009786097669)
+  location?: string;               // 当前所在位置 (草料 64018134859777)
+  photoUrl?: string;               // 外观展示 (草料 64002422997040)
+  manufacturer?: string;           // 品牌/生产厂商 (如 联想 / DELL / 华为 / 优博讯 / 斑马)
+  custodian?: string;              // 使用人 / 责任人
+  networkZone?: string;            // 网络分区 (如 院内业务专网 / 无线医护网 / 互联网办公网)
+  osVersion?: string;              // 操作系统 (如 Windows 10 / 银河麒麟 / Android 12)
+  status: TerminalStatus;
+  notes?: string;
+  // 借用与流转闭环字段
+  activeLoan?: TerminalActiveLoan | null;
+  circulationLogs?: TerminalCirculationLog[];
+  // 草料活码直连绑定字段
+  codeId?: string;                 // 草料数字 qrcode_id
+  caoliaoCoding?: string;          // 草料短码 coding (如 qggpzJU)
+  caoliaoUrl?: string;             // 草料扫码直达 URL (如 https://qr61.cn/oTiEcM/qggpzJU)
+  caoliaoCodeName?: string;        // 草料活码标题
+  caoliaoTemplateId?: string;      // 默认 '362574628'
+  caoliaoTemplateName?: string;    // 默认 '电脑及终端'
+  caoliaoDirectory?: string;       // 默认 '电脑及终端'
+  caoliaoStatus?: string;          // 草料码状态
+  source?: 'caoliao_sync' | 'local_created';
+  createdAt?: string;
+  updatedAt?: string;
+  lastCaoliaoSyncAt?: string;
+}
+

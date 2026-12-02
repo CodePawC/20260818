@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   EngineeringWorkOrder,
   BiomedicalEngineerProfile
@@ -33,7 +34,10 @@ import {
   Scissors,
   ExternalLink,
   Image as ImageIcon,
-  FileSignature
+  FileSignature,
+  QrCode,
+  Smartphone,
+  Send
 } from 'lucide-react';
 import { WorkOrderStepBar, getWorkOrderFlowStage } from './WorkOrderStepBar';
 import { RepairTrackingTimeline } from './RepairTrackingTimeline';
@@ -45,6 +49,14 @@ import {
   resolveProcurementMode,
   PROCUREMENT_MODE_META
 } from '../utils/complianceAuditEngine';
+import { CaoliaoMobileScanPreviewModal } from './CaoliaoMobileScanPreviewModal';
+import { CaoliaoSyncReceiptSummary } from '../types/caoliaoBidirectionalTypes';
+import {
+  CAOLIAO_WRITEBACK_UPDATED_EVENT,
+  WRITEBACK_STATUS_META,
+  enqueueBidirectionalWriteback,
+  fetchEntitySyncReceipt
+} from '../utils/caoliaoWritebackClient';
 
 function isSafeMediaUrl(url?: string): boolean {
   if (!url) return false;
@@ -83,21 +95,29 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
   canFieldOp = true,
   canAccept = true
 }) => {
-  // 匹配关联的外协维保协同单数据
+  // 仅当工单明确为外协派工时，才按协同单号或精确工单号匹配关联的外协维保协同单（避免院内自修误挂载同设备历史外协记录）
+  const isOutsourcedWorkOrder = Boolean(
+    workOrder &&
+      (workOrder.dispatchChannel === 'outsourced' ||
+        Boolean(workOrder.externalPartner && workOrder.externalPartner.trim()) ||
+        Boolean(workOrder.linkedVendorOrderId && workOrder.linkedVendorOrderId.trim()))
+  );
+
   const matchedVendorOrder = React.useMemo(() => {
-    if (!workOrder) return null;
+    if (!workOrder || !isOutsourcedWorkOrder) return null;
     try {
       const orders = getVendorCollaborationOrders();
-      return orders.find(o =>
-        (workOrder.linkedVendorOrderId && o.id === workOrder.linkedVendorOrderId) ||
-        o.workOrderId === workOrder.id ||
-        (workOrder.equipmentId && o.equipmentId === workOrder.equipmentId) ||
-        (workOrder.equipmentSn && o.equipmentSerialNo === workOrder.equipmentSn)
-      ) || null;
+      return (
+        orders.find(
+          o =>
+            (workOrder.linkedVendorOrderId && o.id === workOrder.linkedVendorOrderId) ||
+            o.workOrderId === workOrder.id
+        ) || null
+      );
     } catch {
       return null;
     }
-  }, [workOrder]);
+  }, [workOrder, isOutsourcedWorkOrder]);
 
   const [auditArchiving, setAuditArchiving] = React.useState(false);
   const [auditBlockError, setAuditBlockError] = React.useState<{
@@ -112,6 +132,9 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
   const [selectedMergeTargetId, setSelectedMergeTargetId] = React.useState('');
   const [isMerging, setIsMerging] = React.useState(false);
   const [mergeFeedback, setMergeFeedback] = React.useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [woSyncReceipt, setWoSyncReceipt] = React.useState<CaoliaoSyncReceiptSummary | null>(null);
+  const [isSyncingWoToCaoliao, setIsSyncingWoToCaoliao] = React.useState(false);
+  const [isScanPreviewOpen, setIsScanPreviewOpen] = React.useState(false);
 
   const manualMergeCandidates = React.useMemo(() => {
     if (!workOrder || !allWorkOrders.length) return [];
@@ -133,7 +156,34 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
     setShowManualMergePicker(false);
     setSelectedMergeTargetId('');
     setMergeFeedback(null);
+    setIsScanPreviewOpen(false);
   }, [isOpen, workOrder?.id]);
+
+  React.useEffect(() => {
+    if (!isOpen || !workOrder?.id) {
+      setWoSyncReceipt(null);
+      return;
+    }
+    let cancelled = false;
+    const loadReceipt = async () => {
+      try {
+        const receipt = await fetchEntitySyncReceipt({
+          businessEntityId: workOrder.id,
+          codeId: workOrder.caoliaoCodeId
+        });
+        if (!cancelled) setWoSyncReceipt(receipt);
+      } catch {
+        if (!cancelled) setWoSyncReceipt(null);
+      }
+    };
+    loadReceipt();
+    const handleUpdated = () => loadReceipt();
+    window.addEventListener(CAOLIAO_WRITEBACK_UPDATED_EVENT, handleUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(CAOLIAO_WRITEBACK_UPDATED_EVENT, handleUpdated);
+    };
+  }, [isOpen, workOrder?.id, workOrder?.status, workOrder?.caoliaoCodeId]);
 
   if (!isOpen || !workOrder) return null;
 
@@ -242,6 +292,74 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
     }
   };
 
+  const handleManualSyncWorkOrderToCaoliao = async () => {
+    if (!workOrder || isSyncingWoToCaoliao) return;
+    setIsSyncingWoToCaoliao(true);
+    try {
+      const statusTextMap: Record<string, string> = {
+        pending_dispatch: '待分派调度',
+        pre_dispatched: '预派工待会商',
+        dispatched: '已正式派工',
+        accepted: '工程师已接单',
+        arrived_inspecting: '工程师现场排查中',
+        waiting_parts: '待原厂配件/外协支援',
+        repaired_pending_acceptance: '已修复 · 待临床科室验收',
+        closed: '临床验收已结单'
+      };
+      const stageLabel = statusTextMap[workOrder.status] || workOrder.status;
+      const partsList = Array.isArray(workOrder.partsReplaced) && workOrder.partsReplaced.length > 0
+        ? workOrder.partsReplaced.map((p: any) => `${p.name || p.partName}×${p.quantity || 1}`).join('、')
+        : '无换件';
+      const task = await enqueueBidirectionalWriteback({
+        scenario: 'work_order',
+        eventAction: `wo_manual_sync_${workOrder.status}`,
+        eventLabel: `维修工单进展同步：${stageLabel}`,
+        businessEntityId: workOrder.id,
+        businessTitle: `${workOrder.equipmentName} 故障维修 (${workOrder.department})`,
+        equipmentId: workOrder.equipmentId || '',
+        equipmentName: workOrder.equipmentName,
+        equipmentModel: workOrder.equipmentModel,
+        department: workOrder.department,
+        codeId: workOrder.caoliaoCodeId,
+        rawFields: {
+          businessEntityId: workOrder.id,
+          stageLabel,
+          priorityLabel: workOrder.priority,
+          engineerSummary: workOrder.assignedEngineerName || workOrder.proposedEngineerName || '医学工程科调度组',
+          actionSummary: workOrder.repairActionSummary || workOrder.diagnosisResult || workOrder.faultDescription || '正在按医工流程处理',
+          partsSummary: partsList,
+          acceptanceSummary: workOrder.status === 'closed'
+            ? `临床已验收（${workOrder.clinicalAcceptance?.acceptorName || '临床科室'}）`
+            : '待临床科室验收确认',
+          operatedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+        },
+        mobilePreviewLines: [
+          { label: '当前进度', value: stageLabel, emphasis: workOrder.status === 'closed' || workOrder.status === 'repaired_pending_acceptance' ? 'positive' : 'accent' },
+          { label: '负责工程师', value: workOrder.assignedEngineerName || workOrder.proposedEngineerName || '待指派' },
+          { label: '处置进展', value: workOrder.repairActionSummary || workOrder.diagnosisResult || workOrder.faultDescription || '工单跟进中' },
+          { label: '换件明细', value: partsList }
+        ],
+        operatorName: workOrder.assignedEngineerName || '医工调度台',
+        operatorRole: '医学工程科'
+      });
+      if (task) {
+        const receipt = await fetchEntitySyncReceipt({
+          businessEntityId: workOrder.id,
+          codeId: workOrder.caoliaoCodeId
+        });
+        setWoSyncReceipt(receipt);
+        setMergeFeedback({
+          type: 'success',
+          text: `维修进度已写回草料活码（${WRITEBACK_STATUS_META[task.status]?.label || task.status}）`
+        });
+      }
+    } catch (err: any) {
+      setMergeFeedback({ type: 'error', text: err?.message || '同步草料维修进度失败' });
+    } finally {
+      setIsSyncingWoToCaoliao(false);
+    }
+  };
+
   const flowStage = getWorkOrderFlowStage(workOrder.status);
   const isPendingDispatch = workOrder.status === 'pending_dispatch';
   const isPreDispatched = workOrder.status === 'pre_dispatched';
@@ -252,10 +370,10 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
   const isP1 = workOrder.priority === 'P1_CRITICAL';
   const isP2 = workOrder.priority === 'P2_URGENT';
 
-  return (
-    <div className="apple-modal-backdrop" onClick={onClose}>
+  const modalContent = (
+    <div className="apple-modal-backdrop !z-[120] !p-2 sm:!p-4" onClick={onClose}>
       <div
-        className="apple-modal-panel apple-modal-lg"
+        className="apple-modal-panel !max-w-[min(1400px,calc(100vw-1.5rem))] !h-[calc(100dvh-1.5rem)] sm:!h-[calc(100dvh-2rem)] !max-h-[calc(100dvh-1.5rem)] sm:!max-h-[calc(100dvh-2rem)]"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Top Header */}
@@ -306,29 +424,72 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
           </div>
         </div>
 
-        {/* 5阶段工单内部流转进度条：待分配 -> 预派工 -> 维修中 -> 待验收 -> 已完成 */}
-        <div className="bg-white border-b border-slate-200 px-4 pt-3 pb-2">
-          <WorkOrderStepBar
-            status={workOrder.status}
-            size="md"
-            proposedEngineerName={workOrder.proposedEngineerName}
-            assignedEngineerName={workOrder.assignedEngineerName}
-            discussionCount={workOrder.internalDiscussions?.length || 0}
-          />
-        </div>
+        {/* 统一可滚动主体区域（包含进度条、全流程时间轴、草料同步条及全部工单详情，杜绝顶部定高挤压导致下方内容截断） */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+          {/* 5阶段工单内部流转进度条：待分配 -> 预派工 -> 维修中 -> 待验收 -> 已完成 */}
+          <div className="bg-white border-b border-slate-200 px-5 pt-3.5 pb-2.5">
+            <WorkOrderStepBar
+              status={workOrder.status}
+              size="md"
+              proposedEngineerName={workOrder.proposedEngineerName}
+              assignedEngineerName={workOrder.assignedEngineerName}
+              discussionCount={workOrder.internalDiscussions?.length || 0}
+            />
+          </div>
 
-        {/* 基于外协协同数据的横向流程进度条 (Timeline): 报修受理 -> 外协派工 -> 维修处理中 -> 待科室确认 -> 归档验收 */}
-        <div className="bg-slate-50/70 border-b border-slate-200 p-3.5 sm:p-4">
-          <RepairTrackingTimeline
-            order={matchedVendorOrder}
-            workOrder={workOrder}
-          />
-        </div>
+          {/* 5阶段横向流程进度条 (Timeline): 报修受理 -> 派工 -> 维修处理中 -> 待科室确认 -> 归档验收 */}
+          <div className="bg-slate-50/70 border-b border-slate-200 p-4 sm:p-5">
+            <RepairTrackingTimeline
+              order={matchedVendorOrder}
+              workOrder={workOrder}
+            />
+          </div>
 
-        {/* Modal Scrollable Body */}
-        <div className="p-5 max-h-[68vh] overflow-y-auto space-y-4">
-          {/* Equipment & Fault Summary Card */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
+          {/* 草料活码双向回写状态与微信扫码预览条 */}
+          <div className="px-5 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                <QrCode className="w-3.5 h-3.5 text-emerald-600" />
+                草料活码双向同步
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono tabular-nums text-[11px]">
+                活码：{woSyncReceipt?.codeId || workOrder.caoliaoCodeId || '按设备台账自动匹配'}
+              </span>
+              <span className="text-slate-300">·</span>
+              {woSyncReceipt?.latestStatus ? (
+                <span className={`font-medium ${WRITEBACK_STATUS_META[woSyncReceipt.latestStatus]?.toneClass || 'text-slate-600'}`}>
+                  {WRITEBACK_STATUS_META[woSyncReceipt.latestStatus]?.label}（已回写 {woSyncReceipt.totalSyncedNodes} 次）
+                </span>
+              ) : (
+                <span className="text-slate-500">派工、现场进度与验收自动写回草料</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsScanPreviewOpen(true)}
+                className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium inline-flex items-center gap-1 cursor-pointer transition"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-slate-500" />
+                <span>预览扫码端进度</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSyncingWoToCaoliao}
+                onClick={handleManualSyncWorkOrderToCaoliao}
+                className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-medium inline-flex items-center gap-1 cursor-pointer transition"
+              >
+                <Send className="w-3 h-3" />
+                <span>{isSyncingWoToCaoliao ? '同步中...' : '同步最新进度至草料'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 工单与设备处置明细内容区 */}
+          <div className="p-5 space-y-4">
+            {/* Equipment & Fault Summary Card */}
+            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h4 className="text-sm font-bold text-slate-900">{workOrder.equipmentName}</h4>
@@ -1099,22 +1260,45 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
               )}
             </div>
           </div>
+          </div>
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+        <div className="apple-modal-footer flex-wrap gap-2">
           <div className="text-2xs text-slate-500 flex items-center gap-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>三甲标准医工抢修全生命周期流转规范</span>
           </div>
           <button
             onClick={onClose}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition cursor-pointer"
+            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap"
           >
             关闭追踪面板
           </button>
         </div>
       </div>
+
+      {/* 草料微信扫码端维修进度预览弹窗 */}
+      {isScanPreviewOpen && (
+        <CaoliaoMobileScanPreviewModal
+          isOpen={isScanPreviewOpen}
+          onClose={() => setIsScanPreviewOpen(false)}
+          equipmentName={workOrder.equipmentName}
+          equipmentModel={workOrder.equipmentModel}
+          department={workOrder.department}
+          equipmentId={workOrder.equipmentId}
+          codeId={woSyncReceipt?.codeId || workOrder.caoliaoCodeId}
+          businessEntityId={workOrder.id}
+          initialTasks={woSyncReceipt?.tasks}
+          onTriggerSyncNow={handleManualSyncWorkOrderToCaoliao}
+          syncButtonLabel="同步当前维修进度至草料"
+        />
+      )}
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 };

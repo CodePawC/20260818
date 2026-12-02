@@ -19,33 +19,63 @@ import {
   loadPushLogs,
   handleMobileActionExecution
 } from '../../utils/mobileNotificationData';
+import { AuthUser, HospitalNotice } from '../../types';
+import {
+  doesNoticeMatchUser,
+  hasUserAckNotice,
+  isDispatchNoticeForUser
+} from '../../utils/noticeUtils';
 
 interface MobileNotificationCenterDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   onNavigateToMobileCollaboration: () => void;
   currentUserName?: string;
+  currentUser?: AuthUser | null;
+  onAcceptDispatchNotice?: (notice: HospitalNotice) => Promise<void> | void;
+  onOpenDispatchOrder?: (workOrderId: string) => void;
 }
 
 export const MobileNotificationCenterDrawer: React.FC<MobileNotificationCenterDrawerProps> = ({
   isOpen,
   onClose,
   onNavigateToMobileCollaboration,
-  currentUserName = '当班医工'
+  currentUserName = '当班医工',
+  currentUser = null,
+  onAcceptDispatchNotice,
+  onOpenDispatchOrder
 }) => {
   const [logs, setLogs] = useState<MobileNotificationRecord[]>([]);
+  const [dispatchNotices, setDispatchNotices] = useState<HospitalNotice[]>([]);
+  const [acceptingNoticeId, setAcceptingNoticeId] = useState<string | null>(null);
   const [filterChannel, setFilterChannel] = useState<'all' | 'actionable' | 'wecom' | 'dingtalk' | 'pda'>('all');
   const [feedbackToast, setFeedbackToast] = useState<{ msg: string; type: 'success' | 'info' } | null>(null);
 
+  const refreshDispatchNotices = async () => {
+    try {
+      const res = await fetch('/api/notices');
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        const list = (json.data as HospitalNotice[]).filter(
+          n => n.targetScope === 'specific_user' && (!currentUser || doesNoticeMatchUser(n, currentUser))
+        );
+        setDispatchNotices(list.slice(0, 12));
+      }
+    } catch {
+      // ignore offline
+    }
+  };
+
   const refreshLogs = () => {
     setLogs(loadPushLogs());
+    void refreshDispatchNotices();
   };
 
   useEffect(() => {
     if (isOpen) {
       refreshLogs();
     }
-  }, [isOpen]);
+  }, [isOpen, currentUser?.id, currentUser?.name]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -60,9 +90,11 @@ export const MobileNotificationCenterDrawer: React.FC<MobileNotificationCenterDr
     const handlePushEvent = () => refreshLogs();
     window.addEventListener('med_tech_mobile_push_event', handlePushEvent);
     window.addEventListener('med_tech_mobile_action_executed', handlePushEvent);
+    window.addEventListener('hospital_notices_updated', handlePushEvent);
     return () => {
       window.removeEventListener('med_tech_mobile_push_event', handlePushEvent);
       window.removeEventListener('med_tech_mobile_action_executed', handlePushEvent);
+      window.removeEventListener('hospital_notices_updated', handlePushEvent);
     };
   }, []);
 
@@ -177,7 +209,81 @@ export const MobileNotificationCenterDrawer: React.FC<MobileNotificationCenterDr
 
         {/* 消息滚动列表 */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 custom-scrollbar">
-          {filteredLogs.length === 0 ? (
+          {/* 实时工程师定向派工消息专区 */}
+          {dispatchNotices.length > 0 && (
+            <div className="space-y-2 pb-3 border-b border-[var(--app-border)]">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--app-text-secondary)]">
+                <span>实时工程师派工消息 ({dispatchNotices.length})</span>
+                <span className="font-mono text-[var(--app-text-muted)]">服务端实时推送</span>
+              </div>
+              {dispatchNotices.map((dn) => {
+                const isMine = isDispatchNoticeForUser(dn, currentUser);
+                const isAcked = hasUserAckNotice(dn, currentUser) || (dn.readReceipts || []).some(r => r.acknowledged);
+                const woId = dn.dispatchMeta?.workOrderId || dn.relatedWorkOrderId;
+                return (
+                  <div
+                    key={dn.id}
+                    className="rounded-xl p-3 border border-[var(--app-border)] bg-[var(--app-surface)] space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs font-semibold text-[var(--app-text)] leading-snug">
+                        {dn.title}
+                      </div>
+                      <span
+                        className={`text-[11px] font-medium shrink-0 ${
+                          isAcked
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {isAcked ? '已接单/签收' : '待响应'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--app-text-secondary)] leading-relaxed">
+                      {dn.content}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-[var(--app-text-muted)] font-mono tabular-nums">
+                      <span>
+                        指派：{dn.targetUserNames?.join('、') || '工程师'} · {dn.createdAt}
+                      </span>
+                      <div className="flex items-center gap-1.5 font-sans">
+                        {woId && onOpenDispatchOrder && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenDispatchOrder(woId)}
+                            className="px-2 py-1 rounded-md border border-[var(--app-border)] text-[var(--app-text-secondary)] hover:bg-[var(--app-surface-hover)] cursor-pointer"
+                          >
+                            查看工单
+                          </button>
+                        )}
+                        {!isAcked && isMine && onAcceptDispatchNotice && (
+                          <button
+                            type="button"
+                            disabled={acceptingNoticeId === dn.id}
+                            onClick={async () => {
+                              setAcceptingNoticeId(dn.id);
+                              try {
+                                await onAcceptDispatchNotice(dn);
+                                setFeedbackToast({ msg: `已接单响应工单 ${woId || ''}`, type: 'success' });
+                                await refreshDispatchNotices();
+                              } finally {
+                                setAcceptingNoticeId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer disabled:opacity-50"
+                          >
+                            {acceptingNoticeId === dn.id ? '提交中...' : dn.dispatchMeta?.isPreDispatch ? '签收协同' : '立即接单'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {filteredLogs.length === 0 && dispatchNotices.length === 0 ? (
             <div className="h-64 flex flex-col items-center justify-center text-center p-6 text-[var(--app-text-muted)]">
               <Bell className="w-9 h-9 mb-2.5 opacity-40" strokeWidth={1.5} />
               <p className="text-sm font-medium text-[var(--app-text-secondary)]">暂无当前分类的推送记录</p>

@@ -167,15 +167,49 @@ export const NOTICE_BROADCAST_TEMPLATES: NoticeBroadcastTemplate[] = [
   }
 ];
 
+export function normalizePersonName(name?: string | null): string {
+  if (!name) return '';
+  return String(name)
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
 /**
- * 判断一条通知是否面向当前登录用户（临床按科室与范围精准投递）
+ * 精准判断某条派工定向通知是否直接指派给当前登录工程师（按工号/ID或归一化姓名匹配）
+ */
+export function isDispatchNoticeForUser(
+  notice: HospitalNotice,
+  user: (UserIdentityLike & { employeeNo?: string }) | null | undefined
+): boolean {
+  if (!user || notice.targetScope !== 'specific_user') return false;
+  const targetIds = (notice.targetUserIds || []).map(v => String(v || '').trim()).filter(Boolean);
+  const targetNames = (notice.targetUserNames || []).map(v => normalizePersonName(v)).filter(Boolean);
+
+  if (user.id && targetIds.includes(String(user.id).trim())) return true;
+  if (user.employeeNo && targetIds.includes(String(user.employeeNo).trim())) return true;
+
+  const currentNormName = normalizePersonName(user.name);
+  if (currentNormName && targetNames.includes(currentNormName)) return true;
+
+  return false;
+}
+
+/**
+ * 判断一条通知是否面向当前登录用户（临床按科室与范围精准投递，派工按工程师定向投递）
  */
 export function doesNoticeMatchUser(
   notice: HospitalNotice,
-  user: UserIdentityLike | null | undefined
+  user: (UserIdentityLike & { employeeNo?: string }) | null | undefined
 ): boolean {
   if (!user) return false;
   const arch = resolveRoleArchetype(user);
+
+  if (notice.targetScope === 'specific_user') {
+    if (isDispatchNoticeForUser(notice, user)) return true;
+    // 系统管理员与医工主管可在消息中心统览派工通知记录
+    return arch === 'admin' || arch === 'engineering_supervisor';
+  }
 
   // 系统管理员与院领导可统览全局通知
   if (arch === 'admin') return true;
@@ -211,10 +245,11 @@ export function getUserReceiptForNotice(
   user: UserIdentityLike | null | undefined
 ) {
   if (!user) return undefined;
+  const normUserName = normalizePersonName(user.name);
   return (notice.readReceipts || []).find(
     r =>
       (user.id && r.userId === user.id) ||
-      (r.userName === user.name && r.department === (user.departmentName || ''))
+      (normUserName && normalizePersonName(r.userName) === normUserName)
   );
 }
 
@@ -247,7 +282,71 @@ export function formatNoticeScopeLabel(notice: HospitalNotice): string {
       return notice.targetRoles && notice.targetRoles.length > 0
         ? notice.targetRoles.map(r => ROLE_ARCHETYPE_LABELS[r as RoleArchetype] || r).join('、')
         : '指定岗位';
+    case 'specific_user':
+      return notice.targetUserNames && notice.targetUserNames.length > 0
+        ? `定向派工：${notice.targetUserNames.join('、')}`
+        : '指定工程师';
     default:
       return '全院';
   }
 }
+
+/**
+ * 播放轻柔的医工派工提示音（基于 Web Audio API，自动兼容浏览器静默策略）
+ */
+export function playDispatchChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + startOffset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.02);
+    };
+
+    playTone(659.25, 0, 0.16);
+    playTone(880, 0.17, 0.24);
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 650);
+  } catch {
+    // 浏览器未授权自动播放时静默跳过
+  }
+}
+
+/**
+ * 若用户已授权浏览器桌面通知，则同步发送系统级桌面弹窗通知（后台标签页亦可见）
+ */
+export function showDesktopDispatchNotification(notice: HospitalNotice): void {
+  try {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (window.Notification.permission !== 'granted') return;
+    const meta = notice.dispatchMeta;
+    const body = meta
+      ? `${meta.department} · ${meta.equipmentName}\n故障：${meta.faultDescription}${meta.dispatchNotes ? `\n指令：${meta.dispatchNotes}` : ''}`
+      : notice.content;
+    const desktopNotice = new window.Notification(notice.title, {
+      body,
+      tag: notice.id,
+      requireInteraction: notice.priority === 'urgent'
+    });
+    desktopNotice.onclick = () => {
+      window.focus();
+      desktopNotice.close();
+    };
+  } catch {
+    // 忽略 iframe 沙箱或不支持环境
+  }
+}
+

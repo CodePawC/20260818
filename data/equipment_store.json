@@ -18556,11 +18556,35 @@
     "building": "1号楼 综合楼",
     "floor": "7",
     "nursePhone": "7991278",
-    "status": "正常运行",
+    "status": "故障待修",
     "manager": "孙志强",
     "purchasePrice": 50000,
-    "repairCount": 0,
-    "repairRecords": [],
+    "repairCount": 1,
+    "repairRecords": [
+      {
+        "id": "REP-CL-89960336",
+        "equipmentId": "9670",
+        "equipmentName": "臭氧消毒器",
+        "equipmentSn": "18080303040",
+        "faultDate": "2026-11-30 14:10:13",
+        "repairType": "草料二维码扫码报修",
+        "faultDescription": "【草料单号 L12306】其中一根消毒管路连接处金属连接断裂 (填报人: 王洁琼 电话: 15854638537)",
+        "technician": "王洁琼 (手机: 15854638537)",
+        "cost": 0,
+        "partsReplaced": "待检",
+        "resolution": "草料二维码实时同步建单 (工单号: WO-CL-L12306)，等待医工派工响应。",
+        "status": "处理中",
+        "department": "重症医学科",
+        "reporterName": "王洁琼",
+        "reporterPhone": "15854638537",
+        "codeId": "133382355",
+        "recordNo": "L12306",
+        "photoUrl": "https://ncstatic.clewm.net/rsrc/2026/1130/14/f4ae66515e9c49c58e1af400f20caf54.jpg",
+        "source": "caoliao",
+        "workOrderId": "WO-CL-L12306",
+        "downtimeHours": 0.1
+      }
+    ],
     "statusLogs": [],
     "assetNo": "ZC-2023-09670",
     "assetOwnership": "医院自有",
@@ -18574,7 +18598,8 @@
     "caoliaoDirectory": "医疗器械消毒灭菌器械",
     "caoliaoTemplateName": "医疗设备",
     "caoliaoStatus": "正常",
-    "registrationNo": "鲁卫消证字(2015)第0003号"
+    "registrationNo": "鲁卫消证字(2015)第0003号",
+    "lastFaultReason": "其中一根消毒管路连接处金属连接断裂"
   },
   {
     "id": "10649",
@@ -30415,11 +30440,35 @@
     "building": "1号楼 综合楼",
     "floor": "8",
     "nursePhone": "7991103",
-    "status": "正常运行",
+    "status": "故障待修",
     "manager": "孙志强",
     "purchasePrice": 50000,
-    "repairCount": 0,
-    "repairRecords": [],
+    "repairCount": 1,
+    "repairRecords": [
+      {
+        "id": "REP-CL-90011316",
+        "equipmentId": "10195",
+        "equipmentName": "超声手术设备",
+        "equipmentSn": "HN00446",
+        "faultDate": "2026-12-01 14:26:37",
+        "repairType": "草料二维码扫码报修",
+        "faultDescription": "【草料单号 L12311】无输出。测试报修。 (填报人: 崔伟 电话: 15865997717)",
+        "technician": "崔伟 (手机: 15865997717)",
+        "cost": 0,
+        "partsReplaced": "待检",
+        "resolution": "草料二维码实时同步建单 (工单号: WO-CL-L12311)，等待医工派工响应。",
+        "status": "处理中",
+        "department": "麻醉手术科",
+        "reporterName": "崔伟",
+        "reporterPhone": "15865997717",
+        "codeId": "133382893",
+        "recordNo": "L12311",
+        "photoUrl": "https://ncstatic.clewm.net/rsrc/2026/1201/14/47e222f8c0b14169ac00d15cd61a1140.jpg",
+        "source": "caoliao",
+        "workOrderId": "WO-CL-L12311",
+        "downtimeHours": 0.1
+      }
+    ],
     "statusLogs": [],
     "assetNo": "ZC-2023-10195",
     "assetOwnership": "医院自有",
@@ -30436,7 +30485,8 @@
     "registrationNo": "国械注进20153211927",
     "caoliaoPhotos": [
       "https://ncstatic.clewm.net/rsrc/2022/0930/15/ac7d116c349ab4736fa0661bb04a444f.jpg"
-    ]
+    ],
+    "lastFaultReason": "无输出。测试报修。"
   },
   {
     "id": "10193",

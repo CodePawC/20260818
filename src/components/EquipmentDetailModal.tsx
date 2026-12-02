@@ -62,7 +62,11 @@ import {
   LayoutDashboard,
   Wind,
   Gauge,
-  RefreshCw
+  RefreshCw,
+  ArrowLeft,
+  MoreHorizontal,
+  PanelRight,
+  Search
 } from 'lucide-react';
 import { loadStoredWorkOrders } from '../utils/dispatchData';
 import { getVendorCollaborationOrders } from '../utils/vendorCollaborationData';
@@ -361,6 +365,7 @@ interface EquipmentDetailModalProps {
   onNavigateToScrap?: (item: MedicalEquipment) => void;
   onOpenTroubleshootModal?: (item: MedicalEquipment) => void;
   onOpenLaminarScan?: (item: MedicalEquipment) => void;
+  onSelectEquipment?: (item: MedicalEquipment) => void;
   currentUser?: AuthUser | {
     name?: string;
     role?: string;
@@ -396,6 +401,7 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
   onNavigateToScrap,
   onOpenTroubleshootModal,
   onOpenLaminarScan,
+  onSelectEquipment,
   currentUser,
 }) => {
   const rbacUser = currentUser as AuthUser | null | undefined;
@@ -433,8 +439,30 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
     return getEquipmentAcceptanceDossier(equipment);
   }, [equipment]);
 
-  // 全屏最大化状态控制，适应海量医疗设备全景信息呈现
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  // 工作区视图模式：默认独立全屏设备档案工作台，可随时切换为右侧分屏抽屉预览
+  const [workspaceMode, setWorkspaceMode] = useState<'page' | 'drawer'>('page');
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
+  const [showDeviceSwitcher, setShowDeviceSwitcher] = useState(false);
+  const [deviceSwitchKeyword, setDeviceSwitchKeyword] = useState('');
+
+  // 设备快捷切换索引（支持上一台 / 下一台 / 关键词快搜）
+  const currentDeviceIdx = useMemo(() => {
+    if (!equipment || !Array.isArray(allEquipment) || allEquipment.length === 0) return -1;
+    return allEquipment.findIndex((item) => item.id === equipment.id);
+  }, [equipment, allEquipment]);
+
+  const switcherFilteredEquipment = useMemo(() => {
+    if (!Array.isArray(allEquipment) || allEquipment.length === 0) return [];
+    const q = deviceSwitchKeyword.trim().toLowerCase();
+    const list = q
+      ? allEquipment.filter((item) =>
+          `${item.name} ${item.model || ''} ${item.sn || ''} ${item.department || ''} ${item.internalNo || ''} ${item.assetNo || ''}`
+            .toLowerCase()
+            .includes(q)
+        )
+      : allEquipment;
+    return list.slice(0, 40);
+  }, [allEquipment, deviceSwitchKeyword]);
 
   // 维修履历专用状态：流转追踪弹窗、打印弹窗与二级过滤
   const [selectedTrackingOrder, setSelectedTrackingOrder] = useState<EngineeringWorkOrder | null>(null);
@@ -445,6 +473,48 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
   const [customLabelImageUrl, setCustomLabelImageUrl] = useState<string | undefined>(equipment?.caoliaoLabelImageUrl);
   const [isSyncingBadgeMeta, setIsSyncingBadgeMeta] = useState(false);
   const [badgeSyncNotice, setBadgeSyncNotice] = useState<string | null>(null);
+
+  // ESC 键快速关闭弹窗/返回台账（仅在无二级弹窗打开时生效）
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showActionsMenu) {
+        setShowActionsMenu(false);
+        return;
+      }
+      if (showDeviceSwitcher) {
+        setShowDeviceSwitcher(false);
+        return;
+      }
+      if (
+        showHealthModal ||
+        showPhotoPreview ||
+        zoomedLaminarPhoto ||
+        showAcceptanceModal ||
+        previewingReport ||
+        selectedTrackingOrder ||
+        selectedPrintOrder ||
+        detailVideoModalUrl
+      ) {
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    showActionsMenu,
+    showDeviceSwitcher,
+    showHealthModal,
+    showPhotoPreview,
+    zoomedLaminarPhoto,
+    showAcceptanceModal,
+    previewingReport,
+    selectedTrackingOrder,
+    selectedPrintOrder,
+    detailVideoModalUrl,
+    onClose
+  ]);
 
   useEffect(() => {
     setCustomLabelImageUrl(equipment?.caoliaoLabelImageUrl);
@@ -837,741 +907,801 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
   const isCostOverThreshold = repairPricePercent >= 50 || equipment.status === '停用/报废';
   const isCostNearThreshold = !isCostOverThreshold && repairPricePercent >= 35;
 
-  // 状态色彩判定
-  const getStatusBadge = () => {
+  // 状态色彩判定（极简语义色，避免胶囊堆叠）
+  const getStatusTextClass = () => {
     switch (equipment.status) {
       case '正常运行':
-        return 'bg-emerald-50 text-emerald-700 border-emerald-300';
+        return 'text-emerald-700 dark:text-emerald-400';
       case '维护保养中':
-        return 'bg-amber-50 text-amber-700 border-amber-300';
+        return 'text-amber-700 dark:text-amber-400';
       case '故障待修':
-        return 'bg-rose-50 text-rose-700 border-rose-300';
+        return 'text-rose-700 dark:text-rose-400';
       default:
-        return 'bg-slate-100 text-slate-700 border-slate-300';
+        return 'text-slate-600 dark:text-slate-400';
     }
   };
 
+  const getStatusDotClass = () => {
+    switch (equipment.status) {
+      case '正常运行':
+        return 'bg-emerald-500';
+      case '维护保养中':
+        return 'bg-amber-500';
+      case '故障待修':
+        return 'bg-rose-500';
+      default:
+        return 'bg-slate-400';
+    }
+  };
+
+  type DomainGroupKey = 'profile' | 'operations' | 'logistics' | 'analytics';
+  type DetailTabKey = typeof activeTab;
+
+  const domainGroups: Array<{
+    key: DomainGroupKey;
+    label: string;
+    badge?: string | number | null;
+    tabs: Array<{ id: DetailTabKey; label: string; count?: string | number | null }>;
+  }> = [
+    {
+      key: 'profile',
+      label: '台账与档案',
+      badge: null,
+      tabs: [
+        { id: 'basic', label: '全景概览' },
+        { id: 'caoliao_badge', label: '活码与草料档案', count: equipment.codeId ? '已同步' : null },
+        { id: 'acceptance', label: '开箱验收档案', count: 'A4' },
+        { id: 'timeline', label: '全生命周期轴', count: totalLifecycleEvents }
+      ]
+    },
+    {
+      key: 'operations',
+      label: '维修与运维',
+      badge: totalRepairAndCollabCount + (equipment.statusLogs || []).length + (isLaminarUnit ? laminarUrgentCount : 0),
+      tabs: [
+        { id: 'repairs', label: '维修履历与协同', count: totalRepairAndCollabCount },
+        { id: 'logs', label: '状态变动审计', count: (equipment.statusLogs || []).length },
+        ...(isLaminarUnit
+          ? [{ id: 'laminar_filters' as const, label: '初/中/高滤网周期', count: laminarUrgentCount > 0 ? `${laminarUrgentCount}预警` : (equipment.laminarFilterRecords?.length || 0) }]
+          : [])
+      ]
+    },
+    {
+      key: 'logistics',
+      label: '借调与流转',
+      badge: totalLoanRecords || (activeLoan ? '在借' : null),
+      tabs: [
+        { id: 'loans', label: '跨科借调与流转', count: totalLoanRecords }
+      ]
+    },
+    {
+      key: 'analytics',
+      label: '效益与预测',
+      badge: `${roiProfile.annualRoi}%`,
+      tabs: [
+        { id: 'roi', label: '成本效益与 ROI', count: `${roiProfile.annualRoi}%` },
+        { id: 'cost_analysis', label: '成本与报废阈值', count: isCostOverThreshold ? '超阈值' : `${repairPricePercent}%` },
+        { id: 'forecast', label: '未来12月维保预测' }
+      ]
+    }
+  ];
+
+  const activeDomain =
+    domainGroups.find((g) => g.tabs.some((t) => t.id === activeTab)) || domainGroups[0];
+
+  const canSwitchDevices = Boolean(onSelectEquipment && Array.isArray(allEquipment) && allEquipment.length > 1);
+  const handleSelectPrevDevice = () => {
+    if (!canSwitchDevices || !allEquipment || currentDeviceIdx < 0) return;
+    const prevIdx = (currentDeviceIdx - 1 + allEquipment.length) % allEquipment.length;
+    onSelectEquipment?.(allEquipment[prevIdx]);
+  };
+  const handleSelectNextDevice = () => {
+    if (!canSwitchDevices || !allEquipment || currentDeviceIdx < 0) return;
+    const nextIdx = (currentDeviceIdx + 1) % allEquipment.length;
+    onSelectEquipment?.(allEquipment[nextIdx]);
+  };
+
   return (
-    <div className={`${isFullscreen ? 'fixed inset-0 z-50 p-0' : 'apple-modal-backdrop'} transition-all duration-150`}>
-      <div className={`flex flex-col overflow-hidden transition-all duration-200 ${
-        isFullscreen
-          ? 'fixed inset-0 w-full h-full max-w-none max-h-none rounded-none z-50 bg-[var(--app-surface)]'
-          : 'apple-modal-panel apple-modal-xl h-[88vh]'
-      }`}>
-        
-        {/* ===================== 顶部精简主信息栏 ===================== */}
-        <div className="apple-modal-header flex-wrap gap-3 !py-3">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            {/* 设备高清实物头像 */}
-            <div
-              onClick={() => setShowPhotoPreview(true)}
-              className="w-12 h-12 rounded-xl bg-slate-900 overflow-hidden shrink-0 border-2 border-white shadow-sm ring-1 ring-slate-200 cursor-pointer relative group/p transition hover:scale-105"
-              title="点击放大查看高清实物照片"
+    <div
+      className={
+        workspaceMode === 'drawer'
+          ? 'fixed inset-0 z-40 bg-slate-900/35 flex justify-end transition-all duration-150'
+          : 'fixed inset-0 z-40 w-screen h-dvh bg-slate-50 dark:bg-slate-950 flex flex-col transition-all duration-150'
+      }
+      onClick={workspaceMode === 'drawer' ? onClose : undefined}
+    >
+      <div
+        className={
+          workspaceMode === 'drawer'
+            ? 'max-w-none w-full sm:w-[min(1280px,90vw)] h-full max-h-none bg-slate-50 dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden'
+            : 'max-w-none max-h-none w-full h-full flex-1 flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 rounded-none border-0 shadow-none'
+        }
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* ===================== 1. 顶部工作区导航栏（返回 + 面包屑 + 快捷切设备 + 模式切换） ===================== */}
+        <div className="h-12 px-4 sm:px-6 lg:px-8 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition cursor-pointer whitespace-nowrap shrink-0"
+              title="返回上一视图 (Esc)"
             >
-              <img
-                src={photoUrl}
-                alt={equipment.name}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover group-hover/p:scale-110 transition-transform duration-300"
-              />
-              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/p:opacity-100 flex items-center justify-center text-white transition backdrop-blur-[1px]">
-                <Eye className="w-4 h-4" />
-              </div>
-            </div>
+              <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
+              <span>返回列表</span>
+            </button>
 
-            {/* 核心主标题、编号、状态与类别 */}
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h2 className="text-lg font-bold text-slate-900 tracking-tight truncate">{equipment.name}</h2>
-                {isNonMedicalSpecialEquipment(equipment) && (
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-800 whitespace-nowrap">
-                    <Wind className="w-3.5 h-3.5 text-cyan-700" />
-                    <span>非医特殊设备</span>
-                  </span>
-                )}
-                <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-blue-50 text-blue-800 border border-blue-200 whitespace-nowrap">
-                  资产号: {equipment.assetNo || `ZC-2023-${equipment.id}`}
-                </span>
-                <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
-                  {equipment.assetOwnership || '医院自有'}
-                </span>
-                <span className={`px-2 py-0.5 rounded text-[11px] font-bold border shadow-2xs whitespace-nowrap ${getStatusBadge()}`}>
-                  ● {equipment.status}
-                </span>
-                {validityInfo.dualBadge ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenOverdueFiling?.(equipment)}
-                    className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
-                    title={`超龄+${validityInfo.yearsPast}年，点击查看院内特许准用备案证书 (备案号: ${validityInfo.dualBadge.filingNo})`}
-                  >
-                    <ShieldCheck className="w-3 h-3 text-emerald-200" />
-                    <span>超龄准用 ({validityInfo.dualBadge.filingNo})</span>
-                  </button>
-                ) : validityInfo.riskLevel === 'high' && allowStatus ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenOverdueFiling?.(equipment)}
-                    className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-2xs flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
-                    title="该设备已超期服役，点击发起整修与72h稳定性合格检测特许准用备案申请"
-                  >
-                    <Hourglass className="w-3 h-3" />
-                    <span>超龄+{validityInfo.yearsPast}年 · 待办备案</span>
-                  </button>
-                ) : null}
-                {activeLoan && (
-                  <span className={`px-2 py-0.5 rounded text-[11px] font-bold border shadow-2xs whitespace-nowrap ${
-                    isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-amber-100 text-amber-900 border-amber-300'
-                  }`}>
-                    {isOverdue ? '借调超期' : '跨科借出中'}
-                  </span>
-                )}
-              </div>
-
-              {/* 关键溯源编码与分类紧凑条 */}
-              <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-1 flex-wrap font-mono">
-                <span className="inline-flex items-center gap-1 bg-indigo-50 border border-indigo-200 text-indigo-900 px-1.5 py-0.5 rounded font-bold" title="出厂序列号 (SN)">
-                  <span className="text-[10px] text-indigo-500 font-sans font-medium">SN:</span>
-                  <span>{equipment.sn || equipment.id}</span>
-                </span>
-                <span>型号: <strong className="text-slate-800">{equipment.model || '-'}</strong></span>
-                <span className="text-slate-300">|</span>
-                <span className="inline-flex items-center gap-1">
-                  <span>code_id:</span>
-                  <strong className="text-slate-700 bg-slate-100 px-1.5 py-0.2 rounded">{equipment.codeId || `COD-${equipment.id}`}</strong>
-                  {equipment.caoliaoUrl && (
-                    <a
-                      href={equipment.caoliaoUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-1.5 py-0.2 rounded inline-flex items-center gap-1 transition"
-                      title="打开草料云端官方活码"
-                    >
-                      <QrCode className="w-3 h-3 text-emerald-600" />
-                      <span>草料活码</span>
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
-                  )}
-                  {caoliaoLiveRepairs.length > 0 && (
-                    <span className="bg-rose-50 text-rose-700 border border-rose-200 px-1.5 py-0.2 rounded font-bold inline-flex items-center gap-1" title="草料官方数据库检测到现场扫码报修记录">
-                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                      <span>扫码报修 {caoliaoLiveRepairs.length}条</span>
-                    </span>
-                  )}
-                </span>
-                {equipment.internalNo && (
-                  <>
-                    <span className="text-slate-300">|</span>
-                    <span className="font-sans">内号: <strong className="text-amber-900 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200 font-mono">{equipment.internalNo}</strong></span>
-                  </>
-                )}
-                <span className="text-slate-300 hidden md:inline">|</span>
-                <span className="hidden md:inline font-sans text-slate-500">
-                  [{catInfo.code}] {catInfo.name} / {l1Info.name} / <strong className="text-slate-700">{l2Info.name}</strong>
-                </span>
-              </div>
+            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 min-w-0">
+              <span className="whitespace-nowrap">设备档案工作台</span>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+              {onViewDepartmentDetails && equipment.department ? (
+                <button
+                  type="button"
+                  onClick={() => onViewDepartmentDetails(equipment.department)}
+                  className="hover:text-blue-600 dark:hover:text-blue-400 truncate max-w-[160px] cursor-pointer"
+                >
+                  {equipment.department}
+                </button>
+              ) : (
+                <span className="truncate max-w-[160px]">{equipment.department || '未分配科室'}</span>
+              )}
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+              <span className="text-slate-800 dark:text-slate-200 font-medium truncate max-w-[260px]">
+                {equipment.name}
+              </span>
             </div>
           </div>
 
-          {/* 顶部高频核心操作按钮组 (次级业务操作收拢至左侧栏底部，保持头部干练单行) */}
-          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-            {onOpenAiDimensionModal && (
+          <div className="flex items-center gap-2 shrink-0">
+            {/* 快捷切换设备控件 */}
+            {canSwitchDevices && (
+              <div className="relative flex items-center">
+                <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={handleSelectPrevDevice}
+                    className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                    title="上一台设备"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeviceSwitcher((prev) => !prev);
+                      setShowActionsMenu(false);
+                    }}
+                    className="px-2.5 py-1 border-x border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                    title="无需关闭页面，直接切换至其他设备"
+                  >
+                    <Search className="w-3 h-3 text-slate-400" />
+                    <span className="font-mono tabular-nums">
+                      {currentDeviceIdx >= 0 ? `${currentDeviceIdx + 1}/${allEquipment!.length}` : '切换设备'}
+                    </span>
+                    <ChevronDown className="w-3 h-3 text-slate-400" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSelectNextDevice}
+                    className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                    title="下一台设备"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {showDeviceSwitcher && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setShowDeviceSwitcher(false)}
+                    />
+                    <div className="absolute right-0 top-full mt-1.5 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl z-50 overflow-hidden">
+                      <div className="p-2 border-b border-slate-200 dark:border-slate-800">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            autoFocus
+                            value={deviceSwitchKeyword}
+                            onChange={(e) => setDeviceSwitchKeyword(e.target.value)}
+                            placeholder="搜索设备名 / 科室 / 型号 / SN..."
+                            className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-slate-800 dark:text-slate-100 focus:outline-hidden focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                      <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                        {switcherFilteredEquipment.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-slate-400">未找到匹配设备</div>
+                        ) : (
+                          switcherFilteredEquipment.map((item) => {
+                            const isCurrent = item.id === equipment.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  onSelectEquipment?.(item);
+                                  setShowDeviceSwitcher(false);
+                                  setDeviceSwitchKeyword('');
+                                }}
+                                className={`w-full px-3 py-2 text-left transition flex items-center justify-between gap-2 cursor-pointer ${
+                                  isCurrent
+                                    ? 'bg-blue-50/70 dark:bg-blue-950/40'
+                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                                    {item.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                    {item.department} · {item.model || '-'}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`text-[11px] font-medium shrink-0 ${
+                                    item.status === '故障待修'
+                                      ? 'text-rose-600'
+                                      : item.status === '维护保养中'
+                                        ? 'text-amber-600'
+                                        : 'text-emerald-600'
+                                  }`}
+                                >
+                                  {item.status}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* 独立全屏工作台 / 右侧分屏抽屉 切换 */}
+            <div className="hidden md:inline-flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-md border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
-                onClick={() => onOpenAiDimensionModal(equipment)}
-                className="px-3 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
-                title="启动该设备的 AI 智能多维度交互研判与推演"
+                onClick={() => setWorkspaceMode('page')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition cursor-pointer whitespace-nowrap ${
+                  workspaceMode === 'page'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800'
+                }`}
+                title="全屏独立档案页，视野最宽敞"
               >
-                <Sparkles className="w-3.5 h-3.5 text-cyan-200" />
-                <span>AI 多维研判</span>
+                <Maximize2 className="w-3 h-3" />
+                <span>独立页</span>
               </button>
-            )}
-
-            {equipment.status === '故障待修' && allowStatus && (
               <button
                 type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenStatusChange(equipment);
-                }}
-                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
-                title="设备已完成现场检修与测试，点击修复故障并恢复正常运行"
+                onClick={() => setWorkspaceMode('drawer')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition cursor-pointer whitespace-nowrap ${
+                  workspaceMode === 'drawer'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800'
+                }`}
+                title="右侧抽屉模式，保留左侧台账背景"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>修复恢复运行</span>
+                <PanelRight className="w-3 h-3" />
+                <span>右侧抽屉</span>
               </button>
-            )}
-
-            {allowRepair && (
-              <button
-                onClick={() => onOpenRepairForDevice(equipment)}
-                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
-              >
-                <Wrench className="w-3.5 h-3.5" />
-                <span>登记报修</span>
-              </button>
-            )}
-
-            {onOpenTroubleshootModal && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenTroubleshootModal(equipment);
-                }}
-                className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
-                title="调取医工专家大模型对该设备开展多层故障树推理与排障指导"
-              >
-                <Zap className="w-3.5 h-3.5 text-sky-100" />
-                <span>AI智能排障</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setIsFullscreen(!isFullscreen)}
-              className="apple-close-btn"
-              title={isFullscreen ? "还原窗口大小" : "全屏最大化显示"}
-              aria-label={isFullscreen ? "还原窗口大小" : "全屏最大化显示"}
-            >
-              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            </button>
+            </div>
 
             <button
               type="button"
               onClick={onClose}
-              className="apple-close-btn"
-              title="关闭视窗"
-              aria-label="关闭视窗"
+              className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              title="关闭工作台 (Esc)"
+              aria-label="关闭工作台"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* ===================== 主体分栏容器：左侧边栏导航 + 右侧全景视窗 ===================== */}
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          
-          {/* 移动端 / 平板端紧凑横向导航条 */}
-          <div className="lg:hidden px-4 py-2 border-b border-slate-200 bg-white flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
-            {[
-              { id: 'basic' as const, label: '全景一屏概览', badge: null },
-              { id: 'caoliao_badge' as const, label: '活码标识牌', badge: equipment.codeId ? '已绑定' : 'QR' },
-              ...(isLaminarUnit
-                ? [{ id: 'laminar_filters' as const, label: '初/中/高滤网周期', badge: laminarUrgentCount > 0 ? `${laminarUrgentCount}预警` : (equipment.laminarFilterRecords?.length || 0) }]
-                : []),
-              { id: 'repairs' as const, label: '维修履历与协同', badge: totalRepairAndCollabCount },
-              { id: 'logs' as const, label: '状态审计', badge: (equipment.statusLogs || []).length },
-              { id: 'loans' as const, label: '跨科借调', badge: totalLoanRecords },
-              { id: 'acceptance' as const, label: '开箱验收', badge: 'A4' },
-              { id: 'timeline' as const, label: '生命周期轴', badge: totalLifecycleEvents },
-              { id: 'roi' as const, label: '成本ROI', badge: `${roiProfile.annualRoi}%` },
-              { id: 'cost_analysis' as const, label: '报废阈值', badge: `${repairPricePercent}%` },
-              { id: 'forecast' as const, label: '维保预测', badge: '预测' },
-            ].map((item) => (
+        {/* ===================== 2. 精简设备身份头栏（零胶囊噪音 + 仅保留核心操作与收纳菜单） ===================== */}
+        <div className="px-4 sm:px-6 lg:px-8 py-3.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="w-full flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0 flex-1">
+              {/* 设备实物缩略图 */}
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition cursor-pointer ${
-                  activeTab === item.id
-                    ? 'bg-slate-900 text-white shadow-2xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
+                onClick={() => setShowPhotoPreview(true)}
+                className="w-12 h-12 rounded-lg bg-slate-900 overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700 cursor-pointer relative group/p"
+                title="点击放大查看设备实物照片"
               >
-                <span>{item.label}</span>
-                {item.badge !== null && (
-                  <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-bold tabular-nums ${
-                    activeTab === item.id ? 'bg-white/20 text-white' : 'bg-white text-slate-700'
-                  }`}>
-                    {item.badge}
-                  </span>
-                )}
+                <img
+                  src={photoUrl}
+                  alt={equipment.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover/p:scale-105 transition-transform duration-200"
+                />
+                <div className="absolute inset-0 bg-black/35 opacity-0 group-hover/p:opacity-100 flex items-center justify-center text-white transition">
+                  <Eye className="w-4 h-4" />
+                </div>
               </button>
-            ))}
-          </div>
 
-          {/* 桌面端左侧导航边栏 (Left Navigation Sidebar) */}
-          <aside className="hidden lg:flex lg:w-64 xl:w-72 shrink-0 flex-col bg-slate-50/95 border-r border-slate-200 min-h-0">
-            {/* 顶部状态速览微卡 */}
-            <div className="p-3.5 border-b border-slate-200/80 bg-white/80 space-y-2.5 shrink-0">
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowHealthModal(true)}
-                  className="flex items-center gap-2 group cursor-pointer text-left"
-                  title="点击查看健康得分扣分明细"
-                >
-                  <span className={`px-2 py-0.5 rounded-md text-xs font-bold font-mono tabular-nums border ${healthInfo.badgeBg}`}>
-                    {healthInfo.score}分
+              {/* 标题与单行关键溯源元数据 */}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100 tracking-tight truncate">
+                    {equipment.name}
+                  </h2>
+                  <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${getStatusTextClass()}`}>
+                    <span className={`w-2 h-2 rounded-full ${getStatusDotClass()}`} />
+                    <span>{equipment.status}</span>
                   </span>
-                  <div>
-                    <span className="text-[11px] font-bold text-slate-800 group-hover:text-blue-700 block leading-tight">
-                      健康{healthInfo.label}
+                  {isNonMedicalSpecialEquipment(equipment) && (
+                    <span className="text-xs text-cyan-700 dark:text-cyan-400 font-medium whitespace-nowrap">
+                      · 非医特殊设备
                     </span>
-                    <span className="text-[10px] text-slate-400">点击查看扣分归因</span>
-                  </div>
-                </button>
-                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${maintenanceNode.badgeClass}`}>
-                  PM: {maintenanceNode.statusTag}
-                </span>
-              </div>
-
-              {/* 实时消息提醒条（仅在存在待处理工单/借调时出现） */}
-              {(activeWorkOrder || activeLoan || caoliaoLiveRepairs.length > 0) && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {activeWorkOrder && (
+                  )}
+                  {validityInfo.dualBadge ? (
                     <button
                       type="button"
-                      onClick={() => setActiveTab('repairs')}
-                      className="px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      onClick={() => onOpenOverdueFiling?.(equipment)}
+                      className="text-xs text-emerald-700 dark:text-emerald-400 hover:underline font-medium cursor-pointer whitespace-nowrap"
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                      <span>在修工单 1</span>
+                      · 超龄准用 ({validityInfo.dualBadge.filingNo})
                     </button>
-                  )}
-                  {caoliaoLiveRepairs.length > 0 && (
+                  ) : validityInfo.riskLevel === 'high' && allowStatus ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setActiveTab('repairs');
-                        setRepairSubTab('caoliao');
-                      }}
-                      className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      onClick={() => onOpenOverdueFiling?.(equipment)}
+                      className="text-xs text-amber-700 dark:text-amber-400 hover:underline font-medium cursor-pointer whitespace-nowrap"
                     >
-                      <QrCode className="w-3 h-3 text-emerald-600" />
-                      <span>草料扫码 {caoliaoLiveRepairs.length}</span>
+                      · 超龄+{validityInfo.yearsPast}年 (待办备案)
                     </button>
-                  )}
+                  ) : null}
                   {activeLoan && (
                     <button
                       type="button"
                       onClick={() => setActiveTab('loans')}
-                      className={`px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer whitespace-nowrap ${
-                        isOverdue ? 'bg-rose-50 text-rose-800 border-rose-300' : 'bg-teal-50 text-teal-800 border-teal-300'
+                      className={`text-xs font-medium hover:underline cursor-pointer whitespace-nowrap ${
+                        isOverdue ? 'text-rose-700 dark:text-rose-400' : 'text-teal-700 dark:text-teal-400'
                       }`}
                     >
-                      {isOverdue ? '借调已超期' : `借至 ${activeLoan.borrowingDepartment}`}
+                      · {isOverdue ? '借调已超期' : `借至 ${activeLoan.borrowingDepartment}`}
                     </button>
                   )}
                 </div>
-              )}
+
+                <div className="mt-1 flex items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 flex-wrap font-mono tabular-nums">
+                  <span>资产号 {equipment.assetNo || `ZC-2023-${equipment.id}`}</span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span>SN {equipment.sn || equipment.id}</span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span className="font-sans">型号 {equipment.model || '-'}</span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span className="font-sans text-slate-700 dark:text-slate-300">{equipment.department || '-'}</span>
+                  {equipment.internalNo && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700">·</span>
+                      <span>内号 {equipment.internalNo}</span>
+                    </>
+                  )}
+                  <span className="text-slate-300 dark:text-slate-700 hidden xl:inline">·</span>
+                  <span className="font-sans hidden xl:inline truncate max-w-[260px]">
+                    [{catInfo.code}] {catInfo.name} / {l2Info.name}
+                  </span>
+                  {equipment.caoliaoUrl && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700">·</span>
+                      <a
+                        href={equipment.caoliaoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-sans text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                      >
+                        <QrCode className="w-3 h-3" />
+                        <span>草料活码</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
 
-            {/* 垂直分组导航菜单 */}
-            <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
-              {/* 分组 1：台账与运行全貌 */}
-              <div className="space-y-1">
-                <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  台账与运行全貌
-                </p>
+            {/* 右侧：克制的 1-2 个主操作 + 1 个分组清晰的「业务办理」菜单 */}
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {equipment.status === '故障待修' && allowStatus && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('basic')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'basic'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
+                  onClick={() => {
+                    onClose();
+                    onOpenStatusChange(equipment);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition cursor-pointer whitespace-nowrap"
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <LayoutDashboard className={`w-4 h-4 shrink-0 ${activeTab === 'basic' ? 'text-blue-300' : 'text-blue-600'}`} />
-                    <span className="truncate whitespace-nowrap">全景一屏概览</span>
-                  </span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded whitespace-nowrap ${
-                    activeTab === 'basic' ? 'bg-blue-500/30 text-blue-100' : 'bg-blue-50 text-blue-700 border border-blue-200'
-                  }`}>
-                    汇总
-                  </span>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>修复恢复运行</span>
+                </button>
+              )}
+
+              {allowRepair && (
+                <button
+                  type="button"
+                  onClick={() => onOpenRepairForDevice(equipment)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition cursor-pointer whitespace-nowrap"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  <span>登记报修</span>
+                </button>
+              )}
+
+              {onOpenAiDimensionModal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAiDimensionModal(equipment)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium transition cursor-pointer whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>AI 研判</span>
+                </button>
+              )}
+
+              {/* 分组收敛的「业务办理与审批」下拉菜单（替代原侧栏+底栏 14 个杂乱按钮） */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowActionsMenu((prev) => !prev);
+                    setShowDeviceSwitcher(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium transition cursor-pointer whitespace-nowrap"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                  <span>业务办理</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('acceptance')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'acceptance'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <FileCheck2 className={`w-4 h-4 shrink-0 ${activeTab === 'acceptance' ? 'text-emerald-300' : 'text-emerald-600'}`} />
-                    <span className="truncate whitespace-nowrap">新机开箱验收档案</span>
-                  </span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded whitespace-nowrap ${
-                    activeTab === 'acceptance' ? 'bg-emerald-500/30 text-emerald-100' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  }`}>
-                    A4纸质
-                  </span>
-                </button>
+                {showActionsMenu && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setShowActionsMenu(false)}
+                    />
+                    <div className="absolute right-0 top-full mt-1.5 w-60 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl z-50 py-1.5 text-xs">
+                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        现场作业与单据
+                      </div>
+                      {allowStatus && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onOpenStatusChange(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Activity className="w-3.5 h-3.5 text-slate-400" />
+                          <span>变更设备运行状态</span>
+                        </button>
+                      )}
+                      {isLaminarUnit && onOpenLaminarScan && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onOpenLaminarScan(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-cyan-700 dark:text-cyan-400 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>扫码换网 · 拍照存证</span>
+                        </button>
+                      )}
+                      {onNavigateToInspection && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onClose();
+                            onNavigateToInspection(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Smartphone className="w-3.5 h-3.5 text-slate-400" />
+                          <span>进入移动扫码巡检</span>
+                        </button>
+                      )}
+                      {activeLoan && onReturnEquipment ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onClose();
+                            onReturnEquipment(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-emerald-700 dark:text-emerald-400 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>办理借用归还</span>
+                        </button>
+                      ) : !activeLoan && onBorrowEquipment ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onClose();
+                            onBorrowEquipment(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <ArrowRightLeft className="w-3.5 h-3.5 text-slate-400" />
+                          <span>发起跨科借出</span>
+                        </button>
+                      ) : null}
+                      {onOpenTroubleshootModal && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onClose();
+                            onOpenTroubleshootModal(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-sky-600" />
+                          <span>AI 智能故障树排障</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowActionsMenu(false);
+                          setShowAcceptanceModal(true);
+                        }}
+                        className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                      >
+                        <FileCheck2 className="w-3.5 h-3.5 text-slate-400" />
+                        <span>查看纸质开箱验收单</span>
+                      </button>
+                      {onPrintQrLabel && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onPrintQrLabel(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <QrCode className="w-3.5 h-3.5 text-slate-400" />
+                          <span>打印二维码与准用标签</span>
+                        </button>
+                      )}
+                      {onOpenOfficialReport && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onOpenOfficialReport(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-slate-400" />
+                          <span>开具请示报告单 (A4)</span>
+                        </button>
+                      )}
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('caoliao_badge')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'caoliao_badge'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <QrCode className={`w-4 h-4 shrink-0 ${activeTab === 'caoliao_badge' ? 'text-emerald-300' : 'text-emerald-700'}`} />
-                    <span className="truncate whitespace-nowrap">活码标识与草料档案</span>
-                  </span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono whitespace-nowrap ${
-                    activeTab === 'caoliao_badge'
-                      ? 'bg-emerald-500/30 text-emerald-100'
-                      : equipment.codeId
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : 'bg-slate-100 text-slate-600 border border-slate-200'
-                  }`}>
-                    {equipment.codeId ? '已同步' : '标牌'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('timeline')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'timeline'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Clock className={`w-4 h-4 shrink-0 ${activeTab === 'timeline' ? 'text-indigo-300' : 'text-indigo-600'}`} />
-                    <span className="truncate whitespace-nowrap">全生命周期时间轴</span>
-                  </span>
-                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[11px] font-mono font-bold tabular-nums ${
-                    activeTab === 'timeline' ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                  }`}>
-                    {totalLifecycleEvents > 1 && <Layers className="w-2.5 h-2.5" />}
-                    <span>{totalLifecycleEvents}</span>
-                  </span>
-                </button>
+                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        审批与合规上报
+                      </div>
+                      {onNavigateToApprovals && allowApprovals && (allowEdit || allowStatus) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onClose();
+                            onNavigateToApprovals({
+                              type: 'part_replacement',
+                              equipmentId: equipment.id,
+                              equipmentName: equipment.name,
+                              equipmentModel: equipment.model,
+                              equipmentLocation: equipment.location,
+                              equipmentPurchasePrice: equipment.purchasePrice,
+                              applicantDepartment: equipment.department,
+                              title: `【${equipment.department}】${equipment.name} (${equipment.model}) 大额换件审批申请`
+                            });
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <FileCheck className="w-3.5 h-3.5 text-amber-600" />
+                          <span>发起大额换件审批</span>
+                        </button>
+                      )}
+                      {(equipment.overdueFiling || (validityInfo.riskLevel === 'high' && allowStatus)) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onOpenOverdueFiling?.(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+                          <span>{equipment.overdueFiling ? '查看超期准用备案' : '办理超期准用备案'}</span>
+                        </button>
+                      )}
+                      {onReportAdverseEvent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onClose();
+                            onReportAdverseEvent(equipment);
+                          }}
+                          className="w-full px-3 py-2 text-left text-rose-700 dark:text-rose-400 hover:bg-rose-50/70 dark:hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>不良事件警戒直报</span>
+                        </button>
+                      )}
+                      {onNavigateToApprovals && allowApprovals && canViewScrap && (allowEdit || allowStatus) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onClose();
+                            onNavigateToApprovals({
+                              type: 'scrap_disposal',
+                              equipmentId: equipment.id,
+                              equipmentName: equipment.name,
+                              equipmentModel: equipment.model,
+                              equipmentLocation: equipment.location,
+                              equipmentPurchasePrice: equipment.purchasePrice,
+                              equipmentPurchaseDate: equipment.purchaseDate,
+                              equipmentCumulativeMaintenanceCost: (equipment.repairRecords || []).reduce((s, r) => s + (r.cost || 0), 0),
+                              applicantDepartment: equipment.department,
+                              title: `【${equipment.department}】${equipment.name} 报废技术鉴定申请`
+                            });
+                          }}
+                          className="w-full px-3 py-2 text-left text-rose-700 dark:text-rose-400 hover:bg-rose-50/70 dark:hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>发起报废技术审批</span>
+                        </button>
+                      )}
+                      {onNavigateToScrap && canViewScrap && (allowEdit || allowStatus) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowActionsMenu(false);
+                            onNavigateToScrap(equipment);
+                            onClose();
+                          }}
+                          className="w-full px-3 py-2 text-left text-rose-700 dark:text-rose-400 hover:bg-rose-50/70 dark:hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>进入报废鉴定工作流</span>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
+            </div>
+          </div>
+        </div>
 
-              {/* 分组 2：维保动态与追溯（带叠放多消息标识） */}
-              <div className="space-y-1">
-                <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  维保动态与追溯
-                </p>
-                {isLaminarUnit && (
+        {/* ===================== 3. 两级清晰域导航栏（4大主题域 + 按需二级子视图 + 右侧常驻关键指标） ===================== */}
+        <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="w-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 overflow-x-auto">
+            {/* 一级主题域 Tabs */}
+            <div className="flex items-center gap-1 shrink-0">
+              {domainGroups.map((grp) => {
+                const isActive = activeDomain.key === grp.key;
+                return (
                   <button
+                    key={grp.key}
                     type="button"
-                    onClick={() => setActiveTab('laminar_filters')}
-                    className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                      activeTab === 'laminar_filters'
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : 'text-slate-700 hover:bg-slate-200/70'
+                    onClick={() => {
+                      if (!isActive) setActiveTab(grp.tabs[0].id);
+                    }}
+                    className={`px-3.5 py-2.5 text-xs font-medium border-b-2 transition cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                      isActive
+                        ? 'border-blue-600 text-blue-700 dark:text-blue-400 font-semibold'
+                        : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Wind className={`w-4 h-4 shrink-0 ${activeTab === 'laminar_filters' ? 'text-cyan-300' : 'text-cyan-700'}`} />
-                      <span className="truncate whitespace-nowrap">初/中/高滤网周期</span>
-                    </span>
-                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[11px] font-mono font-bold tabular-nums ${
-                      activeTab === 'laminar_filters'
-                        ? 'bg-white/20 text-white'
-                        : laminarSummary && laminarSummary.overdueCount > 0
-                        ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                        : laminarSummary && laminarSummary.dueSoonCount > 0
-                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                        : 'bg-cyan-50 text-cyan-800 border border-cyan-200'
-                    }`}>
-                      {laminarUrgentCount > 0 ? `${laminarUrgentCount}预警` : (equipment.laminarFilterRecords?.length || 0)}
-                    </span>
+                    <span>{grp.label}</span>
+                    {grp.badge !== null && grp.badge !== undefined && grp.badge !== 0 && (
+                      <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
+                        {grp.badge}
+                      </span>
+                    )}
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('repairs')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'repairs'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Wrench className={`w-4 h-4 shrink-0 ${activeTab === 'repairs' ? 'text-amber-300' : 'text-blue-600'}`} />
-                    <span className="truncate whitespace-nowrap">维修履历与协同</span>
-                  </span>
-                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[11px] font-mono font-bold tabular-nums ${
-                    activeTab === 'repairs'
-                      ? 'bg-white/20 text-white'
-                      : activeWorkOrder
-                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                      : 'bg-slate-200/80 text-slate-700'
-                  }`}>
-                    {totalRepairAndCollabCount > 1 && <Layers className="w-2.5 h-2.5" />}
-                    <span>{totalRepairAndCollabCount}</span>
-                  </span>
-                </button>
+                );
+              })}
+            </div>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('logs')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'logs'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Activity className={`w-4 h-4 shrink-0 ${activeTab === 'logs' ? 'text-blue-300' : 'text-slate-600'}`} />
-                    <span className="truncate whitespace-nowrap">状态变动审计</span>
-                  </span>
-                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[11px] font-mono font-bold tabular-nums ${
-                    activeTab === 'logs' ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
-                  }`}>
-                    {(equipment.statusLogs || []).length > 1 && <Layers className="w-2.5 h-2.5" />}
-                    <span>{(equipment.statusLogs || []).length}</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('loans')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'loans'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <ArrowRightLeft className={`w-4 h-4 shrink-0 ${activeTab === 'loans' ? 'text-teal-300' : 'text-teal-600'}`} />
-                    <span className="truncate whitespace-nowrap">跨科借调与流转</span>
-                  </span>
-                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[11px] font-mono font-bold tabular-nums ${
-                    activeTab === 'loans'
-                      ? 'bg-white/20 text-white'
-                      : activeLoan
-                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                      : 'bg-slate-200/80 text-slate-700'
-                  }`}>
-                    {totalLoanRecords > 1 && <Layers className="w-2.5 h-2.5" />}
-                    <span>{totalLoanRecords}</span>
-                  </span>
-                </button>
-              </div>
-
-              {/* 分组 3：效益评估与预测 */}
-              <div className="space-y-1">
-                <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  效益评估与预测
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('roi')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'roi'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Coins className={`w-4 h-4 shrink-0 ${activeTab === 'roi' ? 'text-amber-300' : 'text-amber-600'}`} />
-                    <span className="truncate whitespace-nowrap">成本效益与 ROI</span>
-                  </span>
-                  <span className={`px-1.5 py-0.2 rounded text-[11px] font-mono font-bold tabular-nums ${
-                    activeTab === 'roi' ? 'bg-emerald-500/30 text-emerald-100' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  }`}>
-                    {roiProfile.annualRoi}%
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('cost_analysis')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'cost_analysis'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <TrendingUp className={`w-4 h-4 shrink-0 ${activeTab === 'cost_analysis' ? 'text-indigo-300' : 'text-indigo-600'}`} />
-                    <span className="truncate whitespace-nowrap">成本与报废阈值</span>
-                  </span>
-                  <span className={`px-1.5 py-0.2 rounded text-[11px] font-mono font-bold tabular-nums ${
-                    activeTab === 'cost_analysis'
-                      ? 'bg-white/20 text-white'
-                      : isCostOverThreshold
-                      ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                      : isCostNearThreshold
-                      ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                      : 'bg-slate-200/80 text-slate-700'
-                  }`}>
-                    {isCostOverThreshold ? '超阈值' : isCostNearThreshold ? '临界' : `${repairPricePercent}%`}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('forecast')}
-                  className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold transition flex items-center justify-between gap-2 cursor-pointer ${
-                    activeTab === 'forecast'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-200/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Sparkles className={`w-4 h-4 shrink-0 ${activeTab === 'forecast' ? 'text-amber-300' : 'text-amber-500'}`} />
-                    <span className="truncate whitespace-nowrap">未来12月维保预测</span>
-                  </span>
-                  <span className={`px-1.5 py-0.2 rounded text-[10px] font-semibold whitespace-nowrap ${
-                    activeTab === 'forecast' ? 'bg-amber-500/30 text-amber-100' : 'bg-amber-50 text-amber-800 border border-amber-200'
-                  }`}>
-                    回归
-                  </span>
-                </button>
-              </div>
-            </nav>
-
-            {/* 侧边栏底部：合规/单据/流转快捷业务操作 */}
-            <div className="p-3 border-t border-slate-200 bg-white/90 space-y-2 shrink-0">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
-                快捷业务办理与单据
-              </p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {isLaminarUnit && onOpenLaminarScan && (
+            {/* 右侧常驻关键状态速览（零胶囊纯文本 + 可点击查明细） */}
+            <div className="hidden md:flex items-center gap-3 text-xs shrink-0 font-mono tabular-nums">
+              <button
+                type="button"
+                onClick={() => setShowHealthModal(true)}
+                className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer whitespace-nowrap"
+                title="点击查看设备健康得分与扣分明细"
+              >
+                <span className="font-sans text-slate-400">健康</span>
+                <strong className={healthInfo.score >= 80 ? 'text-emerald-700 dark:text-emerald-400' : healthInfo.score >= 60 ? 'text-amber-700 dark:text-amber-400' : 'text-rose-700 dark:text-rose-400'}>
+                  {healthInfo.score}分
+                </strong>
+              </button>
+              <span className="text-slate-200 dark:text-slate-700">|</span>
+              <span className="text-slate-600 dark:text-slate-400 whitespace-nowrap font-sans">
+                PM：<strong className="text-slate-800 dark:text-slate-200 font-medium">{maintenanceNode.statusTag}</strong>
+              </span>
+              {activeWorkOrder && (
+                <>
+                  <span className="text-slate-200 dark:text-slate-700">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('repairs')}
+                    className="text-amber-700 dark:text-amber-400 hover:underline font-sans font-medium cursor-pointer whitespace-nowrap"
+                  >
+                    在修工单 1
+                  </button>
+                </>
+              )}
+              {caoliaoLiveRepairs.length > 0 && (
+                <>
+                  <span className="text-slate-200 dark:text-slate-700">|</span>
                   <button
                     type="button"
                     onClick={() => {
-                      onOpenLaminarScan(equipment);
+                      setActiveTab('repairs');
+                      setRepairSubTab('caoliao');
                     }}
-                    className="col-span-2 px-2 py-1.5 bg-cyan-700 hover:bg-cyan-800 text-white rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    title="扫码更换初/中/高效过滤器并拍照存证"
+                    className="text-emerald-700 dark:text-emerald-400 hover:underline font-sans font-medium cursor-pointer whitespace-nowrap"
                   >
-                    <Camera className="w-3.5 h-3.5 shrink-0" />
-                    <span>扫码换网 · 拍照存证</span>
+                    草料扫码 {caoliaoLiveRepairs.length} 条
                   </button>
-                )}
+                </>
+              )}
+            </div>
+          </div>
 
-                {onNavigateToInspection && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onNavigateToInspection(equipment);
-                    }}
-                    className="px-2 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                    title="进入手机手持终端进行扫码与在位核验"
-                  >
-                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
-                    <span>移动巡检</span>
-                  </button>
-                )}
-
-                {activeLoan && onReturnEquipment && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onReturnEquipment(equipment);
-                    }}
-                    className="px-2 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                    <span>办理归还</span>
-                  </button>
-                )}
-
-                {!activeLoan && onBorrowEquipment && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onBorrowEquipment(equipment);
-                    }}
-                    className="px-2 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
-                    <span>跨科借出</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setShowAcceptanceModal(true)}
-                  className="px-2 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                  title="查看实体纸质开箱验收入库单"
-                >
-                  <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>开箱验收单</span>
-                </button>
-
-                {onPrintQrLabel && (
-                  <button
-                    type="button"
-                    onClick={() => onPrintQrLabel(equipment)}
-                    className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                    title="打印设备二维码与准用标签"
-                  >
-                    <QrCode className="w-3.5 h-3.5 shrink-0" />
-                    <span>准用标签</span>
-                  </button>
-                )}
-
-                {onOpenOfficialReport && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenOfficialReport(equipment)}
-                    className="px-2 py-1.5 bg-red-50 hover:bg-red-100 text-red-800 border border-red-200 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                    title="开具或打印请示报告单"
-                  >
-                    <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>开具请示单</span>
-                  </button>
-                )}
-
-                {onReportAdverseEvent && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onReportAdverseEvent(equipment);
-                    }}
-                    className="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                    title="发起医疗器械不良事件直报"
-                  >
-                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                    <span>不良事件</span>
-                  </button>
-                )}
-
-                {(equipment.overdueFiling || (validityInfo.riskLevel === 'high' && allowStatus)) && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenOverdueFiling?.(equipment)}
-                    className="px-2 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                    title="查看或办理超期设备72h稳定性准用备案"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>{equipment.overdueFiling ? '准用备案' : '办超期备案'}</span>
-                  </button>
-                )}
-
-                {onNavigateToScrap && canViewScrap && (allowEdit || allowStatus) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigateToScrap(equipment);
-                      onClose();
-                    }}
-                    className="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                    title="发起报废技术鉴定与处置审批流程"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>报废鉴定</span>
-                  </button>
-                )}
+          {/* 二级子视图条（仅在当前域包含多个子视图时展示） */}
+          {activeDomain.tabs.length > 1 && (
+            <div className="bg-slate-50/90 dark:bg-slate-900/60 border-t border-slate-100 dark:border-slate-800">
+              <div className="w-full px-4 sm:px-6 lg:px-8 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+                {activeDomain.tabs.map((sub) => {
+                  const isSubActive = activeTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setActiveTab(sub.id)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                        isSubActive
+                          ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      <span>{sub.label}</span>
+                      {sub.count !== null && sub.count !== undefined && (
+                        <span className={`font-mono tabular-nums text-[11px] ${isSubActive ? 'opacity-80' : 'text-slate-400'}`}>
+                          {sub.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          </aside>
+          )}
+        </div>
 
-          {/* 右侧内容主视窗 (Main Viewport) */}
-          <div className="flex-1 min-w-0 overflow-y-auto p-4 lg:p-6 bg-slate-50/70 space-y-5">
+        {/* ===================== 4. 宽敞全幅内容主视窗 (Full-Width Workspace Canvas) ===================== */}
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="w-full px-4 sm:px-6 lg:px-8 py-5 space-y-5">
           {activeTab === 'basic' && (
             <div className="space-y-5">
               
@@ -4490,80 +4620,6 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
           )}
           </div>
         </div>
-
-        {/* ===================== 底部操作与流程审批触发栏 (Footer) ===================== */}
-        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between flex-wrap gap-2 shrink-0">
-          <div className="flex items-center gap-2">
-            {allowStatus && (
-              <button
-                onClick={() => onOpenStatusChange(equipment)}
-                className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold shadow-2xs transition cursor-pointer"
-              >
-                变更设备状态
-              </button>
-            )}
-
-            {onNavigateToApprovals && allowApprovals && (allowEdit || allowStatus) && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onNavigateToApprovals({
-                      type: 'part_replacement',
-                      equipmentId: equipment.id,
-                      equipmentName: equipment.name,
-                      equipmentModel: equipment.model,
-                      equipmentLocation: equipment.location,
-                      equipmentPurchasePrice: equipment.purchasePrice,
-                      applicantDepartment: equipment.department,
-                      title: `【${equipment.department}】${equipment.name} (${equipment.model}) 大额换件审批申请`
-                    });
-                  }}
-                  className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1"
-                  title="为该设备发起大额配件更换或重大维修审批"
-                >
-                  <FileCheck className="w-3.5 h-3.5 text-amber-700" />
-                  <span>换件审批</span>
-                </button>
-
-                {canViewScrap && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onNavigateToApprovals({
-                        type: 'scrap_disposal',
-                        equipmentId: equipment.id,
-                        equipmentName: equipment.name,
-                        equipmentModel: equipment.model,
-                        equipmentLocation: equipment.location,
-                        equipmentPurchasePrice: equipment.purchasePrice,
-                        equipmentPurchaseDate: equipment.purchaseDate,
-                        equipmentCumulativeMaintenanceCost: (equipment.repairRecords || []).reduce((s, r) => s + (r.cost || 0), 0),
-                        applicantDepartment: equipment.department,
-                        title: `【${equipment.department}】${equipment.name} 报废技术鉴定申请`
-                      });
-                    }}
-                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-300 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1"
-                    title="为该设备发起技术报废鉴定审批"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-rose-700" />
-                    <span>报废审批</span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-
-          <button
-            onClick={onClose}
-            className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition cursor-pointer shadow-xs"
-          >
-            关闭详情
-          </button>
-        </div>
-
       </div>
 
       {/* 辅助弹窗 */}
