@@ -115,34 +115,21 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
 
   return (
     <div className="w-full flex flex-col gap-5 pb-8">
-      {/* 顶部精简标题条 */}
-      <div className="bg-[var(--app-surface)] rounded-2xl border border-[var(--app-border)] shadow-[var(--app-shadow-card)] px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[1.125rem] font-semibold tracking-[-0.02em] text-[var(--app-text)]">个性化设置</h2>
-          <p className="text-[0.8125rem] text-[var(--app-text-muted)] mt-0.5 truncate">
-            {currentUser ? `${currentUser.name} · ${currentUser.role}` : '当前浏览器'} · 主题与显示偏好实时生效并自动保存在本机
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleResetAll}
-          className="h-8.5 px-3.5 rounded-[9px] border border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-hover)] hover:border-[var(--app-border-strong)] text-[0.8125rem] font-medium text-[var(--app-text-secondary)] hover:text-[var(--app-text)] transition-all duration-150 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
-        >
-          <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.85} />
-          <span>{resetFeedback ? '已恢复默认' : '恢复默认'}</span>
-        </button>
-      </div>
-
-      {/* 0. 系统外观主题（全站核心视觉切换：4 套苹果级审美主题） */}
+      {/* 0. 系统外观主题 */}
       <section className="bg-[var(--app-surface)] rounded-2xl border border-[var(--app-border)] shadow-[var(--app-shadow-card)] overflow-hidden">
         <div className="px-6 py-4 border-b border-[var(--app-border-subtle)] flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
             <Palette className="w-4 h-4 text-[var(--app-accent)] shrink-0" strokeWidth={1.85} />
             <h3 className="text-[0.9375rem] font-semibold tracking-[-0.015em] text-[var(--app-text)]">外观主题</h3>
           </div>
-          <span className="text-[0.75rem] text-[var(--app-text-muted)]">
-            当前：{SYSTEM_THEME_OPTIONS.find(t => t.id === prefs.theme)?.label}
-          </span>
+          <button
+            type="button"
+            onClick={handleResetAll}
+            className="h-8 px-3 rounded-[8px] border border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-hover)] hover:border-[var(--app-border-strong)] text-[0.78rem] font-medium text-[var(--app-text-secondary)] hover:text-[var(--app-text)] transition-all duration-150 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <span>{resetFeedback ? '已恢复默认' : '恢复默认'}</span>
+          </button>
         </div>
 
         <div className="p-6 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -243,18 +230,13 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
                   </div>
                 </div>
 
-                {/* 主题名称与极简描述 */}
-                <div className="flex items-start justify-between gap-2 px-0.5">
-                  <div className="min-w-0">
-                    <div className="text-[0.875rem] font-semibold text-[var(--app-text)] tracking-[-0.01em] truncate">
-                      {themeOpt.label}
-                    </div>
-                    <div className="text-[0.75rem] text-[var(--app-text-muted)] mt-0.5 line-clamp-1">
-                      {themeOpt.subtitle}
-                    </div>
+                {/* 主题名称 */}
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="text-[0.875rem] font-semibold text-[var(--app-text)] tracking-[-0.01em] truncate">
+                    {themeOpt.label}
                   </div>
                   {selected && (
-                    <span className="w-5 h-5 rounded-full bg-[var(--app-accent)] text-white flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-5 h-5 rounded-full bg-[var(--app-accent)] text-white flex items-center justify-center shrink-0">
                       <Check className="w-3 h-3" strokeWidth={2.5} />
                     </span>
                   )}
@@ -279,9 +261,6 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
             <div>
               <div className="flex items-center justify-between mb-3">
                 <span className="text-[0.875rem] font-medium text-[var(--app-text-secondary)]">系统全局字号</span>
-                <span className="text-[0.75rem] font-mono tabular-nums text-[var(--app-text-muted)]">
-                  SF Pro / 苹方 · {FONT_SCALE_OPTIONS.find(o => o.id === prefs.fontScale)?.label}
-                </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {FONT_SCALE_OPTIONS.map(opt => {
@@ -311,11 +290,10 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
                 })}
               </div>
 
-              {/* 实时字体阶梯预览条 */}
+              {/* 实时字号预览条 */}
               <div className="mt-3.5 rounded-xl bg-[var(--app-surface-subtle)] border border-[var(--app-border-subtle)] px-4 py-3 flex items-center justify-between gap-4 flex-wrap">
-                <div className="min-w-0">
-                  <div className="text-base font-semibold tracking-[-0.015em] text-[var(--app-text)]">重症医学科 · 生命支持设备运行概览</div>
-                  <div className="text-xs text-[var(--app-text-muted)] mt-0.5">Apple 规范字阶：标题 17px · 正文 14px · 表格 13px · 注释 12px</div>
+                <div className="text-base font-semibold tracking-[-0.015em] text-[var(--app-text)] truncate">
+                  重症医学科 · 生命支持设备运行概览
                 </div>
                 <span className="text-sm font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">98.6% · 1,248 台</span>
               </div>
@@ -323,14 +301,9 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
 
             {/* 浅色主题护眼微调 */}
             <div className={`pt-5 border-t border-[var(--app-border-subtle)] ${isDarkTheme ? 'opacity-50 pointer-events-none' : ''}`}>
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <div className="flex items-center gap-1.5">
-                  <Eye className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />
-                  <span className="text-[0.875rem] font-medium text-[var(--app-text-secondary)]">浅色画布护眼微调</span>
-                </div>
-                {isDarkTheme && (
-                  <span className="text-[0.75rem] text-[var(--app-text-muted)]">深空曜石黑主题下已自动低眩光</span>
-                )}
+              <div className="flex items-center gap-1.5 mb-3">
+                <Eye className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />
+                <span className="text-[0.875rem] font-medium text-[var(--app-text-secondary)]">浅色画布护眼微调</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {EYE_CARE_OPTIONS.map(opt => {
@@ -378,12 +351,7 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
 
             <div className="p-6 space-y-4">
               <div className="flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-[0.875rem] font-medium text-[var(--app-text)]">启用界面交互音效</div>
-                  <div className="text-[0.75rem] text-[var(--app-text-muted)] mt-0.5">
-                    为页面切换、保存确认、扫码打卡与新报修告警提供柔和差异化提示音
-                  </div>
-                </div>
+                <div className="text-[0.875rem] font-medium text-[var(--app-text)]">启用界面交互音效</div>
                 <button
                   type="button"
                   role="switch"
@@ -430,11 +398,8 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
 
             <div className="divide-y divide-[var(--app-border-subtle)]">
               {/* 界面信息密度 */}
-              <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <div className="text-[0.875rem] font-medium text-[var(--app-text)]">表格与列表排版密度</div>
-                  <div className="text-[0.75rem] text-[var(--app-text-muted)] mt-0.5">控制全站台账与工单列表的垂直紧凑程度</div>
-                </div>
+              <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-[0.875rem] font-medium text-[var(--app-text)]">表格与列表排版密度</div>
                 <div className="inline-flex items-center bg-[var(--app-surface-subtle)] rounded-[9px] p-0.5 text-[0.75rem] shrink-0 self-start sm:self-auto border border-[var(--app-border-subtle)]">
                   {DENSITY_OPTIONS.map(opt => (
                     <button
@@ -454,13 +419,10 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
               </div>
 
               {/* 侧边栏折叠 */}
-              <div className="p-6 flex items-center justify-between gap-4">
-                <div className="flex items-start gap-2.5">
-                  <LayoutPanelLeft className="w-4 h-4 text-[var(--app-text-muted)] mt-0.5 shrink-0" strokeWidth={1.85} />
-                  <div>
-                    <div className="text-[0.875rem] font-medium text-[var(--app-text)]">左侧导航栏保持收起（极简图标模式）</div>
-                    <div className="text-[0.75rem] text-[var(--app-text-muted)] mt-0.5">为宽表台账与大屏图表腾出更多横向视野</div>
-                  </div>
+              <div className="px-6 py-4 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <LayoutPanelLeft className="w-4 h-4 text-[var(--app-text-muted)] shrink-0" strokeWidth={1.85} />
+                  <span className="text-[0.875rem] font-medium text-[var(--app-text)]">左侧导航栏默认收起</span>
                 </div>
                 <button
                   type="button"
@@ -485,13 +447,10 @@ export const PersonalSettingsView: React.FC<PersonalSettingsViewProps> = ({
               </div>
 
               {/* 减弱界面动效 */}
-              <div className="p-6 flex items-center justify-between gap-4">
-                <div className="flex items-start gap-2.5">
-                  <Sparkles className="w-4 h-4 text-[var(--app-text-muted)] mt-0.5 shrink-0" strokeWidth={1.85} />
-                  <div>
-                    <div className="text-[0.875rem] font-medium text-[var(--app-text)]">减弱界面过渡动效</div>
-                    <div className="text-[0.75rem] text-[var(--app-text-muted)] mt-0.5">关闭呼吸闪烁与弹性过渡动画，减少视觉干扰</div>
-                  </div>
+              <div className="px-6 py-4 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <Sparkles className="w-4 h-4 text-[var(--app-text-muted)] shrink-0" strokeWidth={1.85} />
+                  <span className="text-[0.875rem] font-medium text-[var(--app-text)]">减弱界面过渡动效</span>
                 </div>
                 <button
                   type="button"

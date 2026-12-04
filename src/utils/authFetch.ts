@@ -1,42 +1,48 @@
 import type { AuthUser } from '../types';
 
-const AUTH_STORAGE_KEY = 'hospital_medtech_current_user';
+const LEGACY_AUTH_STORAGE_KEY = 'hospital_medtech_current_user';
 
 let activeMemoryUser: AuthUser | null = null;
+let activeSessionToken: string | null = null;
 let fetchPatched = false;
 
 export function setAuthFetchUser(user: AuthUser | null): void {
   activeMemoryUser = user;
 }
 
-function getCurrentAuthHeaders(): Record<string, string> {
-  let user: Partial<AuthUser> | null = activeMemoryUser;
-  if (!user && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-    try {
-      const raw = localStorage.getItem(AUTH_STORAGE_KEY);
-      if (raw) {
-        user = JSON.parse(raw);
-      }
-    } catch {
-      user = null;
-    }
-  }
-  if (!user) return {};
+export function setAuthSessionToken(token: string | null): void {
+  activeSessionToken = token && token.trim() ? token.trim() : null;
+}
 
-  const headers: Record<string, string> = {};
-  if (user.id) headers['x-user-id'] = encodeURIComponent(String(user.id));
-  if (user.employeeNo) headers['x-user-emp-no'] = encodeURIComponent(String(user.employeeNo));
-  if (user.name) headers['x-user-name'] = encodeURIComponent(String(user.name));
-  if (user.role) headers['x-user-role'] = encodeURIComponent(String(user.role));
-  if (user.departmentName) headers['x-user-dept'] = encodeURIComponent(String(user.departmentName));
-  if (user.stakeholderCategory) headers['x-user-cluster'] = encodeURIComponent(String(user.stakeholderCategory));
-  headers['x-user-is-admin'] = user.isAdmin ? 'true' : 'false';
-  return headers;
+export function getAuthSessionToken(): string | null {
+  return activeSessionToken;
+}
+
+export function clearAuthFetchSession(): void {
+  activeMemoryUser = null;
+  activeSessionToken = null;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(LEGACY_AUTH_STORAGE_KEY);
+    }
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(LEGACY_AUTH_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getActiveMemoryUser(): AuthUser | null {
+  return activeMemoryUser;
 }
 
 /**
- * 全局增强 window.fetch：为同源 /api/* 请求自动注入当前登录身份头，
- * 并统一拦截 403 权限不足响应派发通知事件。
+ * 全局增强 window.fetch：
+ * 1. 为同源 /api/* 请求自动注入内存级签名会话令牌（Authorization: Bearer）与 CSRF 校验头，
+ *    不将任何敏感令牌写入 localStorage/sessionStorage；
+ * 2. 自动携带同源 HttpOnly 会话 Cookie（credentials: 'same-origin'）；
+ * 3. 统一拦截 403 权限不足与 401 会话失效事件。
  */
 export function initAuthFetchInterceptor(): void {
   if (fetchPatched || typeof window === 'undefined' || typeof window.fetch !== 'function') {
@@ -56,19 +62,20 @@ export function initAuthFetchInterceptor(): void {
       return originalFetch(input, init);
     }
 
-    const authHeaders = getCurrentAuthHeaders();
     const mergedHeaders = new Headers(
       init?.headers || (typeof input !== 'string' && !(input instanceof URL) ? input.headers : undefined)
     );
 
-    Object.entries(authHeaders).forEach(([key, val]) => {
-      if (!mergedHeaders.has(key)) {
-        mergedHeaders.set(key, val);
-      }
-    });
+    if (activeSessionToken && !mergedHeaders.has('Authorization')) {
+      mergedHeaders.set('Authorization', `Bearer ${activeSessionToken}`);
+    }
+    if (!mergedHeaders.has('X-Requested-With')) {
+      mergedHeaders.set('X-Requested-With', 'XMLHttpRequest');
+    }
 
     const response = await originalFetch(input, {
       ...init,
+      credentials: init?.credentials ?? 'same-origin',
       headers: mergedHeaders
     });
 
@@ -85,6 +92,21 @@ export function initAuthFetchInterceptor(): void {
           })
         );
       }
+    } else if (
+      response.status === 401 &&
+      !urlStr.includes('/api/auth/login') &&
+      !urlStr.includes('/api/auth/me') &&
+      !urlStr.includes('/api/auth/logout') &&
+      !urlStr.includes('/api/auth/verify-lock') &&
+      activeSessionToken
+    ) {
+      activeSessionToken = null;
+      activeMemoryUser = null;
+      window.dispatchEvent(
+        new CustomEvent('medtech:auth-expired', {
+          detail: { message: '登录会话已失效或已被管理员下线，请重新登录', url: urlStr }
+        })
+      );
     }
 
     return response;

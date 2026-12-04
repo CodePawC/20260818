@@ -765,33 +765,25 @@ export function getUserDepartment(user: AuthUser | null | undefined): string {
 }
 
 /**
- * 本地存储读写
+ * 会话状态同步（生产环境不再将认证身份写入 localStorage/sessionStorage，改由服务端 HttpOnly 会话与内存令牌托管）
  */
 export function loadSavedUser(): AuthUser | null {
+  // 清理旧版本遗留的明文存储键
   try {
-    const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && parsed.name && parsed.role) {
-        setAuthFetchUser(parsed);
-        return parsed;
-      }
-    }
-  } catch (err) {
-    console.warn('Failed to load authenticated user from localStorage', err);
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(AUTH_STORAGE_KEY);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
   }
   return null;
 }
 
-export function saveUserToStorage(user: AuthUser | null): void {
+export function saveUserToStorage(user: AuthUser | null, _remember: boolean = true): void {
   setAuthFetchUser(user);
   try {
-    if (user) {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
-    } else {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    }
-  } catch (err) {
-    console.warn('Failed to persist authenticated user to localStorage', err);
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(AUTH_STORAGE_KEY);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
   }
 }

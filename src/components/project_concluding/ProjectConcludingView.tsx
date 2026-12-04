@@ -1291,8 +1291,8 @@ export const ProjectConcludingView: React.FC<ProjectConcludingViewProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-xs text-slate-300">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>{REVISION_SUGGESTIONS_DATA.length}项评审修改建议已 100% 融入报告定稿并完成原型实机互证</span>
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                    <span>{REVISION_SUGGESTIONS_DATA.length}项评审修改建议已融入定稿并完成实机互证</span>
                   </div>
                 </div>
 
@@ -1726,7 +1726,7 @@ export const ProjectConcludingView: React.FC<ProjectConcludingViewProps> = ({
             {/* 说明横幅 */}
             <div className="bg-emerald-50 border-b border-emerald-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2 text-emerald-900">
-                <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-emerald-600" />
                 <span>
                   共收录 <strong>24篇</strong> 权威文献：包括崔伟在<strong>《装备维修技术》</strong>发表的阶段性论文、<strong>《中国医学装备》</strong>、<strong>《中国医疗设备》</strong>、<strong>《中国数字医学》</strong>核心期刊论文，以及<strong>国务院令第739号</strong>、<strong>市场监管总局42号公告</strong>、<strong>GB/T 36073国家标准</strong>。
                 </span>

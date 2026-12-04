@@ -15,7 +15,9 @@ import {
   getMonthlyFrameworkBatches, 
   saveMonthlyFrameworkBatches, 
   recalculateBatchTotals,
-  enrichBatchFinancials 
+  enrichBatchFinancials,
+  hydrateMonthlyFrameworkBatchesFromServer,
+  MONTHLY_FRAMEWORK_UPDATED_EVENT
 } from '../utils/monthlyFrameworkData';
 import { MonthlyFrameworkBatchModal } from './MonthlyFrameworkBatchModal';
 import { MonthlyFrameworkAuditReportModal } from './MonthlyFrameworkAuditReportModal';
@@ -88,6 +90,26 @@ export const MonthlyFrameworkWorkspace: React.FC<MonthlyFrameworkWorkspaceProps>
   const [batches, setBatches] = useState<MonthlyFrameworkBatch[]>(() => getMonthlyFrameworkBatches());
   const [selectedBatchId, setSelectedBatchId] = useState<string>('ALL_BATCHES');
   const [activeView, setActiveView] = useState<WorkspaceViewMode>('ALL');
+
+  // 从服务端同步最新月度框架结算批次并响应跨模块更新事件
+  useEffect(() => {
+    let active = true;
+    hydrateMonthlyFrameworkBatchesFromServer().then(synced => {
+      if (active && synced && synced.length > 0) {
+        setBatches(synced);
+      }
+    });
+    const handleExternalUpdate = () => {
+      if (active) {
+        setBatches(getMonthlyFrameworkBatches());
+      }
+    };
+    window.addEventListener(MONTHLY_FRAMEWORK_UPDATED_EVENT, handleExternalUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener(MONTHLY_FRAMEWORK_UPDATED_EVENT, handleExternalUpdate);
+    };
+  }, []);
 
   // 科室协同视角状态：临床科室人员（如麻醉手术科）默认直接锁定本科室；全院管理员或医工默认全院
   const [deptFilter, setDeptFilter] = useState<string>(() => {

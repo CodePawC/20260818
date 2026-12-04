@@ -13,6 +13,13 @@ import {
 } from '../types/contractInvoiceTypes';
 import { evaluateProjectAuditCompliance, getEffectiveProjectAmount } from './complianceAuditEngine';
 import { resolveHospitalCodingChain } from './hospitalCodingStandard';
+import {
+  yuanToFen,
+  fenToYuan,
+  fenToYuanString,
+  sumYuanToFen,
+  checkTaxBalanceExact
+} from './moneyPrecision';
 
 export const HOSPITAL_BUYER_STANDARD = {
   name: '五莲县人民医院',
@@ -50,12 +57,13 @@ export function normalizeTaxId(raw?: string): string {
 export function amountToChineseCurrency(amount: number): string {
   const num = Number(amount);
   if (!Number.isFinite(num) || num < 0) return '零圆整';
-  if (num === 0) return '零圆整';
+  const totalFen = yuanToFen(num);
+  if (totalFen === 0) return '零圆整';
   const digits = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖'];
   const radices = ['', '拾', '佰', '仟'];
   const bigRadices = ['', '万', '亿'];
   const decimals = ['角', '分'];
-  const fixed = num.toFixed(2);
+  const fixed = fenToYuanString(totalFen);
   const [intPart, decPart] = fixed.split('.');
   let output = '';
 
@@ -183,18 +191,18 @@ export function computeContractWithStats(
   invoices: ProcurementInvoiceRecord[]
 ): ContractWithStats {
   const linked = invoices.filter(inv => inv.bindingMode === 'contract' && inv.contractId === contract.id);
-  const invoicedAmount = Number(
-    linked.reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0).toFixed(2)
-  );
-  const totalAmount = Number(contract.totalAmount || 0);
-  const remainingAmount = Number(Math.max(0, totalAmount - invoicedAmount).toFixed(2));
-  const invoicingRate = totalAmount > 0 ? Math.min(100, Number(((invoicedAmount / totalAmount) * 100).toFixed(1))) : 0;
+  const invoicedFen = sumYuanToFen(linked.map(inv => inv.totalAmount));
+  const totalFen = yuanToFen(contract.totalAmount);
+  const remainingFen = Math.max(0, totalFen - invoicedFen);
+  const invoicedAmount = fenToYuan(invoicedFen);
+  const remainingAmount = fenToYuan(remainingFen);
+  const invoicingRate = totalFen > 0 ? Math.min(100, Number(((invoicedFen / totalFen) * 100).toFixed(1))) : 0;
 
   let derivedStatus: ContractStatus = contract.status;
   if (contract.status !== 'archived') {
-    if (totalAmount > 0 && invoicedAmount >= totalAmount - 0.01) {
+    if (totalFen > 0 && invoicedFen >= totalFen - 1) {
       derivedStatus = 'fully_invoiced';
-    } else if (invoicedAmount > 0) {
+    } else if (invoicedFen > 0) {
       derivedStatus = 'partially_invoiced';
     } else {
       const endMs = Date.parse(contract.endDate || '');
@@ -288,15 +296,12 @@ export function validateInvoiceIntegrity(params: {
     errors.push(buyerMessage);
   }
 
-  // 2. 价税算术平衡核验
-  const preTax = Number(amountWithoutTax || 0);
-  const tax = Number(taxAmount || 0);
-  const total = Number(totalAmount || 0);
-  const diff = Math.abs(Number((preTax + tax).toFixed(2)) - Number(total.toFixed(2)));
-  const mathValid = total > 0 && preTax >= 0 && tax >= 0 && diff <= 0.05;
+  // 2. 价税算术平衡核验（全程整数「分」零误差校验，兼容税控开票 ≤ 5 分尾差）
+  const balance = checkTaxBalanceExact(amountWithoutTax, taxAmount, totalAmount, 5);
+  const mathValid = balance.valid;
   const mathMessage = mathValid
-    ? `价税平衡通过（¥${preTax.toFixed(2)} + ¥${tax.toFixed(2)} = ¥${total.toFixed(2)}）`
-    : `票面金额算术不平衡：不含税 ¥${preTax.toFixed(2)} + 税额 ¥${tax.toFixed(2)} ≠ 价税合计 ¥${total.toFixed(2)}`;
+    ? `价税平衡通过（¥${fenToYuanString(balance.preTaxFen)} + ¥${fenToYuanString(balance.taxFen)} = ¥${fenToYuanString(balance.totalFen)}）`
+    : `票面金额算术不平衡：不含税 ¥${fenToYuanString(balance.preTaxFen)} + 税额 ¥${fenToYuanString(balance.taxFen)} ≠ 价税合计 ¥${fenToYuanString(balance.totalFen)}`;
   if (!mathValid) {
     errors.push(mathMessage);
   }
@@ -318,35 +323,39 @@ export function validateInvoiceIntegrity(params: {
     errors.push(duplicateMessage);
   }
 
-  // 4. 合同总额 / 预批额度余额防超开核验
+  // 4. 合同总额 / 预批额度余额防超开核验（整数「分」零误差比对）
   let budgetWithinLimit = true;
   let budgetMessage = '核销额度充足';
   if (bindingMode === 'contract' && contract) {
-    const alreadyInvoiced = existingInvoices
-      .filter(inv => inv.id !== ignoreInvoiceId && inv.bindingMode === 'contract' && inv.contractId === contract.id)
-      .reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
-    const nextSum = Number((alreadyInvoiced + total).toFixed(2));
-    const cap = Number(contract.totalAmount || 0);
-    if (cap > 0 && nextSum > cap + 0.01) {
+    const alreadyInvoicedFen = sumYuanToFen(
+      existingInvoices
+        .filter(inv => inv.id !== ignoreInvoiceId && inv.bindingMode === 'contract' && inv.contractId === contract.id)
+        .map(inv => inv.totalAmount)
+    );
+    const nextSumFen = alreadyInvoicedFen + balance.totalFen;
+    const capFen = yuanToFen(contract.totalAmount);
+    if (capFen > 0 && nextSumFen > capFen + 1) {
       budgetWithinLimit = false;
-      budgetMessage = `超合同总额拦截：合同总额 ¥${cap.toFixed(2)}，已核销 ¥${alreadyInvoiced.toFixed(2)}，本次 ¥${total.toFixed(2)} 将超额 ¥${(nextSum - cap).toFixed(2)}`;
+      budgetMessage = `超合同总额拦截：合同总额 ¥${fenToYuanString(capFen)}，已核销 ¥${fenToYuanString(alreadyInvoicedFen)}，本次 ¥${fenToYuanString(balance.totalFen)} 将超额 ¥${fenToYuanString(nextSumFen - capFen)}`;
       errors.push(budgetMessage);
     } else {
-      const rem = Number(Math.max(0, cap - nextSum).toFixed(2));
-      budgetMessage = `合同额度校验通过：本次核销后累计 ¥${nextSum.toFixed(2)} / ¥${cap.toFixed(2)}（剩余 ¥${rem.toFixed(2)}）`;
+      const remFen = Math.max(0, capFen - nextSumFen);
+      budgetMessage = `合同额度校验通过：本次核销后累计 ¥${fenToYuanString(nextSumFen)} / ¥${fenToYuanString(capFen)}（剩余 ¥${fenToYuanString(remFen)}）`;
     }
   } else if (bindingMode === 'small_project_direct' && projectPrereq) {
-    const alreadyInvoiced = existingInvoices
-      .filter(inv => inv.id !== ignoreInvoiceId && inv.projectId === projectPrereq.projectId)
-      .reduce((s, inv) => s + Number(inv.totalAmount || 0), 0);
-    const nextSum = Number((alreadyInvoiced + total).toFixed(2));
-    const cap = Number(projectPrereq.approvedAmount || SMALL_PROJECT_DIRECT_MAX_AMOUNT);
-    if (cap > 0 && nextSum > cap + 0.01) {
+    const alreadyInvoicedFen = sumYuanToFen(
+      existingInvoices
+        .filter(inv => inv.id !== ignoreInvoiceId && inv.projectId === projectPrereq.projectId)
+        .map(inv => inv.totalAmount)
+    );
+    const nextSumFen = alreadyInvoicedFen + balance.totalFen;
+    const capFen = yuanToFen(projectPrereq.approvedAmount || SMALL_PROJECT_DIRECT_MAX_AMOUNT);
+    if (capFen > 0 && nextSumFen > capFen + 1) {
       budgetWithinLimit = false;
-      budgetMessage = `超预批核定金额拦截：项目预批额度 ¥${cap.toFixed(2)}，已开票 ¥${alreadyInvoiced.toFixed(2)}，本次将超额 ¥${(nextSum - cap).toFixed(2)}`;
+      budgetMessage = `超预批核定金额拦截：项目预批额度 ¥${fenToYuanString(capFen)}，已开票 ¥${fenToYuanString(alreadyInvoicedFen)}，本次将超额 ¥${fenToYuanString(nextSumFen - capFen)}`;
       errors.push(budgetMessage);
     } else {
-      budgetMessage = `小额预批额度校验通过：累计 ¥${nextSum.toFixed(2)} / ¥${cap.toFixed(2)}`;
+      budgetMessage = `小额预批额度校验通过：累计 ¥${fenToYuanString(nextSumFen)} / ¥${fenToYuanString(capFen)}`;
     }
   }
 
@@ -383,20 +392,19 @@ export function buildProjectClosureSummaries(
     const prerequisite = evaluateProjectForContractInvoice(project, ctx);
     const linkedContracts = contracts.filter(c => c.linkedProjectIds.includes(project.id));
     const linkedInvoices = invoices.filter(i => i.projectId === project.id);
-    const contractsTotalAmount = Number(
-      linkedContracts.reduce((sum, c) => sum + Number(c.totalAmount || 0), 0).toFixed(2)
-    );
-    const invoicedTotalAmount = Number(
-      linkedInvoices.reduce((sum, i) => sum + Number(i.totalAmount || 0), 0).toFixed(2)
-    );
+    const contractsTotalFen = sumYuanToFen(linkedContracts.map(c => c.totalAmount));
+    const invoicedTotalFen = sumYuanToFen(linkedInvoices.map(i => i.totalAmount));
+    const approvedFen = yuanToFen(prerequisite.approvedAmount);
+    const contractsTotalAmount = fenToYuan(contractsTotalFen);
+    const invoicedTotalAmount = fenToYuan(invoicedTotalFen);
 
     let closureStage: ProjectClosureSummary['closureStage'] = 'blocked_prereq';
     if (!prerequisite.canCreateContract) {
       closureStage = 'blocked_prereq';
     } else if (
       linkedInvoices.length > 0 &&
-      prerequisite.approvedAmount > 0 &&
-      invoicedTotalAmount >= prerequisite.approvedAmount - 0.01
+      approvedFen > 0 &&
+      invoicedTotalFen >= approvedFen - 1
     ) {
       closureStage = 'closed';
     } else if (linkedContracts.length > 0 || linkedInvoices.length > 0) {

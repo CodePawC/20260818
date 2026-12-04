@@ -4670,6 +4670,9 @@ export const EquipmentDetailModal: React.FC<EquipmentDetailModalProps> = ({
         equipment={equipment}
         initialViewMode={acceptanceModalInitialTab}
         onClose={() => setShowAcceptanceModal(false)}
+        onEquipmentUpdated={(updated) => {
+          window.dispatchEvent(new CustomEvent('medtech:equipment-updated', { detail: { equipment: updated } }));
+        }}
       />
 
       {/* 草料扫码报修现场故障录像弹窗 */}

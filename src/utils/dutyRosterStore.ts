@@ -443,6 +443,81 @@ export function buildDefaultHandoverLogs(): DutyHandoverLog[] {
   ];
 }
 
+let dutyRosterSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let dutyRosterPendingPatch: Partial<{
+  shifts: DutyShiftEntry[];
+  pmRules: CyclicPmRule[];
+  handovers: DutyHandoverLog[];
+}> = {};
+
+function scheduleDutyRosterServerSync(
+  patch: Partial<{
+    shifts: DutyShiftEntry[];
+    pmRules: CyclicPmRule[];
+    handovers: DutyHandoverLog[];
+  }>
+): void {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+  dutyRosterPendingPatch = { ...dutyRosterPendingPatch, ...patch };
+  if (dutyRosterSyncTimer) clearTimeout(dutyRosterSyncTimer);
+  dutyRosterSyncTimer = setTimeout(() => {
+    const payload = { ...dutyRosterPendingPatch };
+    dutyRosterPendingPatch = {};
+    dutyRosterSyncTimer = null;
+    window
+      .fetch('/api/duty-roster', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      })
+      .catch(() => {
+        // 离线或无写权限时静默保留本地缓存
+      });
+  }, 180);
+}
+
+/**
+ * 从后端拉取全院最新排班矩阵、定期维保规则与交接班日志，并同步到本地缓存。
+ * 若服务端尚未初始化且本地已有排班数据，则保留本地数据待主管首次编辑保存时落库。
+ */
+export async function hydrateDutyRosterFromServer(): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return false;
+  try {
+    const res = await window.fetch('/api/duty-roster');
+    if (!res.ok) return false;
+    const json = await res.json();
+    if (!json?.success || !json?.data || !json.initialized) return false;
+    const { shifts, pmRules, handovers } = json.data as {
+      shifts?: DutyShiftEntry[];
+      pmRules?: CyclicPmRule[];
+      handovers?: DutyHandoverLog[];
+    };
+    let updated = false;
+    try {
+      if (Array.isArray(shifts) && shifts.length > 0) {
+        localStorage.setItem(SHIFTS_STORAGE_KEY, JSON.stringify(shifts));
+        updated = true;
+      }
+      if (Array.isArray(pmRules) && pmRules.length > 0) {
+        localStorage.setItem(PM_RULES_STORAGE_KEY, JSON.stringify(pmRules));
+        updated = true;
+      }
+      if (Array.isArray(handovers) && handovers.length > 0) {
+        localStorage.setItem(HANDOVERS_STORAGE_KEY, JSON.stringify(handovers));
+        updated = true;
+      }
+    } catch {
+      // ignore storage quota error
+    }
+    if (updated) {
+      notifyDutyRosterUpdated();
+    }
+    return updated;
+  } catch {
+    return false;
+  }
+}
+
 export function loadCyclicPmRules(): CyclicPmRule[] {
   try {
     const raw = localStorage.getItem(PM_RULES_STORAGE_KEY);
@@ -468,6 +543,7 @@ export function saveCyclicPmRules(rules: CyclicPmRule[]): void {
   } catch {
     // ignore
   }
+  scheduleDutyRosterServerSync({ pmRules: rules });
   notifyDutyRosterUpdated();
 }
 
@@ -506,7 +582,11 @@ export function loadDutyShifts(engineers: BiomedicalEngineerProfile[]): DutyShif
         updated
       );
     }
-    saveDutyShifts(updated);
+    try {
+      localStorage.setItem(SHIFTS_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
     return updated;
   }
 
@@ -519,6 +599,7 @@ export function saveDutyShifts(shifts: DutyShiftEntry[]): void {
   } catch {
     // ignore
   }
+  scheduleDutyRosterServerSync({ shifts });
   notifyDutyRosterUpdated();
 }
 
@@ -547,6 +628,7 @@ export function saveDutyHandovers(logs: DutyHandoverLog[]): void {
   } catch {
     // ignore
   }
+  scheduleDutyRosterServerSync({ handovers: logs });
   notifyDutyRosterUpdated();
 }
 

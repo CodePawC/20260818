@@ -3,7 +3,6 @@ import { VENDOR_ACCOUNTS } from "../utils/vendorCollaborationData";
 import React from 'react';
 import { ActiveTab } from './Sidebar';
 import { AuthUser, StaffPersonMaster } from '../types';
-import { UserNavMenu } from './UserNavMenu';
 import { isHeadNurse, isDepartmentRestricted, getUserDepartment } from '../utils/authUtils';
 import { resolveRoleArchetype } from '../utils/rbacPolicy';
 import { 
@@ -12,8 +11,8 @@ import {
   Zap,
   Barcode,
   AlertTriangle,
-  Layers,
-  Monitor
+  Monitor,
+  Wrench
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -21,9 +20,9 @@ interface HeaderProps {
   onGoHome?: () => void;
   onOpenAiModal?: () => void;
   currentUser: AuthUser;
-  onLogout: () => void;
-  onSwitchUser: (newUser: AuthUser) => void;
-  masterStaff: StaffPersonMaster[];
+  onLogout?: () => void;
+  onSwitchUser?: (newUser: AuthUser) => void;
+  masterStaff?: StaffPersonMaster[];
   onQuickRepair?: () => void;
   onQuickEmergency?: () => void;
   onQuickApprovals?: () => void;
@@ -36,6 +35,12 @@ interface HeaderProps {
   onOpenUdiModal?: () => void;
   onOpenBatchRecallRadar?: () => void;
   onOpenWallboard?: () => void;
+  hasActiveRepairAlert?: boolean;
+  isRepairAlertOpen?: boolean;
+  hasUnreadRepairAlert?: boolean;
+  repairAlertUrgency?: 'P1' | 'P2' | 'P3';
+  highlightRepairAlertAnchor?: boolean;
+  onToggleRepairAlert?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -57,7 +62,13 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleDualTrackMode,
   onOpenUdiModal,
   onOpenBatchRecallRadar,
-  onOpenWallboard
+  onOpenWallboard,
+  hasActiveRepairAlert = false,
+  isRepairAlertOpen = false,
+  hasUnreadRepairAlert = false,
+  repairAlertUrgency = 'P2',
+  highlightRepairAlertAnchor = false,
+  onToggleRepairAlert
 }) => {
   const userDept = getUserDepartment(currentUser);
   const isDeptScoped = (isHeadNurse(currentUser) || isDepartmentRestricted(currentUser)) && Boolean(userDept);
@@ -165,6 +176,10 @@ export const Header: React.FC<HeaderProps> = ({
         };
       case 'ledger':
         return { title: '医疗器械技术台账', badge: '国家药监22大类 · 全生命周期技术主数据', category: '资产与库房' };
+      case 'budget_management':
+        return { title: '年度预算管控与全生命周期更新闭环', badge: '十环实时态势 · 预算池动态核销 · 报废/超期/高耗回流再申请', category: '资产与采购' };
+      case 'usage_training':
+        return { title: '临床使用运行、验收入库门禁与培训授权中心', badge: '开机自检与负荷采集 · 四步转固门禁 · 操作员持证授权台账', category: '维修与质控' };
       case 'project_ledger':
         return { title: '全院设备项目全生命周期总台账', badge: '443项立项报批 · 询价议价 · 经办服务商资质 · 增值税发票查验 · 费用预批单', category: '资产与库房' };
       case 'contract_invoice':
@@ -176,71 +191,77 @@ export const Header: React.FC<HeaderProps> = ({
       case 'parts_inventory':
         return { title: '医学工程备品配件仓库', badge: '核心配件出入库核销 / 安全库存动态警戒', category: '资产与库房' };
       case 'repairs':
-        return { title: '全院临床报修与处置记录', badge: '全流程维修工单跟踪与故障处置复盘', category: '运维与质控' };
+        return { title: '报修与工单中心 · 报修总览与验收', badge: '全流程维修工单跟踪与故障处置复盘', category: '维修与质控' };
       case 'form_records_center':
-        return { title: '全院表单记录中心', badge: '跨设备按日期垂直查询维修 / 维保PM / 巡检 / 计量强检 / 借还及草料在线表单', category: '运维与质控' };
+        return { title: '全院表单记录中心', badge: '跨设备按日期垂直查询维修 / 维保PM / 巡检 / 计量强检 / 借还及草料在线表单', category: '巡检与协同' };
       case 'dispatch':
-        return { title: '医工智能派工与SLA履约调度', badge: '工单调度大厅 / 响应时效SLA / 维修工单全闭环', category: '运维与质控' };
+        return { title: '报修与工单中心 · 智能派工调度', badge: '工单调度大厅 / 响应时效SLA / 维修工单全闭环', category: '维修与质控' };
+      case 'repair_closed_loop':
+        return { title: '报修与工单中心 · 现场核验与返厂闭环', badge: '临床报修 · 现场核验 · 返厂维修闭环追踪', category: '维修与质控' };
+      case 'factory_repair_workflow':
+        return { title: '报修与工单中心 · 返厂维修审批流', badge: '返厂维修申请 · 审批签字 · 议价与验收归档', category: '维修与质控' };
       case 'duty_roster':
-        return { title: '值班排班管理', badge: '团队与工程师个人排班视角 · 定期维保周期班次 · 派工单智能联动', category: '运维与质控' };
+        return { title: '值班排班管理', badge: '团队与工程师个人排班视角 · 定期维保周期班次 · 派工单智能联动', category: '维修与质控' };
       case 'maintenance':
-        return { title: '预防性维护(PM)与法定计量强检', badge: '计量强检检定排程 / PM计划与超期防范', category: '运维与质控' };
+        return { title: '预防性维护(PM)与法定计量强检', badge: '计量强检检定排程 / PM计划与超期防范', category: '维修与质控' };
       case 'non_medical_ledger':
-        return { title: '非医设备台账', badge: '无医疗器械注册证资产隔离管理 · 医用气水 / 冷链辅助 / 卫消证字感控', category: '专项与非医' };
+        return { title: '非医与终端台账 · 非医设备', badge: '无医疗器械注册证资产隔离管理 · 医用气水 / 冷链辅助 / 卫消证字感控', category: '资产与采购' };
       case 'terminal_management':
-        return { title: '电脑终端管理', badge: '全院台式计算机 / 手持终端(PDA) / 工作站 / 服务器 · 直连草料「电脑及终端」目录', category: '专项与非医' };
+        return { title: '非医与终端台账 · 电脑与PDA终端', badge: '全院台式计算机 / 手持终端(PDA) / 工作站 / 服务器 · 直连草料「电脑及终端」目录', category: '资产与采购' };
       case 'laminar_health':
-        return { title: '层流净化管理', badge: '洁净手术间台账 · 初/中/高效滤网更换存证 · 压差与沉降菌年度检测', category: '专项与非医' };
+        return { title: '特种与专项监管 · 手术室层流净化', badge: '洁净手术间台账 · 初/中/高效滤网更换存证 · 压差与沉降菌年度检测', category: '维修与质控' };
       case 'special_equipment':
-        return { title: '特种设备监管', badge: '灭菌器双轨联动 · 液氧储罐/电梯/压力管道 · 安全阀与作业人员持证', category: '专项与非医' };
+        return { title: '特种与专项监管 · 特种设备定检', badge: '灭菌器双轨联动 · 液氧储罐/电梯/压力管道 · 安全阀与作业人员持证', category: '维修与质控' };
       case 'hyperbaric_chamber':
-        return { title: '医用氧舱维护', badge: '压缩空气水分/油气拍照实测与原始单据留存 · 自查报告巡检 · 特检院年检必备资料库', category: '专项与非医' };
+        return { title: '特种与专项监管 · 医用氧舱维护', badge: '压缩空气水分/油气拍照实测与原始单据留存 · 自查报告巡检 · 特检院年检必备资料库', category: '维修与质控' };
       case 'radiation_safety':
-        return { title: '射线装置与辐射场所监管', badge: 'II/III类射线装置双轨联动 · 机房屏蔽防护 · 辐射与放射双证 · 个人剂量', category: '专项与非医' };
+        return { title: '特种与专项监管 · 射线场所防护', badge: 'II/III类射线装置双轨联动 · 机房屏蔽防护 · 辐射与放射双证 · 个人剂量', category: '维修与质控' };
       case 'adverse_events':
-        return { title: '医疗器械不良事件警戒直报 (MDR)', badge: '不良事件(MDR)初报直报 / 国家直报协同', category: '运维调度与质控' };
+        return { title: '医疗器械不良事件警戒直报 (MDR)', badge: '不良事件(MDR)初报直报 / 国家直报协同', category: '维修与质控' };
       case 'approvals':
-        return { title: '医学装备业务审批与技术论证', badge: '采购立项论证 / 跨科调拨 / 超期准用 / 报废技术鉴定', category: '业务流转与协同' };
+        return { title: '医学装备业务审批与技术论证', badge: '采购立项论证 / 跨科调拨 / 超期准用 / 报废技术鉴定', category: '巡检与协同' };
       case 'tracking':
-        return { title: '设备全生命周期变动履历', badge: '状态全流程审计 / 动态轨迹溯源', category: '业务流转与协同' };
+        return { title: '设备全生命周期变动履历', badge: '状态全流程审计 / 动态轨迹溯源', category: '资产与采购' };
       case 'partners':
-        return { title: '往来协同服务单位档案', badge: '生产原厂 / 第三方维保供应商 / 法定计量机构', category: '业务流转与协同' };
+        return { title: '往来合作单位档案', badge: '生产原厂 / 第三方维保供应商 / 法定计量机构', category: '巡检与协同' };
       case 'master_data':
-        return { title: '医学工程系统基础主数据', badge: '院区楼宇 / 科室组织架构 / 强检目录 / 医工人才矩阵', category: '系统主数据管理' };
+        return { title: '系统基础主数据', badge: '院区楼宇 / 科室组织架构 / 强检目录 / 医工人才矩阵', category: '系统与集成' };
       case 'drg_cost_audit':
-        return { title: '医保DRG病组专耗钩稽核算', badge: '病组设备折旧摊销 · 耗材与检查收费联动核查', category: '决策与评审' };
+        return { title: '决策与评审中心 · 医保专耗 (DRG)', badge: '病组设备折旧摊销 · 耗材与检查收费联动核查', category: '决策与制度' };
       case 'accreditation_quality':
-        return { title: '三甲复审与公立医院国考质控', badge: '第四篇医疗装备指标动态自评 · 国考质控达标看板', category: '决策与评审' };
+        return { title: '决策与评审中心 · 三甲国考质控', badge: '第四篇医疗装备指标动态自评 · 国考质控达标看板', category: '决策与制度' };
       case 'analytics':
-        return { title: '设备运转效能与质控决策分析', badge: '运转负荷 / MTBF故障率 / 质控达标率大盘', category: '决策与评审' };
+        return { title: '决策与评审中心 · 运维效能分析', badge: '运转负荷 / MTBF故障率 / 质控达标率大盘', category: '决策与制度' };
       case 'roi':
-        return { title: '大型医用设备单机效益核算 (ROI)', badge: '单机收支模型 / 成本折旧摊销 / 投资回报分析', category: '决策与评审' };
+        return { title: '决策与评审中心 · 单机效益 (ROI)', badge: '单机收支模型 / 成本折旧摊销 / 投资回报分析', category: '决策与制度' };
       case 'smart_management':
-        return { title: '国家卫健委医院智慧管理分级评估与HIS/PACS互联专区', badge: '1-5级指标自评体系 · HIS计费与PACS影像实时对齐 · 漏费拦截', category: '决策与评审' };
+        return { title: '决策与评审中心 · 智慧管理评级', badge: '1-5级指标自评体系 · HIS计费与PACS影像实时对齐 · 漏费拦截', category: '决策与制度' };
       case 'digital_twin_sandbox':
-        return { title: '全院设备空间数字孪生模拟沙盘与应急调度中心', badge: '多建筑楼层空间热力 · 实时负荷感知 · 突发抢救应急动员演练', category: '资产与库房' };
+        return { title: '全院设备空间数字孪生沙盘', badge: '多建筑楼层空间热力 · 实时负荷感知 · 突发抢救应急动员演练', category: '决策与制度' };
       case 'user_manual':
-        return { title: '五莲县人民医院医学装备管理系统 · 官方使用手册', badge: '全流程业务SOP · 岗位角色指南 · 快捷键与实操问答', category: '档案与系统' };
+        return { title: '医学装备管理系统 · 使用手册', badge: '全流程业务SOP · 岗位角色指南 · 快捷键与实操问答', category: '系统与集成' };
       case 'regulatory_platforms':
-        return { title: '国家与省市监管平台档案库', badge: '生态环境部 · 市场监管总局 · 卫健委等官方系统账号密码 · 官方公文 · 登录经办流水', category: '档案与系统' };
+        return { title: '国家与省市监管平台档案库', badge: '生态环境部 · 市场监管总局 · 卫健委等官方系统档案 · 官方公文 · 经办流水', category: '决策与制度' };
       case 'regulations':
-        return { title: '医学工程管理规章制度中心', badge: '国家药监法规 · 院级制度 · PM强检规程 · 临床SOP与应急预案', category: '档案与系统' };
+        return { title: '医工规章制度中心', badge: '国家药监法规 · 院级制度 · PM强检规程 · 临床SOP与应急预案', category: '决策与制度' };
       case 'diagnostics':
-        return { title: '系统体检与自动化自检工作台', badge: '全流程业务闭环测试 · 跨表数据一致性审计 · 渲染压测基准', category: '档案与系统' };
+        return { title: '系统体检与自动化自检工作台', badge: '全流程业务闭环测试 · 跨表数据一致性审计 · 渲染压测基准', category: '系统与集成' };
       case 'project_concluding':
-        return { title: '日照市社会科学专项课题结项专区', badge: '万字实证研究报告 · 仿真结项鉴定书 · 核心论文知网核验', category: '档案与系统' };
+        return { title: '决策与评审中心 · 课题结项成果', badge: '万字实证研究报告 · 仿真结项鉴定书 · 核心论文核验', category: '决策与制度' };
       case 'system_ops':
-        return { title: '系统与运维综合管理中心', badge: 'AI 大模型配置 · 数据库安全备份 · 前端 UI 更新 · 草料二维码直通', category: '档案与系统' };
+        return { title: '系统运维中心', badge: 'AI 大模型配置 · 数据库安全备份 · 前端 UI 更新 · 系统体检', category: '系统与集成' };
       case 'ai_config':
-        return { title: 'AI 智能模型与算法引擎配置', badge: 'Google Gemini / 本地私有化模型 / 专科 Prompt / RAG 知识库', category: '档案与系统' };
+        return { title: 'AI 智能模型与算法引擎配置', badge: 'Google Gemini / 本地私有化模型 / 专科 Prompt / RAG 知识库', category: '系统与集成' };
       case 'database_backup':
-        return { title: '数据安全备份与数据库管理配置', badge: '多源数据库连接池 / 定时冷备份 / 全量快照一键灾难恢复', category: '档案与系统' };
+        return { title: '数据安全备份与数据库管理配置', badge: '多源数据库连接池 / 定时冷备份 / 全量快照一键灾难恢复', category: '系统与集成' };
       case 'system_update':
-        return { title: '系统更新与前端 UI 视觉设计配置', badge: '主题色板定制 / 院区品牌标识 / 热插拔特性开关 / 在线热更新', category: '档案与系统' };
+        return { title: '系统更新与前端 UI 视觉设计配置', badge: '主题色板定制 / 院区品牌标识 / 热插拔特性开关 / 在线热更新', category: '系统与集成' };
       case 'caoliao_integration':
-        return { title: '草料二维码官方数据库联动接口', badge: '阿里云 RDS · 1602个活码 · 现场扫码与医院工单实时联动', category: '档案与系统' };
+        return { title: '草料双向中枢', badge: 'OpenAPI V2 双向写回 · 活码映射 · 报修回调与队列监控', category: '系统与集成' };
       case 'caoliao_sync_settings':
-        return { title: '草料二维码同步设置', badge: 'OpenAPI 凭据 · API Key · 分类目录映射规则 · 双向闭环', category: '档案与系统' };
+        return { title: '草料双向中枢 · 同步配置', badge: 'OpenAPI 凭据 · 分类目录映射规则 · 双向闭环', category: '系统与集成' };
+      case 'caoliao_webhook_logs':
+        return { title: '草料双向中枢 · 报修回调日志', badge: '草料二维码API接口报修回调与关联审计日志', category: '系统与集成' };
       case 'personal_settings':
         return { title: '个人偏好设置', badge: '字体大小 · 交互音效 · 护眼底色与排版偏好', category: '系统设置' };
       default:
@@ -333,13 +354,44 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
+        {/* 实时报修提醒悬浮窗锚点（收起后始终常驻，点击可随时重新展开） */}
+        {hasActiveRepairAlert && onToggleRepairAlert && (
+          <button
+            type="button"
+            data-repair-alert-anchor="true"
+            onClick={onToggleRepairAlert}
+            aria-expanded={isRepairAlertOpen}
+            aria-label={isRepairAlertOpen ? '收起报修提醒' : '查看报修提醒'}
+            title={isRepairAlertOpen ? '点击收起报修提醒' : '点击重新展开报修提醒悬浮窗'}
+            className={`h-8.5 px-2.5 relative rounded-[8px] flex items-center gap-1.5 text-[0.8125rem] font-medium transition-all duration-200 cursor-pointer border whitespace-nowrap ${
+              isRepairAlertOpen
+                ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent-border)] text-[var(--app-accent)] font-semibold'
+                : highlightRepairAlertAnchor
+                  ? 'bg-[var(--app-accent-soft)] border-[var(--app-accent)] text-[var(--app-accent)] ring-2 ring-[var(--app-accent)]/30'
+                  : repairAlertUrgency === 'P1'
+                    ? 'bg-[var(--app-surface)] border-[#FF3B30]/35 text-[#D70015] dark:text-[#FF6961] hover:bg-[#FF3B30]/[0.07]'
+                    : 'bg-[var(--app-surface)] border-[var(--app-border)] text-[var(--app-text-secondary)] hover:bg-[var(--app-surface-hover)] hover:text-[var(--app-text)] hover:border-[var(--app-border-strong)]'
+            }`}
+          >
+            <Wrench className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+            <span className="hidden sm:inline">报修提醒</span>
+            {hasUnreadRepairAlert && !isRepairAlertOpen && (
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  repairAlertUrgency === 'P1' ? 'bg-[#FF3B30]' : 'bg-amber-500'
+                }`}
+              />
+            )}
+          </button>
+        )}
+
         {/* 移动协同待办与系统预警通知铃铛 */}
         {(onOpenMobileNotifications || onQuickApprovals) && (
           <button
             type="button"
             onClick={onOpenMobileNotifications || onQuickApprovals}
             className="w-8.5 h-8.5 relative rounded-[8px] flex items-center justify-center text-[var(--app-text-secondary)] hover:text-[var(--app-text)] hover:bg-[var(--app-surface-hover)] active:scale-95 transition-all duration-150 cursor-pointer border border-[var(--app-border)] bg-[var(--app-surface)]"
-            title={pendingAlertsCount > 0 ? `企业微信/钉钉/PDA即时协同通知 (${pendingAlertsCount}项)` : '全院移动协同通知中心'}
+            title={pendingAlertsCount > 0 ? `移动协同通知 (${pendingAlertsCount})` : '移动协同通知'}
             aria-label="待办与移动协同通知"
           >
             <Bell className="w-3.5 h-3.5" strokeWidth={1.85} />
@@ -350,16 +402,6 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
         )}
-
-        <div className="h-5 w-px bg-[var(--app-border)] hidden sm:block mx-0.5" />
-
-        {/* 4. 用户登录身份与多角色切换 */}
-        <UserNavMenu
-          currentUser={currentUser}
-          onLogout={onLogout}
-          onSwitchUser={onSwitchUser}
-          masterStaff={masterStaff}
-        />
       </div>
     </header>
   );

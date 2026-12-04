@@ -77,6 +77,10 @@ export interface ProcurementContractRecord {
   attachmentUrl?: string;
   attachmentMimeType?: string;
   remarks?: string;
+  intakedEquipmentIds?: string[];
+  intakedCount?: number;
+  intakedAt?: string;
+  intakedBy?: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;

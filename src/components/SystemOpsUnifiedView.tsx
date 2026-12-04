@@ -16,10 +16,12 @@ import {
   QrCode,
   KeyRound,
   Link2,
-  Monitor
+  Monitor,
+  Table2
 } from 'lucide-react';
 import { AiConfigView } from './AiConfigView';
 import { DatabaseBackupView } from './DatabaseBackupView';
+import { DatabaseArchitectureView } from './DatabaseArchitectureView';
 import { SystemUpdateConfigView } from './SystemUpdateConfigView';
 import { CaoliaoIntegrationView } from './CaoliaoIntegrationView';
 import { CaoliaoSyncSettingsView } from './CaoliaoSyncSettingsView';
@@ -29,7 +31,7 @@ import { WallboardConfigView } from './wallboard/WallboardConfigView';
 import { ActiveTab } from '../types';
 
 interface SystemOpsUnifiedViewProps {
-  initialSubTab?: 'ai_config' | 'database_backup' | 'system_update' | 'wallboard_config' | 'caoliao_hub' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'diagnostics';
+  initialSubTab?: 'ai_config' | 'database_backup' | 'database_architecture' | 'system_update' | 'wallboard_config' | 'caoliao_hub' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'diagnostics';
   onNavigateTab?: (tab: ActiveTab) => void;
   onOpenWallboard?: () => void;
   onViewEquipmentDetails?: (item: any, initialTab?: string) => void;
@@ -50,7 +52,7 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
   equipmentList = []
 }) => {
   // 顶层运维支柱 Tab
-  const [activeSubTab, setActiveSubTab] = useState<'diagnostics' | 'ai_config' | 'database_backup' | 'system_update' | 'wallboard_config' | 'caoliao_hub'>(() => {
+  const [activeSubTab, setActiveSubTab] = useState<'diagnostics' | 'ai_config' | 'database_backup' | 'database_architecture' | 'system_update' | 'wallboard_config' | 'caoliao_hub'>(() => {
     if (initialSubTab === 'caoliao_integration' || initialSubTab === 'caoliao_sync_settings' || initialSubTab === 'caoliao_hub' || initialSubTab === 'caoliao_webhook_logs') {
       return 'caoliao_hub';
     }
@@ -100,11 +102,19 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
     },
     {
       id: 'database_backup' as const,
-      name: '数据备份与数据库',
+      name: '数据备份与灾备',
       badge: '连接池 / 定时备份 / 灾备快照',
       icon: Database,
       desc: 'PostgreSQL / MySQL 集群连接、每日定时全量快照与一键灾难恢复',
       activeColor: 'border-blue-600 text-blue-700 bg-blue-50/50'
+    },
+    {
+      id: 'database_architecture' as const,
+      name: '数据库架构与接口字典',
+      badge: 'PG16 蓝图 · 定点金额 · SQL 实战',
+      icon: Table2,
+      desc: '全库 16 张核心关系表 ER 设计、定点金额规范、建库 DDL 拆解、构建后业务 SQL 与 HIS/财务接口字典导出',
+      activeColor: 'border-cyan-700 text-cyan-800 bg-cyan-50/50'
     },
     {
       id: 'system_update' as const,
@@ -216,6 +226,12 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
         {activeSubTab === 'database_backup' && (
           <div className="animate-in fade-in duration-150 w-full">
             <DatabaseBackupView />
+          </div>
+        )}
+
+        {activeSubTab === 'database_architecture' && (
+          <div className="animate-in fade-in duration-150 w-full">
+            <DatabaseArchitectureView />
           </div>
         )}
 

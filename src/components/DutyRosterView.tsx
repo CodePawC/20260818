@@ -44,6 +44,7 @@ import {
   linkWorkOrderToShift,
   buildPmWorkOrderFromShift,
   DUTY_ROSTER_UPDATED_EVENT,
+  hydrateDutyRosterFromServer,
   evaluateSingleDatePmConflict,
   evaluateCyclicRulePmConflicts,
   type PmConflictCheckReport
@@ -181,7 +182,11 @@ export const DutyRosterView: React.FC<DutyRosterViewProps> = ({
     setExportModalState({ open: true, mode });
   };
 
-  // 监听工单与排班变更事件，保持跨页面实时同步
+  // 监听工单与排班变更事件，并在挂载时从服务端同步最新排班数据
+  useEffect(() => {
+    void hydrateDutyRosterFromServer();
+  }, []);
+
   useEffect(() => {
     const syncWorkOrders = () => setWorkOrders(loadStoredWorkOrders());
     const syncRoster = () => {

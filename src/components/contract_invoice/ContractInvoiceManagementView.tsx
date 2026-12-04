@@ -13,7 +13,7 @@ import {
   X,
   Clock
 } from 'lucide-react';
-import { AuthUser } from '../../types';
+import { AuthUser, MedicalEquipment } from '../../types';
 import {
   ContractWithStats,
   ProcurementInvoiceRecord,
@@ -24,6 +24,7 @@ import {
   CONTRACT_TYPE_LABELS
 } from '../../utils/contractInvoiceEngine';
 import {
+  canAddEquipment,
   canViewProjectLedger,
   canOperateProjectLedger,
   canManageMasterData,
@@ -58,6 +59,8 @@ interface ContractInvoiceManagementViewProps {
   onClearFocusedProject?: () => void;
   onNavigateToProjectLedger: (projectId?: string) => void;
   onNavigateToApprovals?: () => void;
+  onEquipmentIntaked?: (items: MedicalEquipment[]) => void;
+  onJumpToEquipmentLedger?: (keyword: string) => void;
   showToast?: (message: string, type?: 'success' | 'info' | 'warning') => void;
 }
 
@@ -67,6 +70,8 @@ export const ContractInvoiceManagementView: React.FC<ContractInvoiceManagementVi
   onClearFocusedProject,
   onNavigateToProjectLedger,
   onNavigateToApprovals,
+  onEquipmentIntaked,
+  onJumpToEquipmentLedger,
   showToast
 }) => {
   const deptRestricted = isDepartmentRestricted(currentUser);
@@ -1142,6 +1147,9 @@ export const ContractInvoiceManagementView: React.FC<ContractInvoiceManagementVi
         onJumpToProjectLedger={pid => onNavigateToProjectLedger(pid)}
         onRefresh={fetchOverview}
         showToast={showToast}
+        canIntakeEquipment={canAddEquipment(currentUser)}
+        onEquipmentIntaked={onEquipmentIntaked}
+        onJumpToEquipmentLedger={onJumpToEquipmentLedger}
       />
     </div>
   );

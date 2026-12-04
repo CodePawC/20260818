@@ -37,6 +37,7 @@ import { Sidebar, ActiveTab } from './components/Sidebar';
 import { Header } from './components/Header';
 import { DashboardView } from './components/DashboardView';
 import { LoginPage } from './components/LoginPage';
+import { SessionIdleGuard } from './components/SessionIdleGuard';
 import { PersonalSettingsView } from './components/PersonalSettingsView';
 import type { RepairAlertData } from './components/RepairAlertPopupModal';
 import type { RepairReportDetailData } from './components/RepairReportDetailModal';
@@ -78,6 +79,11 @@ import {
   showDesktopDispatchNotification
 } from './utils/noticeUtils';
 import { EngineerDispatchAlertModal } from './components/EngineerDispatchAlertModal';
+import { UnifiedHubBar } from './components/UnifiedHubBar';
+import { hydrateDutyRosterFromServer } from './utils/dutyRosterStore';
+import { hydrateSparePartsFromServer } from './utils/sparePartsData';
+import { hydrateScrapOrdersFromServer } from './utils/scrapEquipmentData';
+import { hydrateMonthlyFrameworkBatchesFromServer } from './utils/monthlyFrameworkData';
 
 function lazyNamed<T extends React.ComponentType<any>>(
   loader: () => Promise<Record<string, any>>,
@@ -177,6 +183,8 @@ const UserManualView = lazyNamed(() => import('./components/UserManualView'), 'U
 const RegulatoryPlatformsView = lazyNamed(() => import('./components/regulatory/RegulatoryPlatformsView'), 'RegulatoryPlatformsView');
 const HospitalProjectLedgerView = lazyNamed(() => import('./components/ledger/HospitalProjectLedgerView'), 'HospitalProjectLedgerView');
 const ContractInvoiceManagementView = lazyNamed(() => import('./components/contract_invoice/ContractInvoiceManagementView'), 'ContractInvoiceManagementView');
+const BudgetAndLoopCenterView = lazyNamed(() => import('./components/lifecycle/BudgetAndLoopCenterView'), 'BudgetAndLoopCenterView');
+const UsageAndTrainingCenterView = lazyNamed(() => import('./components/lifecycle/UsageAndTrainingCenterView'), 'UsageAndTrainingCenterView');
 const MobileCollaborationView = lazyNamed(() => import('./components/mobile_collaboration/MobileCollaborationView'), 'MobileCollaborationView');
 const MobileNotificationCenterDrawer = lazyNamed(() => import('./components/mobile_collaboration/MobileNotificationCenterDrawer'), 'MobileNotificationCenterDrawer');
 const RepairAlertPopupModal = lazyNamed(() => import('./components/RepairAlertPopupModal'), 'RepairAlertPopupModal');
@@ -218,6 +226,7 @@ import {
   getUserDepartment,
   SUPER_ADMIN_USER
 } from './utils/authUtils';
+import { setAuthSessionToken, clearAuthFetchSession } from './utils/authFetch';
 import { resolveRoleArchetype } from './utils/rbacPolicy';
 import { 
   loadMasterData, 
@@ -234,14 +243,11 @@ import { batchAssignPureNumericInternalNos } from './utils/internalNoGenerator';
 import { Lock, ShieldAlert, ArrowRight, RefreshCw, LayoutDashboard } from 'lucide-react';
 
 export default function App() {
-  const [currentVendor, setCurrentVendor] = useState<VendorUserAccount | null>(() => {
-    try {
-      const saved = sessionStorage.getItem("active_vendor_account");
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [currentVendor, setCurrentVendor] = useState<VendorUserAccount | null>(null);
+  const [isBootstrappingAuth, setIsBootstrappingAuth] = useState<boolean>(true);
+  const [authSessionNotice, setAuthSessionNotice] = useState<string>('');
+  const [isUsingDefaultPassword, setIsUsingDefaultPassword] = useState<boolean>(false);
+  const [defaultPwdBannerDismissed, setDefaultPwdBannerDismissed] = useState<boolean>(false);
 
   const [vendorCollabOrders, setVendorCollabOrders] = useState<VendorCollaborationOrder[]>(() => {
     return getVendorCollaborationOrders();
@@ -342,18 +348,115 @@ export default function App() {
   };
 
   const handleLoginAsVendor = (vendor: VendorUserAccount) => {
+    setAuthSessionNotice('');
     setCurrentVendor(vendor);
-    sessionStorage.setItem("active_vendor_account", JSON.stringify(vendor));
   };
 
   const handleLogoutVendor = () => {
+    // 若是医院管理员在院内管理端预览服务商门户，退出预览时保留医院管理员会话；
+    // 若是外部服务商直接登录，则吊销服务端会话并返回登录页。
+    if (!currentUser) {
+      fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      clearAuthFetchSession();
+    }
     setCurrentVendor(null);
-    sessionStorage.removeItem("active_vendor_account");
+    try {
+      sessionStorage.removeItem('active_vendor_account');
+    } catch {}
   };
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
     return loadSavedUser();
   });
+
+  // 启动时向服务端校验 HttpOnly 签名会话（无 localStorage 令牌暴露）并自动恢复身份
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/me')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!active) return;
+        if (payload?.success && payload.authenticated && payload.token) {
+          setAuthSessionToken(payload.token);
+          setIsUsingDefaultPassword(Boolean(payload.security?.isDefaultPassword));
+          if (payload.portalType === 'vendor' && payload.vendor) {
+            setCurrentVendor(payload.vendor as VendorUserAccount);
+          } else if (payload.isAdmin) {
+            const adminUser: AuthUser = {
+              ...SUPER_ADMIN_USER,
+              loginAt: payload.security?.lastLoginAt
+                ? new Date(payload.security.lastLoginAt).toLocaleString('zh-CN', { hour12: false })
+                : SUPER_ADMIN_USER.loginAt
+            };
+            saveUserToStorage(adminUser);
+            setCurrentUser(adminUser);
+            try {
+              sessionStorage.setItem('medtech_admin_audit_origin', '1');
+            } catch {}
+          } else if (payload.staff) {
+            const staffUser = createAuthUserFromStaff(payload.staff as StaffPersonMaster);
+            saveUserToStorage(staffUser);
+            setCurrentUser(staffUser);
+            try {
+              if (payload.auditFromAdmin) {
+                sessionStorage.setItem('medtech_admin_audit_origin', '1');
+              } else {
+                sessionStorage.removeItem('medtech_admin_audit_origin');
+              }
+            } catch {}
+          } else if (payload.user) {
+            const restoredUser: AuthUser = createAuthUserFromStaff({
+              id: payload.user.id || payload.user.employeeNo,
+              employeeNo: payload.user.employeeNo,
+              name: payload.user.name,
+              role: payload.user.role,
+              departmentId: '101',
+              departmentName: payload.user.departmentName || '全院',
+              organization: payload.user.organization || '五莲县人民医院',
+              stakeholderCategory: payload.user.stakeholderCategory,
+              phone: '7991000',
+              isPrimaryContact: false,
+              status: 'active'
+            });
+            saveUserToStorage(restoredUser);
+            setCurrentUser(restoredUser);
+            try {
+              if (payload.auditFromAdmin) {
+                sessionStorage.setItem('medtech_admin_audit_origin', '1');
+              } else {
+                sessionStorage.removeItem('medtech_admin_audit_origin');
+              }
+            } catch {}
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsBootstrappingAuth(false);
+      });
+
+    const handleAuthExpired = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      clearAuthFetchSession();
+      setCurrentUser(null);
+      setCurrentVendor(null);
+      setIsUsingDefaultPassword(false);
+      setAuthSessionNotice(detail?.message || '当前登录会话已失效，请重新登录');
+    };
+
+    const handlePasswordUpdated = () => {
+      setIsUsingDefaultPassword(false);
+      setDefaultPwdBannerDismissed(true);
+    };
+
+    window.addEventListener('medtech:auth-expired', handleAuthExpired as EventListener);
+    window.addEventListener('medtech:password-updated', handlePasswordUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('medtech:auth-expired', handleAuthExpired as EventListener);
+      window.removeEventListener('medtech:password-updated', handlePasswordUpdated);
+    };
+  }, []);
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [equipmentList, setEquipmentList] = useState<MedicalEquipment[]>(() => {
     // 确保医疗设备应急库与手术室层流净化机组(非医特殊设备)全部加载到全院台账中
@@ -520,8 +623,27 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(app)
         })
-          .then(() => {
+          .then(res => res.json())
+          .then(json => {
             window.dispatchEvent(new CustomEvent('medtech:project-ledger-updated'));
+            if (json?.success && json?.data) {
+              setApprovalApplications(curr =>
+                curr.map(item => (item.id === json.data.id ? { ...item, ...json.data } : item))
+              );
+            }
+            if (json?.createdProject?.id) {
+              showToast(
+                `申购论证终审通过，已自动立项生成设备项目台账【${json.createdProject.id}】`,
+                'success'
+              );
+            }
+            if (json?.createdScrapOrder?.applicationNo) {
+              void hydrateScrapOrdersFromServer();
+              showToast(
+                `报废审批已同步生成统一报废处置工单【${json.createdScrapOrder.applicationNo}】`,
+                'success'
+              );
+            }
           })
           .catch(() => {});
       }
@@ -578,13 +700,29 @@ export default function App() {
         handleStartProjectApproval(detail.project);
       }
     };
+    const onEquipmentUpdatedEvent = (e: Event) => {
+      const updated = (e as CustomEvent<{ equipment?: MedicalEquipment }>)?.detail?.equipment;
+      if (!updated?.id) return;
+      setEquipmentList(prev => prev.map(item => (item.id === updated.id ? { ...item, ...updated } : item)));
+      setDetailDevice(prev => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+    };
+    const onNavigateTabEvent = (e: Event) => {
+      const tab = (e as CustomEvent<{ tab?: ActiveTab }>)?.detail?.tab;
+      if (tab) {
+        setActiveTab(tab);
+      }
+    };
     window.addEventListener('medtech:focus-project-ledger', onFocusLedger as EventListener);
     window.addEventListener('medtech:focus-contract-invoice', onFocusContractInvoice as EventListener);
     window.addEventListener('medtech:start-project-approval', onStartApproval as EventListener);
+    window.addEventListener('medtech:equipment-updated', onEquipmentUpdatedEvent as EventListener);
+    window.addEventListener('medtech:navigate-tab', onNavigateTabEvent as EventListener);
     return () => {
       window.removeEventListener('medtech:focus-project-ledger', onFocusLedger as EventListener);
       window.removeEventListener('medtech:focus-contract-invoice', onFocusContractInvoice as EventListener);
       window.removeEventListener('medtech:start-project-approval', onStartApproval as EventListener);
+      window.removeEventListener('medtech:equipment-updated', onEquipmentUpdatedEvent as EventListener);
+      window.removeEventListener('medtech:navigate-tab', onNavigateTabEvent as EventListener);
     };
   }, []);
 
@@ -631,8 +769,12 @@ export default function App() {
   // 全局移动即时协同与推送抽屉状态
   const [isMobileNotificationDrawerOpen, setIsMobileNotificationDrawerOpen] = useState(false);
 
-  // 全局草料报修弹窗警报状态 (保证在任何视图下都能实时弹出消息)
+  // 全局草料报修弹窗警报状态（保留最近报修信息，收起后可随时从右上角顶栏「报修提醒」重新展开）
   const [globalRepairAlert, setGlobalRepairAlert] = useState<RepairAlertData | null>(null);
+  const [isRepairAlertOpen, setIsRepairAlertOpen] = useState<boolean>(false);
+  const [hasUnreadRepairAlert, setHasUnreadRepairAlert] = useState<boolean>(false);
+  const [highlightRepairAlertAnchor, setHighlightRepairAlertAnchor] = useState<boolean>(false);
+  const repairAlertHighlightTimerRef = React.useRef<number | null>(null);
   const [selectedGlobalRepairDetail, setSelectedGlobalRepairDetail] = useState<RepairReportDetailData | null>(null);
 
   // 全局直通现场智能派工指派弹窗 (在任意页面点击立即派工即可直接指派，无需跳转)
@@ -1043,6 +1185,33 @@ export default function App() {
     }
   };
 
+  const handleCollapseRepairAlert = React.useCallback(async () => {
+    setIsRepairAlertOpen(false);
+    setHasUnreadRepairAlert(false);
+    setGlobalRepairAlert(prev => (prev ? { ...prev, isRead: true } : prev));
+    setHighlightRepairAlertAnchor(true);
+    if (repairAlertHighlightTimerRef.current) {
+      window.clearTimeout(repairAlertHighlightTimerRef.current);
+    }
+    repairAlertHighlightTimerRef.current = window.setTimeout(() => {
+      setHighlightRepairAlertAnchor(false);
+    }, 2200);
+    window.dispatchEvent(new CustomEvent('caoliao_alert_dismissed'));
+    try {
+      await fetch('/api/caoliao/dismiss-alert', { method: 'POST' });
+    } catch {}
+  }, []);
+
+  const handleToggleRepairAlert = React.useCallback(() => {
+    if (isRepairAlertOpen) {
+      void handleCollapseRepairAlert();
+      return;
+    }
+    setHighlightRepairAlertAnchor(false);
+    setHasUnreadRepairAlert(false);
+    setIsRepairAlertOpen(true);
+  }, [isRepairAlertOpen, handleCollapseRepairAlert]);
+
   useEffect(() => {
     let isMounted = true;
     let lastAlertId = '';
@@ -1051,15 +1220,22 @@ export default function App() {
       try {
         const res = await fetch('/api/caoliao/latest-alert');
         const json = await res.json();
-        if (isMounted && json.success && json.hasNewAlert && json.alert) {
-          setGlobalRepairAlert(json.alert);
-          if (json.alert.id !== lastAlertId) {
-            lastAlertId = json.alert.id;
-            window.dispatchEvent(new CustomEvent('work_orders_updated'));
-            window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
-            const recTag = json.alert.rawRecordNo ? ` [${json.alert.rawRecordNo}]` : '';
-            showToast(`收到草料扫码报修${recTag}：${json.alert.department} · ${json.alert.equipmentName}`, 'info');
+        if (!isMounted || !json.success || !json.alert) return;
+
+        // 即使已被用户收起（hasNewAlert=false），也保留最近一条报修记录供顶栏「报修提醒」随时回看
+        setGlobalRepairAlert(prev => {
+          if (prev && prev.id === json.alert.id) {
+            return { ...json.alert, isRead: prev.isRead || json.alert.isRead };
           }
+          return json.alert;
+        });
+
+        if (json.hasNewAlert && json.alert.id !== lastAlertId) {
+          lastAlertId = json.alert.id;
+          setIsRepairAlertOpen(true);
+          setHasUnreadRepairAlert(true);
+          window.dispatchEvent(new CustomEvent('work_orders_updated'));
+          window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
         }
       } catch (e) {}
     };
@@ -1068,26 +1244,46 @@ export default function App() {
     const t = setInterval(checkAlert, 4000);
 
     const handleAlert = (e: any) => {
-      if (e.detail?.alert) {
-        setGlobalRepairAlert(e.detail.alert);
-        if (e.detail.alert.id !== lastAlertId) {
-          lastAlertId = e.detail.alert.id;
+      const incomingAlert: RepairAlertData | null = e.detail?.alert
+        ? e.detail.alert
+        : e.detail?.workOrderId
+          ? {
+              id: `ALERT-${Date.now()}`,
+              timestamp: '刚刚',
+              workOrderId: e.detail.workOrderId,
+              equipmentId: e.detail.matchedEquipmentId || '',
+              equipmentName: e.detail.equipmentName || '报修设备',
+              department: e.detail.department || '临床科室',
+              reporterName: e.detail.reporterName || '临床医护',
+              reporterPhone: e.detail.reporterPhone || '',
+              faultDescription: e.detail.faultDescription || '现场扫码报修：设备运行异常，需医工人员及时核查处置',
+              urgency: e.detail.urgency || 'P1',
+              source: '草料二维码现场扫码',
+              isRead: false
+            }
+          : null;
+
+      if (incomingAlert) {
+        setGlobalRepairAlert(incomingAlert);
+        setIsRepairAlertOpen(true);
+        setHasUnreadRepairAlert(true);
+        if (incomingAlert.id !== lastAlertId) {
+          lastAlertId = incomingAlert.id;
         }
       }
       window.dispatchEvent(new CustomEvent('work_orders_updated'));
       window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
     };
-    const handleAlertDismissed = () => {
-      setGlobalRepairAlert(null);
-    };
+
     window.addEventListener('caoliao_repair_received', handleAlert);
-    window.addEventListener('caoliao_alert_dismissed', handleAlertDismissed);
 
     return () => {
       isMounted = false;
       clearInterval(t);
+      if (repairAlertHighlightTimerRef.current) {
+        window.clearTimeout(repairAlertHighlightTimerRef.current);
+      }
       window.removeEventListener('caoliao_repair_received', handleAlert);
-      window.removeEventListener('caoliao_alert_dismissed', handleAlertDismissed);
     };
   }, []);
 
@@ -1119,7 +1315,78 @@ export default function App() {
       .catch(err => {
         console.warn('Could not fetch staff from server', err);
       });
+
+    // 从后端API拉取往来合作单位档案
+    fetch('/api/partners')
+      .then(res => res.json())
+      .then(json => {
+        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+          setPartners(json.data);
+        }
+      })
+      .catch(err => {
+        console.warn('Could not fetch partners from server', err);
+      });
+
+    // 从后端API拉取院区/楼宇/房间/科室空间主数据
+    fetch('/api/master-data')
+      .then(res => res.json())
+      .then(json => {
+        if (json.success && json.data) {
+          const { campuses: c, buildings: b, rooms: r, departments: d } = json.data;
+          if (Array.isArray(c) && c.length > 0) setCampuses(c);
+          if (Array.isArray(b) && b.length > 0) setBuildings(b);
+          if (Array.isArray(r) && r.length > 0) setRooms(r);
+          if (Array.isArray(d) && d.length > 0) setDepartments(d);
+        }
+      })
+      .catch(err => {
+        console.warn('Could not fetch master data from server', err);
+      });
+
+    // 从后端预热值班排班矩阵、备品备件库存、报废处置单与月度框架结算批次，确保多终端数据实时一致
+    void hydrateDutyRosterFromServer();
+    void hydrateSparePartsFromServer();
+    void hydrateScrapOrdersFromServer();
+    void hydrateMonthlyFrameworkBatchesFromServer();
   }, []);
+
+  const syncMasterDataToServer = async (patch: {
+    campuses?: CampusMaster[];
+    buildings?: BuildingMaster[];
+    rooms?: LocationRoomMaster[];
+    departments?: DepartmentMaster[];
+  }) => {
+    try {
+      await fetch('/api/master-data', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+    } catch (err) {
+      console.error('Failed to sync master data to backend', err);
+    }
+  };
+
+  const handleUpdateCampuses = (next: CampusMaster[]) => {
+    setCampuses(next);
+    void syncMasterDataToServer({ campuses: next });
+  };
+
+  const handleUpdateBuildings = (next: BuildingMaster[]) => {
+    setBuildings(next);
+    void syncMasterDataToServer({ buildings: next });
+  };
+
+  const handleUpdateRooms = (next: LocationRoomMaster[]) => {
+    setRooms(next);
+    void syncMasterDataToServer({ rooms: next });
+  };
+
+  const handleUpdateDepartments = (next: DepartmentMaster[]) => {
+    setDepartments(next);
+    void syncMasterDataToServer({ departments: next });
+  };
 
   const handleUpdateStaff = async (newStaff: StaffPersonMaster[]) => {
     setStaff(newStaff);
@@ -1162,6 +1429,17 @@ export default function App() {
     setDepartments(DEFAULT_DEPARTMENTS);
     setStaff(DEFAULT_STAFF);
     saveMasterData(DEFAULT_CAMPUSES, DEFAULT_BUILDINGS, DEFAULT_ROOMS, DEFAULT_DEPARTMENTS, DEFAULT_STAFF);
+    void syncMasterDataToServer({
+      campuses: DEFAULT_CAMPUSES,
+      buildings: DEFAULT_BUILDINGS,
+      rooms: DEFAULT_ROOMS,
+      departments: DEFAULT_DEPARTMENTS
+    });
+    void fetch('/api/staff', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(DEFAULT_STAFF)
+    }).catch(() => {});
   };
 
   const [selectedPartnerDetail, setSelectedPartnerDetail] = useState<PartnerOrganization | null>(null);
@@ -1990,6 +2268,7 @@ export default function App() {
         item.model.toLowerCase().includes(kw) ||
         (item.internalNo && item.internalNo.toLowerCase().includes(kw)) ||
         (item.assetNo && item.assetNo.toLowerCase().includes(kw)) ||
+        (item.contractNo && item.contractNo.toLowerCase().includes(kw)) ||
         (item.assetOwnership && item.assetOwnership.toLowerCase().includes(kw)) ||
         (item.codeId && item.codeId.toLowerCase().includes(kw)) ||
         (item.usageLocation && item.usageLocation.toLowerCase().includes(kw)) ||
@@ -2493,6 +2772,11 @@ export default function App() {
       }
       return [partner, ...prev];
     });
+    fetch('/api/partners', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(partner)
+    }).catch(err => console.error('Failed to save partner to backend', err));
     setIsAddPartnerModalOpen(false);
     setEditingPartner(null);
   };
@@ -2500,6 +2784,9 @@ export default function App() {
   const handleDeletePartner = (partnerId: string) => {
     if (window.confirm('确定要删除该往来单位档案吗？')) {
       setPartners(prev => prev.filter(p => p.id !== partnerId));
+      fetch(`/api/partners/${encodeURIComponent(partnerId)}`, {
+        method: 'DELETE'
+      }).catch(err => console.error('Failed to delete partner on backend', err));
       if (selectedPartnerDetail?.id === partnerId) {
         setSelectedPartnerDetail(null);
       }
@@ -2598,9 +2885,19 @@ export default function App() {
   };
 
   // 认证与切换登录人员处理
-  const handleLogin = (user: AuthUser) => {
+  const handleLogin = (user: AuthUser, rememberMe: boolean = true) => {
+    setAuthSessionNotice('');
+    setDefaultPwdBannerDismissed(false);
     setCurrentUser(user);
-    saveUserToStorage(user);
+    saveUserToStorage(user, rememberMe);
+    fetch('/api/auth/session-info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload) => {
+        if (payload?.success && payload.data) {
+          setIsUsingDefaultPassword(Boolean(payload.data.isDefaultPassword));
+        }
+      })
+      .catch(() => {});
     const dept = getUserDepartment(user);
     if (isDepartmentRestricted(user) && dept) {
       setFilterState(prev => ({ ...prev, department: dept }));
@@ -2613,13 +2910,19 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    clearAuthFetchSession();
     setCurrentUser(null);
     saveUserToStorage(null);
+    setAuthSessionNotice('');
+    try {
+      sessionStorage.removeItem('medtech_admin_audit_origin');
+    } catch {}
   };
 
   const handleSwitchUser = (newUser: AuthUser) => {
     setCurrentUser(newUser);
-    saveUserToStorage(newUser);
+    saveUserToStorage(newUser, true);
     const dept = getUserDepartment(newUser);
     if (isDepartmentRestricted(newUser) && dept) {
       setFilterState(prev => ({ ...prev, department: dept }));
@@ -2654,7 +2957,8 @@ export default function App() {
           orders={vendorCollabOrders}
           onUpdateOrder={handleUpdateVendorOrder}
           onLogout={handleLogoutVendor}
-          onSwitchVendor={handleLoginAsVendor}
+          isHospitalPreview={Boolean(currentUser?.isAdmin)}
+          onSwitchVendor={currentUser?.isAdmin ? handleLoginAsVendor : undefined}
         />
       </Suspense>
     );
@@ -2682,12 +2986,22 @@ export default function App() {
     );
   }
 
+  if (isBootstrappingAuth) {
+    return (
+      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#F5F5F7] text-[#6E6E73] gap-3">
+        <RefreshCw className="w-5 h-5 animate-spin text-[#0071E3]" />
+        <span className="text-[0.8125rem]">正在校验安全会话…</span>
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
       <LoginPage
         onLogin={handleLogin}
         onLoginAsVendor={handleLoginAsVendor}
         masterStaff={staff}
+        sessionNotice={authSessionNotice}
       />
     );
   }
@@ -2705,6 +3019,13 @@ export default function App() {
         departmentCount={departments.length}
         pendingApprovalCount={pendingApprovalCount}
         currentUser={currentUser}
+        onLogout={handleLogout}
+        onSwitchUser={handleSwitchUser}
+        masterStaff={staff}
+        onOpenPersonalSettings={() => {
+          setIsClinicalQuickMode(false);
+          setActiveTab('personal_settings');
+        }}
         onGoHome={() => {
           setIsClinicalQuickMode(false);
           setActiveTab('dashboard');
@@ -2768,7 +3089,44 @@ export default function App() {
                 }
               : undefined
           }
+          hasActiveRepairAlert={Boolean(globalRepairAlert)}
+          isRepairAlertOpen={isRepairAlertOpen}
+          hasUnreadRepairAlert={hasUnreadRepairAlert}
+          repairAlertUrgency={globalRepairAlert?.urgency || 'P2'}
+          highlightRepairAlertAnchor={highlightRepairAlertAnchor}
+          onToggleRepairAlert={handleToggleRepairAlert}
         />
+
+        {/* 首次登录默认密码安全提醒横条（简洁可关闭，一键直达修改密码弹窗） */}
+        {isUsingDefaultPassword && !defaultPwdBannerDismissed && (
+          <div className="px-4 py-2 bg-[#FFFBEB] dark:bg-[#F59E0B]/10 border-b border-[#F59E0B]/25 flex items-center justify-between gap-3 text-[0.75rem] text-[#92400E] dark:text-[#FBBF24] shrink-0 print:hidden">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                当前账号仍在使用初始默认密码，为保障院内医疗设备资产与审计数据安全，建议尽快修改登录密码。
+              </span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('medtech:open-change-password'))}
+                className="font-semibold text-[#0071E3] dark:text-[#60A5FA] hover:underline cursor-pointer"
+              >
+                立即修改密码
+              </button>
+              <button
+                type="button"
+                onClick={() => setDefaultPwdBannerDismissed(true)}
+                className="text-[#92400E]/70 dark:text-[#FBBF24]/70 hover:text-[#92400E] dark:hover:text-[#FBBF24] cursor-pointer"
+              >
+                暂不提醒
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 医院工作站无操作自动锁屏与离岗手动锁屏守卫 */}
+        <SessionIdleGuard currentUser={currentUser} onLogout={handleLogout} />
 
         {/* Main Workspace Body */}
         <main className={`app-main-viewport flex-1 w-full min-w-0 min-h-0 flex flex-col overflow-x-hidden transition-colors duration-200 ${
@@ -2832,6 +3190,72 @@ export default function App() {
             </div>
           ) : (
             <>
+              {/* 统一业务枢纽二级导航栏：收敛重复入口，保留100%原有业务深度 */}
+              {(activeTab === 'repairs' || activeTab === 'dispatch' || activeTab === 'repair_closed_loop' || activeTab === 'factory_repair_workflow') && (
+                <UnifiedHubBar
+                  hubTitle={isHeadNurse(currentUser) || isDepartmentRestricted(currentUser) ? '科室报修与验收中心' : '报修与工单中心'}
+                  hubSubtitle="临床接报 · 智能派工 · 现场核验与返厂闭环唯一主线"
+                  activeTab={activeTab}
+                  onSelectTab={setActiveTab}
+                  tabs={[
+                    { key: 'repairs', label: '报修总览与验收', count: stats.faultCount, countTone: 'danger' },
+                    { key: 'dispatch', label: '智能派工调度' },
+                    { key: 'repair_closed_loop', label: '现场核验与返厂闭环' },
+                    { key: 'factory_repair_workflow', label: '返厂维修审批流' }
+                  ].filter(t => canAccessTab(currentUser, t.key as ActiveTab)) as any}
+                  actionLink={
+                    canAccessTab(currentUser, 'vendor_collaboration')
+                      ? { label: '前往外协维修协同', onClick: () => setActiveTab('vendor_collaboration') }
+                      : undefined
+                  }
+                />
+              )}
+
+              {(activeTab === 'non_medical_ledger' || activeTab === 'terminal_management') && (
+                <UnifiedHubBar
+                  hubTitle="非医与终端台账"
+                  hubSubtitle="无注册证非医资产与全院电脑/PDA终端统一管理"
+                  activeTab={activeTab}
+                  onSelectTab={setActiveTab}
+                  tabs={[
+                    { key: 'non_medical_ledger', label: '非医设备隔离台账' },
+                    { key: 'terminal_management', label: '电脑与手持终端 (PDA)' }
+                  ].filter(t => canAccessTab(currentUser, t.key as ActiveTab)) as any}
+                />
+              )}
+
+              {(activeTab === 'special_equipment' || activeTab === 'laminar_health' || activeTab === 'radiation_safety' || activeTab === 'hyperbaric_chamber') && (
+                <UnifiedHubBar
+                  hubTitle="特种与专项安全监管"
+                  hubSubtitle="特种设备 · 层流净化 · 射线场所 · 医用氧舱合规监管"
+                  activeTab={activeTab}
+                  onSelectTab={setActiveTab}
+                  tabs={[
+                    { key: 'special_equipment', label: '特种设备定检' },
+                    { key: 'laminar_health', label: '手术室层流净化' },
+                    { key: 'radiation_safety', label: '射线场所防护' },
+                    { key: 'hyperbaric_chamber', label: '医用氧舱维护' }
+                  ].filter(t => canAccessTab(currentUser, t.key as ActiveTab)) as any}
+                />
+              )}
+
+              {(activeTab === 'analytics' || activeTab === 'roi' || activeTab === 'drg_cost_audit' || activeTab === 'accreditation_quality' || activeTab === 'smart_management' || activeTab === 'project_concluding') && (
+                <UnifiedHubBar
+                  hubTitle="决策与评审中心"
+                  hubSubtitle="运行效能 · 单机效益 · 专耗核算与评审自评"
+                  activeTab={activeTab}
+                  onSelectTab={setActiveTab}
+                  tabs={[
+                    { key: 'analytics', label: '运维效能分析' },
+                    { key: 'roi', label: '单机效益 (ROI)' },
+                    { key: 'drg_cost_audit', label: '医保专耗 (DRG)' },
+                    { key: 'accreditation_quality', label: '三甲国考质控' },
+                    { key: 'smart_management', label: '智慧管理评级' },
+                    { key: 'project_concluding', label: '课题结项成果' }
+                  ].filter(t => canAccessTab(currentUser, t.key as ActiveTab)) as any}
+                />
+              )}
+
               {/* Dashboard View */}
               {(activeTab === 'dashboard' || activeTab === 'welcome') && (
                  <DashboardView
@@ -3035,6 +3459,36 @@ export default function App() {
                onOpenPrintLabel={(eq) => handleOpenQrModal([eq])}
                onOpenOverdueFilingModal={(eq) => setOverdueFilingDevice(eq)}
                onOpenOfficialReport={handleOpenOfficialReport}
+               onNavigateToProjectLedger={(projectId) => {
+                 if (projectId) setFocusedProjectId(projectId);
+                 setActiveTab('project_ledger');
+               }}
+               onNavigateToScrapWorkflow={() => setActiveTab('scrap_workflow')}
+             />
+           )}
+
+           {activeTab === 'budget_management' && (
+             <BudgetAndLoopCenterView
+               equipmentList={equipmentList}
+               currentUser={currentUser}
+               onNavigateTab={(tab) => setActiveTab(tab)}
+               onLaunchProcurementApproval={(prefill) => {
+                 handleNavigateToApprovals(prefill);
+               }}
+               showToast={showToast}
+             />
+           )}
+
+           {activeTab === 'usage_training' && (
+             <UsageAndTrainingCenterView
+               equipmentList={equipmentList}
+               currentUser={currentUser}
+               onEquipmentUpdated={(updated) => {
+                 setEquipmentList(prev =>
+                   prev.map(item => (item.id === updated.id ? { ...item, ...updated } : item))
+                 );
+               }}
+               showToast={showToast}
              />
            )}
 
@@ -3069,6 +3523,17 @@ export default function App() {
                  setActiveTab('project_ledger');
                }}
                onNavigateToApprovals={() => setActiveTab('approvals')}
+               onEquipmentIntaked={(items) => {
+                 setEquipmentList(prev => [
+                   ...items,
+                   ...prev.filter(e => !items.some(n => n.id === e.id))
+                 ]);
+               }}
+               onJumpToEquipmentLedger={(kw) => {
+                 setFilterState(prev => ({ ...prev, keyword: kw }));
+                 setActiveTab('ledger');
+                 setCurrentPage(1);
+               }}
                showToast={showToast}
              />
            )}
@@ -3148,6 +3613,11 @@ export default function App() {
                onOpenRepairModal={(device) => {
                  setRepairPreSelectedDevice(device);
                  setIsRepairModalOpen(true);
+               }}
+               onOpenPrintLabels={(devices) => {
+                 if (devices.length === 0) return;
+                 setQrModalEquipment(devices);
+                 setIsQrModalOpen(true);
                }}
                onNavigateToTab={setActiveTab}
                onShowToast={showToast}
@@ -3561,10 +4031,10 @@ export default function App() {
               equipmentList={equipmentList}
               categoryMaster={categoryMaster}
               currentUser={currentUser}
-              onUpdateCampuses={setCampuses}
-              onUpdateBuildings={setBuildings}
-              onUpdateRooms={setRooms}
-              onUpdateDepartments={setDepartments}
+              onUpdateCampuses={handleUpdateCampuses}
+              onUpdateBuildings={handleUpdateBuildings}
+              onUpdateRooms={handleUpdateRooms}
+              onUpdateDepartments={handleUpdateDepartments}
               onUpdateStaff={handleUpdateStaff}
               onUpdateCategoryMaster={handleUpdateCategoryMaster}
               onUpdateEquipmentList={setEquipmentList}
@@ -3597,6 +4067,11 @@ export default function App() {
               equipmentList={equipmentList}
               currentUser={currentUser}
               onEquipmentStatusChange={handleSubmitStatusChange}
+              onCreateReplacementApproval={(prefill) => {
+                handleNavigateToApprovals(prefill);
+              }}
+              onNavigateToBudget={() => setActiveTab('budget_management')}
+              showToast={showToast}
             />
           )}
 
@@ -4168,18 +4643,13 @@ export default function App() {
         />
       )}
 
-      {/* 全局草料报修实时弹出消息浮窗 (当非大盘视图时展示) */}
-      {activeTab !== 'dashboard' && Boolean(globalRepairAlert) && (
+      {/* 全局报修实时提醒悬浮窗（统一锚定在右上角顶栏「报修提醒」下方，收起后点击顶栏按钮即可重新打开） */}
+      {Boolean(globalRepairAlert) && (
         <RepairAlertPopupModal
           alert={globalRepairAlert}
+          isOpen={isRepairAlertOpen}
           currentUser={currentUser}
-          onClose={async () => {
-            setGlobalRepairAlert(null);
-            window.dispatchEvent(new CustomEvent('caoliao_alert_dismissed'));
-            try {
-              await fetch('/api/caoliao/dismiss-alert', { method: 'POST' });
-            } catch {}
-          }}
+          onClose={handleCollapseRepairAlert}
           onFastDispatch={(device, alert) => {
             handleOpenDirectDispatch(alert || device);
           }}

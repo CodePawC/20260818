@@ -129,16 +129,12 @@ export const VendorHomeAnalyticsView: React.FC<VendorHomeAnalyticsViewProps> = (
             <Building2 className="w-6 h-6 text-blue-600" />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-baseline gap-2.5 flex-wrap">
               <h1 className="text-lg sm:text-xl font-bold text-slate-900">
                 {currentVendor.vendorName}
               </h1>
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-100">
+              <span className="text-xs font-medium text-slate-500">
                 {currentVendor.category}
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                系统互联认证合作商
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1 flex items-center gap-3 flex-wrap">

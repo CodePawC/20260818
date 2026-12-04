@@ -5,8 +5,17 @@ import {
   FrameworkBatchInvoice 
 } from '../types/vendorCollaborationTypes';
 import { DEFAULT_DEPARTMENTS, resolveMasterDepartment } from './masterData';
+import {
+  fenToYuan,
+  multiplyYuanByQtyExact,
+  normalizeYuanExact,
+  splitTaxInclusiveExact,
+  subtractYuanExact,
+  sumYuanToFen
+} from './moneyPrecision';
 
 export const FRAMEWORK_BATCHES_STORAGE_KEY = 'hospital_monthly_framework_repair_batches';
+export const MONTHLY_FRAMEWORK_UPDATED_EVENT = 'medtech:monthly-framework-updated';
 
 // 初始预置：将用户提供的48项零散维修项目按月度框架归档
 export const INITIAL_FRAMEWORK_BATCHES: MonthlyFrameworkBatch[] = [
@@ -997,8 +1006,9 @@ export function enrichBatchFinancials(batch: MonthlyFrameworkBatch): MonthlyFram
     const itemInvoiced = item.invoiced ?? (invoiceStatus === 'INVOICED');
     const itemInvoiceNo = item.invoiceNo || (itemInvoiced ? batch.invoiceRecord?.invoiceNo : undefined);
     const itemPaymentStatus = item.paymentStatus || paymentStatus;
-    const itemApprovedPrice = item.hospitalApprovedPrice ?? item.totalPrice;
-    const diff = parseFloat(((item.totalPrice || 0) - itemApprovedPrice).toFixed(2));
+    const normalizedTotalPrice = normalizeYuanExact(item.totalPrice || 0);
+    const itemApprovedPrice = normalizeYuanExact(item.hospitalApprovedPrice ?? normalizedTotalPrice);
+    const diff = subtractYuanExact(normalizedTotalPrice, itemApprovedPrice);
     const isReconciled = item.reconciled ?? (diff === 0 && reconciledStatus === 'VERIFIED');
 
     // 自动匹配并引用医院科室主数据 (Master Data)
@@ -1068,14 +1078,57 @@ export function enrichBatchFinancials(batch: MonthlyFrameworkBatch): MonthlyFram
   };
 }
 
+let monthlyFrameworkSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleMonthlyFrameworkServerSync(batches: MonthlyFrameworkBatch[]): void {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+  if (monthlyFrameworkSyncTimer) clearTimeout(monthlyFrameworkSyncTimer);
+  monthlyFrameworkSyncTimer = setTimeout(() => {
+    monthlyFrameworkSyncTimer = null;
+    window
+      .fetch('/api/monthly-framework-batches', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(batches)
+      })
+      .catch(() => {
+        // 离线或只读访客模式下静默保留本地缓存
+      });
+  }, 180);
+}
+
+export async function hydrateMonthlyFrameworkBatchesFromServer(): Promise<MonthlyFrameworkBatch[] | null> {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return null;
+  try {
+    const res = await window.fetch('/api/monthly-framework-batches');
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json?.success || !Array.isArray(json.data) || json.data.length === 0) return null;
+    const enriched = (json.data as MonthlyFrameworkBatch[]).map(b =>
+      enrichBatchFinancials(recalculateBatchTotals(b))
+    );
+    try {
+      localStorage.setItem(FRAMEWORK_BATCHES_STORAGE_KEY, JSON.stringify(enriched));
+    } catch {
+      // ignore storage quota
+    }
+    window.dispatchEvent(new CustomEvent(MONTHLY_FRAMEWORK_UPDATED_EVENT));
+    return enriched;
+  } catch {
+    return null;
+  }
+}
+
 // 读取本地存储中的月度框架批次
 export function getMonthlyFrameworkBatches(): MonthlyFrameworkBatch[] {
   try {
-    const raw = localStorage.getItem(FRAMEWORK_BATCHES_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map(enrichBatchFinancials);
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(FRAMEWORK_BATCHES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map(enrichBatchFinancials);
+        }
       }
     }
   } catch (e) {
@@ -1084,34 +1137,50 @@ export function getMonthlyFrameworkBatches(): MonthlyFrameworkBatch[] {
   return INITIAL_FRAMEWORK_BATCHES.map(enrichBatchFinancials);
 }
 
-// 保存月度框架批次
+// 保存月度框架批次（双写本地缓存 + 后端持久化 + 跨视图事件广播）
 export function saveMonthlyFrameworkBatches(batches: MonthlyFrameworkBatch[]): void {
+  const normalized = batches.map(b => enrichBatchFinancials(recalculateBatchTotals(b)));
   try {
-    localStorage.setItem(FRAMEWORK_BATCHES_STORAGE_KEY, JSON.stringify(batches));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(FRAMEWORK_BATCHES_STORAGE_KEY, JSON.stringify(normalized));
+    }
   } catch (e) {
     console.error('Failed to save monthly framework batches:', e);
   }
+  scheduleMonthlyFrameworkServerSync(normalized);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(MONTHLY_FRAMEWORK_UPDATED_EVENT));
+  }
 }
 
-// 重新计算批次总金额与项目数
+// 重新计算批次总金额与项目数（采用整数“分”定点数累加与价税精确分离，彻底杜绝浮点漂移）
 export function recalculateBatchTotals(batch: MonthlyFrameworkBatch): MonthlyFrameworkBatch {
-  const count = batch.items.length;
-  const total = batch.items.reduce((sum, item) => sum + (Number(item.totalPrice) || 0), 0);
-  const roundedTotal = parseFloat(total.toFixed(2));
-  
+  const items = Array.isArray(batch.items) ? batch.items : [];
+  const count = items.length;
+  const totalFen = sumYuanToFen(items.map(item => Number(item.totalPrice) || 0));
+  const roundedTotal = fenToYuan(totalFen);
+
   // 同步更新发票金额如果存在发票
-  const nextInvoice = batch.invoiceRecord ? {
-    ...batch.invoiceRecord,
-    invoiceAmount: roundedTotal,
-    untaxedAmount: parseFloat((roundedTotal / (1 + batch.invoiceRecord.taxRate / 100)).toFixed(2)),
-    taxAmount: parseFloat((roundedTotal - (roundedTotal / (1 + batch.invoiceRecord.taxRate / 100))).toFixed(2)),
-  } : undefined;
+  const nextInvoice = batch.invoiceRecord
+    ? (() => {
+        const split = splitTaxInclusiveExact(
+          roundedTotal,
+          (Number(batch.invoiceRecord.taxRate) || 0) / 100
+        );
+        return {
+          ...batch.invoiceRecord,
+          invoiceAmount: split.totalAmount,
+          untaxedAmount: split.amountWithoutTax,
+          taxAmount: split.taxAmount
+        };
+      })()
+    : undefined;
 
   return {
     ...batch,
     itemCount: count,
     totalAmount: roundedTotal,
-    invoiceRecord: nextInvoice,
+    invoiceRecord: nextInvoice
   };
 }
 
@@ -1178,16 +1247,19 @@ export function parseTsvFrameworkItems(text: string): { items: MonthlyFrameworkI
     if (unitIdx !== -1) {
       itemName = parts.slice(0, unitIdx).join(' ');
       quantity = parseFloat(parts[unitIdx + 1]) || 1;
-      unitPrice = parseFloat(parts[unitIdx + 2]) || 0;
-      totalPrice = parseFloat(parts[unitIdx + 3]) || (quantity * unitPrice);
+      unitPrice = normalizeYuanExact(parseFloat(parts[unitIdx + 2]) || 0);
+      const parsedTotal = parseFloat(parts[unitIdx + 3]);
+      totalPrice = Number.isFinite(parsedTotal) && parsedTotal > 0
+        ? normalizeYuanExact(parsedTotal)
+        : multiplyYuanByQtyExact(unitPrice, quantity);
     } else {
       // 若没有识别到预定义单位，回溯查找连续两个数字
       // 倒数第3位是总价，倒数第4位是单价，倒数第5位是数量
       const nonDateParts = dateIdx > 0 ? parts.slice(0, dateIdx - 1) : parts.slice(0, parts.length - 2);
       const len = nonDateParts.length;
       if (len >= 3 && !isNaN(Number(nonDateParts[len - 1])) && !isNaN(Number(nonDateParts[len - 2]))) {
-        totalPrice = parseFloat(nonDateParts[len - 1]);
-        unitPrice = parseFloat(nonDateParts[len - 2]);
+        totalPrice = normalizeYuanExact(parseFloat(nonDateParts[len - 1]));
+        unitPrice = normalizeYuanExact(parseFloat(nonDateParts[len - 2]));
         if (len >= 4 && !isNaN(Number(nonDateParts[len - 3]))) {
           quantity = parseFloat(nonDateParts[len - 3]);
           unit = nonDateParts[len - 4] || '项';

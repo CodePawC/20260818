@@ -180,6 +180,46 @@ export const INITIAL_SCRAP_ORDERS: EquipmentScrapOrder[] = [
   }
 ];
 
+export const SCRAP_ORDERS_UPDATED_EVENT = 'medtech:scrap-orders-updated';
+
+let scrapSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleScrapOrdersServerSync(orders: EquipmentScrapOrder[]): void {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+  if (scrapSyncTimer) clearTimeout(scrapSyncTimer);
+  scrapSyncTimer = setTimeout(() => {
+    scrapSyncTimer = null;
+    window
+      .fetch('/api/scrap-orders', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(orders)
+      })
+      .catch(() => {
+        // 离线或只读角色时静默保留本地缓存
+      });
+  }, 150);
+}
+
+export async function hydrateScrapOrdersFromServer(): Promise<EquipmentScrapOrder[] | null> {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return null;
+  try {
+    const res = await window.fetch('/api/scrap-orders');
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json?.success || !Array.isArray(json.data) || json.data.length === 0) return null;
+    try {
+      localStorage.setItem(SCRAP_STORAGE_KEY, JSON.stringify(json.data));
+    } catch {
+      // ignore storage quota
+    }
+    window.dispatchEvent(new CustomEvent(SCRAP_ORDERS_UPDATED_EVENT));
+    return json.data as EquipmentScrapOrder[];
+  } catch {
+    return null;
+  }
+}
+
 export function getScrapOrders(): EquipmentScrapOrder[] {
   try {
     const raw = localStorage.getItem(SCRAP_STORAGE_KEY);
@@ -197,6 +237,10 @@ export function saveScrapOrders(orders: EquipmentScrapOrder[]): void {
     localStorage.setItem(SCRAP_STORAGE_KEY, JSON.stringify(orders));
   } catch (e) {
     console.error('Failed to persist scrap orders', e);
+  }
+  scheduleScrapOrdersServerSync(orders);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SCRAP_ORDERS_UPDATED_EVENT));
   }
 }
 

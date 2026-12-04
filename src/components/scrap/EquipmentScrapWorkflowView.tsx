@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Trash2, 
   FileText, 
@@ -15,37 +15,62 @@ import {
   Filter,
   Check,
   Building2,
-  DollarSign
+  DollarSign,
+  ClipboardCheck,
+  RefreshCw,
+  Wallet
 } from 'lucide-react';
 import { 
   EquipmentScrapOrder, 
   ScrapWorkflowStage, 
   ScrapReasonType 
 } from '../../types/scrapTypes';
+import { ApprovalApplication } from '../../types/approvalTypes';
 import { 
   getScrapOrders, 
   saveScrapOrders, 
-  createScrapOrderFromEquipment 
+  createScrapOrderFromEquipment,
+  hydrateScrapOrdersFromServer,
+  SCRAP_ORDERS_UPDATED_EVENT
 } from '../../utils/scrapEquipmentData';
-import { MedicalEquipment } from '../../types';
+import { EquipmentStatus, MedicalEquipment } from '../../types';
+import { enqueueBidirectionalWritebackSafe } from '../../utils/caoliaoWritebackClient';
 import { ScrapApprovalPrintModal } from './ScrapApprovalPrintModal';
 
 interface EquipmentScrapWorkflowViewProps {
   equipmentList: MedicalEquipment[];
-  onEquipmentStatusChange?: (equipmentId: string, newStatus: any) => void;
+  onEquipmentStatusChange?: (
+    equipmentId: string,
+    newStatus: EquipmentStatus,
+    reason: string,
+    operator: string
+  ) => void | Promise<void>;
+  onCreateReplacementApproval?: (prefill: Partial<ApprovalApplication>) => void;
+  onNavigateToBudget?: () => void;
   currentUser?: any;
+  showToast?: (message: string, type?: 'success' | 'info' | 'warning') => void;
 }
 
 export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProps> = ({
   equipmentList,
   onEquipmentStatusChange,
-  currentUser
+  onCreateReplacementApproval,
+  onNavigateToBudget,
+  currentUser,
+  showToast
 }) => {
   const [orders, setOrders] = useState<EquipmentScrapOrder[]>(() => getScrapOrders());
   const [selectedOrderForPrint, setSelectedOrderForPrint] = useState<EquipmentScrapOrder | null>(null);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [stageFilter, setStageFilter] = useState<string>('all');
+
+  useEffect(() => {
+    void hydrateScrapOrdersFromServer();
+    const syncLocal = () => setOrders(getScrapOrders());
+    window.addEventListener(SCRAP_ORDERS_UPDATED_EVENT, syncLocal);
+    return () => window.removeEventListener(SCRAP_ORDERS_UPDATED_EVENT, syncLocal);
+  }, []);
 
   // 新建报废申请模态框状态
   const [isNewApplyModalOpen, setIsNewApplyModalOpen] = useState(false);
@@ -55,16 +80,32 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
   const [reasonType, setReasonType] = useState<ScrapReasonType>('exceeded_lifespan');
   const [reasonDetail, setReasonDetail] = useState('');
 
+  // 医工技术鉴定模态框
+  const [activeAppraisalOrder, setActiveAppraisalOrder] = useState<EquipmentScrapOrder | null>(null);
+  const [appraisalRating, setAppraisalRating] = useState<'repairable' | 'high_cost_unworthy' | 'beyond_repair'>('beyond_repair');
+  const [appraisalNotes, setAppraisalNotes] = useState('经医工科拆机检测，核心组件老化严重且原厂配件已停产，维修费用明显高于残余使用价值，建议按国有资产报废流程处置。');
+
   // 快捷技术鉴定 / 专家签字模态框
   const [activeSignOrder, setActiveSignOrder] = useState<EquipmentScrapOrder | null>(null);
   const [expertRole, setExpertRole] = useState<'biomedical_engineer' | 'equipment_director' | 'finance_director' | 'vp_medical_technology'>('equipment_director');
   const [signComment, setSignComment] = useState('经审核，符合国有资产处置规定，同意报废。');
+
+  // 环保与患者数据安全核准模态框
+  const [activeEnvOrder, setActiveEnvOrder] = useState<EquipmentScrapOrder | null>(null);
+  const [envPatientDataCleared, setEnvPatientDataCleared] = useState(true);
+  const [envHazardChecked, setEnvHazardChecked] = useState(true);
+  const [envPermitNo, setEnvPermitNo] = useState('');
+  const [envRecycleAgency, setEnvRecycleAgency] = useState('五莲县公共资源交易中心再生医疗物资回收专包');
 
   // 财政批复与残值录入模态框
   const [activeFiscalOrder, setActiveFiscalOrder] = useState<EquipmentScrapOrder | null>(null);
   const [fiscalBatchNo, setFiscalBatchNo] = useState('五财资批[2026]88号');
   const [salvageAmount, setSalvageAmount] = useState('35000');
   const [disposalAgency, setDisposalAgency] = useState('五莲县公共资源交易中心再生医疗物资回收专包');
+
+  // 终审销账确认弹窗（替代浏览器原生 window.confirm）
+  const [pendingDeregisterOrder, setPendingDeregisterOrder] = useState<EquipmentScrapOrder | null>(null);
+  const [enqueuingBudgetId, setEnqueuingBudgetId] = useState<string | null>(null);
 
   // 计算统计汇总
   const stats = useMemo(() => {
@@ -112,6 +153,44 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
     setIsNewApplyModalOpen(false);
     setSelectedEquipmentId('');
     setReasonDetail('');
+    showToast?.(`已提交报废技术鉴定申请【${newOrder.applicationNo}】并同步云端台账`, 'success');
+  };
+
+  // 推进医工技术鉴定 -> 专家委员会联审
+  const handleConfirmAppraisal = () => {
+    if (!activeAppraisalOrder) return;
+    const nowStr = `${new Date().toLocaleDateString('zh-CN')} ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+    const appraiserName = currentUser?.name || '李思齐 (临床医学工程师)';
+
+    const nextOrders = orders.map(order => {
+      if (order.id !== activeAppraisalOrder.id) return order;
+      const nextSigs = order.expertSignatures.map(sig =>
+        sig.role === 'biomedical_engineer'
+          ? {
+              ...sig,
+              verdict: 'approved' as const,
+              comment: appraisalNotes,
+              signatureDate: nowStr,
+              signatureImageBase64: appraiserName
+            }
+          : sig
+      );
+      return {
+        ...order,
+        stage: 'expert_committee_review' as ScrapWorkflowStage,
+        technicalAppraiser: appraiserName,
+        technicalAppraisalDate: new Date().toISOString().split('T')[0],
+        technicalAppraisalNotes: appraisalNotes,
+        appraisalRating,
+        expertSignatures: nextSigs,
+        updatedAt: nowStr
+      };
+    });
+
+    setOrders(nextOrders);
+    saveScrapOrders(nextOrders);
+    setActiveAppraisalOrder(null);
+    showToast?.(`已完成医工技术鉴定，工单【${activeAppraisalOrder.applicationNo}】进入专家委员会联审`, 'success');
   };
 
   // 推进专家签名
@@ -138,7 +217,11 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
       const allSigned = nextSigs.every(s => s.verdict === 'approved');
       let nextStage: ScrapWorkflowStage = order.stage;
       if (allSigned && order.stage === 'expert_committee_review') {
-        nextStage = 'fiscal_approval';
+        const needsEnvClearance =
+          order.hasRadiationSource ||
+          order.hasHeavyMetalOrBioHazard ||
+          !order.isPatientDataSanitized;
+        nextStage = needsEnvClearance ? 'environmental_safety_clearance' : 'fiscal_approval';
       }
 
       return {
@@ -152,6 +235,89 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
     setOrders(nextOrders);
     saveScrapOrders(nextOrders);
     setActiveSignOrder(null);
+    showToast?.(`专家评审联签已保存（单号 ${activeSignOrder.applicationNo}）`, 'success');
+  };
+
+  // 推进环保/放射源与患者数据脱敏核准 -> 待财政卫健批复
+  const handleConfirmEnvClearance = () => {
+    if (!activeEnvOrder) return;
+    const nowStr = `${new Date().toLocaleDateString('zh-CN')} ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+
+    const nextOrders = orders.map(order => {
+      if (order.id !== activeEnvOrder.id) return order;
+      return {
+        ...order,
+        stage: 'fiscal_approval' as ScrapWorkflowStage,
+        isPatientDataSanitized: envPatientDataCleared,
+        radiationTransferPermitNo: envPermitNo.trim() || order.radiationTransferPermitNo,
+        heavyMetalRecycleAgency: envRecycleAgency.trim() || order.heavyMetalRecycleAgency,
+        updatedAt: nowStr
+      };
+    });
+
+    setOrders(nextOrders);
+    saveScrapOrders(nextOrders);
+    setActiveEnvOrder(null);
+    showToast?.(`已完成环保与数据安全核准，工单【${activeEnvOrder.applicationNo}】进入财政批复阶段`, 'success');
+  };
+
+  // 报废后闭环动作1：纳入下年更新预算池
+  const handleEnqueueReplacementDemand = async (order: EquipmentScrapOrder) => {
+    if (enqueuingBudgetId) return;
+    setEnqueuingBudgetId(order.id);
+    try {
+      const res = await fetch('/api/lifecycle/replacement-demands', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: 'scrap_deregistered',
+          sourceEquipmentId: order.equipmentId,
+          sourceEquipmentName: order.equipmentName,
+          sourceAssetNo: order.assetNumber,
+          sourceScrapOrderId: order.id,
+          targetEquipmentName: `${order.equipmentName}（报废更新）`,
+          targetCount: 1,
+          department: order.department,
+          estimatedBudget: Math.max(10000, Number(order.originalValue) || 50000),
+          salvageOffsetAmount: Number(order.salvageAmount) || 0,
+          priority: order.repairToValueRatio >= 50 ? 'critical' : 'high',
+          reason: `源于报废单 ${order.applicationNo}（已用 ${order.actualUsageYears} 年，维修占比 ${order.repairToValueRatio}%），需安排年度更新预算替代`
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || '写入更新预算需求池失败');
+      }
+      const demandId: string | undefined = json.data?.id;
+      if (demandId) {
+        const nextOrders = orders.map(o =>
+          o.id === order.id ? { ...o, linkedReplacementDemandId: demandId } : o
+        );
+        setOrders(nextOrders);
+        saveScrapOrders(nextOrders);
+      }
+      showToast?.(`已将【${order.equipmentName}】纳入年度更新预算需求池`, 'success');
+    } catch (err: any) {
+      showToast?.(err?.message || '纳入更新预算池失败', 'warning');
+    } finally {
+      setEnqueuingBudgetId(null);
+    }
+  };
+
+  // 报废后闭环动作2：直接带报废依据发起替换采购申请
+  const handleLaunchReplacementApproval = (order: EquipmentScrapOrder) => {
+    if (!onCreateReplacementApproval) return;
+    onCreateReplacementApproval({
+      type: 'procurement_increase',
+      applicantDepartment: order.department,
+      applicantName: currentUser?.name || order.applicantName,
+      targetEquipmentName: `${order.equipmentName}（报废替换更新）`,
+      targetModel: order.model,
+      estimatedBudget: Math.max(10000, Number(order.originalValue) || 50000),
+      sourceScrapOrderId: order.id,
+      sourceReplacementDemandId: order.linkedReplacementDemandId,
+      clinicalNecessityReason: `原设备 ${order.equipmentName}（资产号 ${order.assetNumber}，报废单 ${order.applicationNo}）已进入报废销账程序，累计使用 ${order.actualUsageYears} 年，累计维修费占原值 ${order.repairToValueRatio}%，临床业务需及时补充替代机型以保障诊疗连续性。`
+    });
   };
 
   // 推进财政批复与残值结算
@@ -176,14 +342,13 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
     setOrders(nextOrders);
     saveScrapOrders(nextOrders);
     setActiveFiscalOrder(null);
+    showToast?.(`财政批文【${fiscalBatchNo}】与残值结算信息已保存`, 'success');
   };
 
-  // 最终资产台账销账
-  const handleFinalDeregister = (order: EquipmentScrapOrder) => {
-    const confirmDereg = window.confirm(`确认对设备【${order.equipmentName} (${order.assetNumber})】执行最终固定资产台账核销归档？核销后台账状态将锁定为“已报废”。`);
-    if (!confirmDereg) return;
-
+  // 最终资产台账销账（联动设备台账状态置为“停用/报废” + 自动触发草料活码报废停用回写）
+  const executeFinalDeregister = (order: EquipmentScrapOrder) => {
     const nowStr = `${new Date().toLocaleDateString('zh-CN')} ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+    const operatorName = currentUser?.name || '周立新 (固定资产管理员)';
     const nextOrders = orders.map(o => {
       if (o.id !== order.id) return o;
       return {
@@ -191,18 +356,63 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
         stage: 'ledger_deregistered' as ScrapWorkflowStage,
         isLedgerDeregistered: true,
         deregisteredAt: nowStr,
-        deregisteredBy: currentUser?.name || '周立新 (固定资产管理员)',
+        deregisteredBy: operatorName,
         updatedAt: nowStr
       };
     });
 
     setOrders(nextOrders);
     saveScrapOrders(nextOrders);
+    setPendingDeregisterOrder(null);
 
-    // 同步修改设备主台账状态为已报废 (decommissioned)
+    const reasonStr = `报废终审销账归档（单号 ${order.applicationNo}${order.fiscalApprovalBatchNo ? `，财政批文 ${order.fiscalApprovalBatchNo}` : ''}）`;
+
+    // 同步修改设备主台账状态为标准枚举“停用/报废”
     if (onEquipmentStatusChange) {
-      onEquipmentStatusChange(order.equipmentId, 'decommissioned');
+      void onEquipmentStatusChange(order.equipmentId, '停用/报废', reasonStr, operatorName);
     }
+
+    // 异步回写草料活码：资产已报废销账，移动端扫码即见报废锁定提示
+    const matchedEq = equipmentList.find(
+      e => e.id === order.equipmentId || (order.assetNumber && e.assetNo === order.assetNumber)
+    );
+    void enqueueBidirectionalWritebackSafe({
+      scenario: 'loan_scrap',
+      eventAction: 'asset_scrapped_deregistered',
+      eventLabel: `资产报废销账停用：${order.equipmentName}`,
+      businessEntityId: order.id,
+      businessTitle: `${order.equipmentName} (${order.assetNumber}) 国资报废终审销账`,
+      equipmentId: matchedEq?.id || order.equipmentId,
+      equipmentName: order.equipmentName,
+      equipmentModel: order.model,
+      department: order.department,
+      codeId: matchedEq?.codeId,
+      rawFields: {
+        status: '停用/报废',
+        scrapApplicationNo: order.applicationNo,
+        fiscalApprovalBatchNo: order.fiscalApprovalBatchNo || '',
+        salvageAmount: String(order.salvageAmount || 0),
+        deregisteredBy: operatorName,
+        deregisteredAt: nowStr
+      },
+      subcodeUpdates: {
+        status: '停用/报废',
+        department: order.department
+      },
+      mobilePreviewLines: [
+        { label: '资产状态', value: '停用/报废（已国资销账）', emphasis: 'danger' },
+        { label: '报废单号', value: order.applicationNo },
+        { label: '财政批文', value: order.fiscalApprovalBatchNo || '院内国资批复归档' },
+        { label: '销账经办', value: operatorName }
+      ],
+      operatorName,
+      operatorRole: currentUser?.role || '固定资产管理'
+    });
+
+    showToast?.(
+      `设备【${order.equipmentName}】已完成台账销账，资产状态已锁定为「停用/报废」并触发草料活码同步`,
+      'success'
+    );
   };
 
   const getStageBadge = (stage: ScrapWorkflowStage) => {
@@ -322,6 +532,7 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
               <option value="draft_application">科室申请</option>
               <option value="technical_appraisal">医工技术鉴定</option>
               <option value="expert_committee_review">专家联审</option>
+              <option value="environmental_safety_clearance">环保与数据核准</option>
               <option value="fiscal_approval">待财政批复</option>
               <option value="disposal_auction_destruction">残值竞拍处置</option>
               <option value="ledger_deregistered">已销账归档</option>
@@ -349,6 +560,11 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
                   <td className="py-3 px-3.5 font-bold text-slate-900">
                     <div>{order.applicationNo}</div>
                     <span className="text-[10px] text-slate-400 font-sans block">{order.applicationDate}</span>
+                    {order.linkedApprovalId && (
+                      <span className="text-[10px] text-blue-600 font-sans block mt-0.5">
+                        同步审批 {order.linkedApprovalId}
+                      </span>
+                    )}
                   </td>
                   <td className="py-3 px-3.5 font-sans">
                     <div className="font-bold text-slate-900">{order.equipmentName}</div>
@@ -381,6 +597,11 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
                   </td>
                   <td className="py-3 px-3.5 font-sans">
                     {getStageBadge(order.stage)}
+                    {order.stage === 'expert_committee_review' && (
+                      <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                        已签 {order.expertSignatures.filter(s => s.verdict === 'approved').length}/{order.expertSignatures.length}
+                      </div>
+                    )}
                   </td>
                   <td className="py-3 px-3.5 text-right font-sans space-x-1.5 whitespace-nowrap">
                     {/* 查看打印审批表 */}
@@ -389,23 +610,62 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
                         setSelectedOrderForPrint(order);
                         setIsPrintModalOpen(true);
                       }}
-                      className="px-2.5 py-1 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded text-xs font-medium transition-colors inline-flex items-center gap-1"
+                      className="px-2.5 py-1 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       <Printer className="w-3 h-3 text-slate-500" />
                       审批表
                     </button>
+
+                    {/* 医工技术鉴定 */}
+                    {(order.stage === 'draft_application' || order.stage === 'technical_appraisal') && (
+                      <button
+                        onClick={() => {
+                          setActiveAppraisalOrder(order);
+                          setAppraisalRating(order.appraisalRating || 'beyond_repair');
+                          setAppraisalNotes(
+                            order.technicalAppraisalNotes ||
+                              '经医工科拆机检测，核心组件老化严重且原厂配件已停产，维修费用明显高于残余使用价值，建议按国有资产报废流程处置。'
+                          );
+                        }}
+                        className="px-2.5 py-1 text-white bg-amber-600 hover:bg-amber-700 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <ClipboardCheck className="w-3 h-3" />
+                        医工技术鉴定
+                      </button>
+                    )}
 
                     {/* 专家联审签字 */}
                     {order.stage === 'expert_committee_review' && (
                       <button
                         onClick={() => {
                           setActiveSignOrder(order);
+                          const nextPending = order.expertSignatures.find(s => s.verdict !== 'approved');
+                          if (nextPending) {
+                            setExpertRole(nextPending.role);
+                          }
                           setSignComment('经审核，符合国有资产处置规定，同意报废。');
                         }}
-                        className="px-2.5 py-1 text-white bg-blue-600 hover:bg-blue-700 rounded text-xs font-medium transition-colors inline-flex items-center gap-1"
+                        className="px-2.5 py-1 text-white bg-blue-600 hover:bg-blue-700 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
                       >
                         <UserCheck className="w-3 h-3" />
                         专家联签
+                      </button>
+                    )}
+
+                    {/* 环保与数据安全核准 */}
+                    {order.stage === 'environmental_safety_clearance' && (
+                      <button
+                        onClick={() => {
+                          setActiveEnvOrder(order);
+                          setEnvPatientDataCleared(true);
+                          setEnvHazardChecked(true);
+                          setEnvPermitNo(order.radiationTransferPermitNo || '');
+                          setEnvRecycleAgency(order.heavyMetalRecycleAgency || '五莲县公共资源交易中心再生医疗物资回收专包');
+                        }}
+                        className="px-2.5 py-1 text-white bg-purple-600 hover:bg-purple-700 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <ShieldAlert className="w-3 h-3" />
+                        环保与数据核准
                       </button>
                     )}
 
@@ -413,7 +673,7 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
                     {order.stage === 'fiscal_approval' && (
                       <button
                         onClick={() => setActiveFiscalOrder(order)}
-                        className="px-2.5 py-1 text-white bg-indigo-600 hover:bg-indigo-700 rounded text-xs font-medium transition-colors inline-flex items-center gap-1"
+                        className="px-2.5 py-1 text-white bg-indigo-600 hover:bg-indigo-700 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
                       >
                         <Coins className="w-3 h-3" />
                         录入批文与残值
@@ -423,16 +683,49 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
                     {/* 最终台账销账 */}
                     {order.stage === 'disposal_auction_destruction' && !order.isLedgerDeregistered && (
                       <button
-                        onClick={() => handleFinalDeregister(order)}
-                        className="px-2.5 py-1 text-white bg-rose-600 hover:bg-rose-700 rounded text-xs font-medium transition-colors inline-flex items-center gap-1"
+                        onClick={() => setPendingDeregisterOrder(order)}
+                        className="px-2.5 py-1 text-white bg-rose-600 hover:bg-rose-700 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
                       >
                         <Trash2 className="w-3 h-3" />
                         确认台账销账
                       </button>
                     )}
 
-                    {order.isLedgerDeregistered && (
-                      <span className="text-emerald-700 text-[11px] font-medium">已销账归档</span>
+                    {/* 报废→预算/替换更新闭环入口 */}
+                    {(order.isLedgerDeregistered || order.stage === 'disposal_auction_destruction') && (
+                      <>
+                        {order.linkedReplacementDemandId ? (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateToBudget?.()}
+                            className="px-2.5 py-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                            title="查看已纳入年度更新预算池的需求记录"
+                          >
+                            <Wallet className="w-3 h-3" />
+                            已入更新池
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={enqueuingBudgetId === order.id}
+                            onClick={() => void handleEnqueueReplacementDemand(order)}
+                            className="px-2.5 py-1 text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                          >
+                            <Wallet className="w-3 h-3" />
+                            {enqueuingBudgetId === order.id ? '入池中...' : '纳入更新预算池'}
+                          </button>
+                        )}
+                        {onCreateReplacementApproval && (
+                          <button
+                            type="button"
+                            onClick={() => handleLaunchReplacementApproval(order)}
+                            className="px-2.5 py-1 text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded text-xs font-medium transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            发起替换申请
+                          </button>
+                        )}
+                      </>
                     )}
                   </td>
                 </tr>
@@ -468,7 +761,7 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
                   <option value="">-- 请选择全院在用或待修设备 --</option>
                   {equipmentList.map(eq => (
                     <option key={eq.id} value={eq.id}>
-                      [{eq.department}] {eq.name} ({eq.assetNumber || eq.id}) - 原值: ¥{eq.price?.toLocaleString()}
+                      [{eq.department}] {eq.name} ({eq.assetNo || eq.id}) - 原值: ¥{(eq.purchasePrice || 0).toLocaleString()}
                     </option>
                   ))}
                 </select>
@@ -540,6 +833,143 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 医工技术鉴定模态框 */}
+      {activeAppraisalOrder && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">医工技术鉴定与价值评定</h3>
+              <button
+                onClick={() => setActiveAppraisalOrder(null)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 rounded-lg text-xs space-y-1">
+              <div><strong>目标设备：</strong>{activeAppraisalOrder.equipmentName}</div>
+              <div><strong>资产编号 / 科室：</strong>{activeAppraisalOrder.assetNumber} · {activeAppraisalOrder.department}</div>
+              <div className="font-mono tabular-nums">
+                <strong>原值 / 维修占比：</strong>¥{activeAppraisalOrder.originalValue.toLocaleString()} · {activeAppraisalOrder.repairToValueRatio}%
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-700 font-medium mb-1">技术鉴定结论分级</label>
+                <select
+                  value={appraisalRating}
+                  onChange={(e) => setAppraisalRating(e.target.value as 'repairable' | 'high_cost_unworthy' | 'beyond_repair')}
+                  className="w-full p-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                >
+                  <option value="beyond_repair">核心件停产/损坏，彻底无法修复</option>
+                  <option value="high_cost_unworthy">修复费用过高（&gt;原值50%），无修复价值</option>
+                  <option value="repairable">可修复但性能落后于现行临床规范</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-slate-700 font-medium mb-1">医工拆机检测与技术鉴定意见</label>
+                <textarea
+                  rows={3}
+                  value={appraisalNotes}
+                  onChange={(e) => setAppraisalNotes(e.target.value)}
+                  className="w-full p-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                onClick={() => setActiveAppraisalOrder(null)}
+                className="px-4 py-2 border border-slate-300 text-slate-600 rounded-lg hover:bg-slate-50 text-xs transition-colors"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleConfirmAppraisal}
+                className="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 text-xs font-medium transition-colors"
+              >
+                提交鉴定并转专家联审
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 环保与患者数据安全核准模态框 */}
+      {activeEnvOrder && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">环保合规与患者隐私数据清除核准</h3>
+              <button
+                onClick={() => setActiveEnvOrder(null)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <label className="flex items-start gap-2 p-2.5 bg-slate-50 rounded-lg border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={envPatientDataCleared}
+                  onChange={(e) => setEnvPatientDataCleared(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-purple-600"
+                />
+                <span>已确认彻底清除设备硬盘/存储卡中的患者 DICOM 影像与个人健康信息（PHI 脱敏核销）</span>
+              </label>
+              <label className="flex items-start gap-2 p-2.5 bg-slate-50 rounded-lg border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={envHazardChecked}
+                  onChange={(e) => setEnvHazardChecked(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-purple-600"
+                />
+                <span>已核验放射源/含汞含铅蓄电池及危废部件安全隔离与无害化交接条件</span>
+              </label>
+              <div>
+                <label className="block text-slate-700 font-medium mb-1">环保/放射源转移备案号（选填）</label>
+                <input
+                  type="text"
+                  value={envPermitNo}
+                  onChange={(e) => setEnvPermitNo(e.target.value)}
+                  placeholder="如：鲁环辐转[2026]018号"
+                  className="w-full p-2 border border-slate-300 rounded-lg text-slate-800 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-700 font-medium mb-1">危废/电子资产回收资质单位</label>
+                <input
+                  type="text"
+                  value={envRecycleAgency}
+                  onChange={(e) => setEnvRecycleAgency(e.target.value)}
+                  className="w-full p-2 border border-slate-300 rounded-lg text-slate-800"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                onClick={() => setActiveEnvOrder(null)}
+                className="px-4 py-2 border border-slate-300 text-slate-600 rounded-lg hover:bg-slate-50 text-xs transition-colors"
+              >
+                取消
+              </button>
+              <button
+                disabled={!envPatientDataCleared || !envHazardChecked}
+                onClick={handleConfirmEnvClearance}
+                className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 text-xs font-medium transition-colors disabled:opacity-50"
+              >
+                确认核准并转财政批复
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -669,6 +1099,78 @@ export const EquipmentScrapWorkflowView: React.FC<EquipmentScrapWorkflowViewProp
                 className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-xs font-medium shadow-sm transition-colors"
               >
                 保存批文并转入移交处置
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 终审销账二次确认弹窗 */}
+      {pendingDeregisterOrder && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPendingDeregisterOrder(null)}
+        >
+          <div
+            className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">确认执行固定资产台账终审销账</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  核销后将自动同步三处：报废归档、主台账锁定「停用/报废」、草料活码标红停用
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingDeregisterOrder(null)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold leading-none"
+                aria-label="关闭弹窗"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1.5">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">报废设备</span>
+                <span className="font-semibold text-slate-900 text-right">{pendingDeregisterOrder.equipmentName}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">资产编号 / 单号</span>
+                <span className="font-mono tabular-nums text-slate-800">
+                  {pendingDeregisterOrder.assetNumber} · {pendingDeregisterOrder.applicationNo}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">归属科室 / 原值</span>
+                <span className="font-mono tabular-nums text-slate-800">
+                  {pendingDeregisterOrder.department} · ¥{pendingDeregisterOrder.originalValue.toLocaleString()}
+                </span>
+              </div>
+              {pendingDeregisterOrder.fiscalApprovalBatchNo && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">财政处置批文</span>
+                  <span className="font-mono text-slate-800">{pendingDeregisterOrder.fiscalApprovalBatchNo}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingDeregisterOrder(null)}
+                className="px-4 py-2 border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 text-xs font-medium transition-colors whitespace-nowrap"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => executeFinalDeregister(pendingDeregisterOrder)}
+                className="px-4 py-2 bg-rose-600 text-white rounded-lg hover:bg-rose-700 text-xs font-semibold transition-colors whitespace-nowrap"
+              >
+                确认销账并同步活码
               </button>
             </div>
           </div>

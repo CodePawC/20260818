@@ -75,6 +75,8 @@ interface ApprovalsViewProps {
   initialCreateData?: Partial<ApprovalApplication> | null;
   onClearInitialCreateData?: () => void;
   onOpenOfficialReport?: (approval: ApprovalApplication) => void;
+  onNavigateToProjectLedger?: (projectId?: string) => void;
+  onNavigateToScrapWorkflow?: () => void;
 }
 
 export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
@@ -88,7 +90,9 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
   currentUser,
   initialCreateData,
   onClearInitialCreateData,
-  onOpenOfficialReport
+  onOpenOfficialReport,
+  onNavigateToProjectLedger,
+  onNavigateToScrapWorkflow
 }) => {
   // 当前用户的科室识别与护士长专属属性
   const userDept = getUserDepartment(currentUser);
@@ -124,6 +128,50 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
   const [approvalSyncReceipt, setApprovalSyncReceipt] = useState<CaoliaoSyncReceiptSummary | null>(null);
   const [isPushingApprovalToCaoliao, setIsPushingApprovalToCaoliao] = useState<boolean>(false);
   const [isScanPreviewOpen, setIsScanPreviewOpen] = useState<boolean>(false);
+
+  // 全生命周期闭环：年度预算池数据与采购立项下推状态
+  const [budgetPools, setBudgetPools] = useState<import('../types/lifecycleLoopTypes').EnrichedBudgetPool[]>([]);
+  const [isPromotingProject, setIsPromotingProject] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/lifecycle/budgets')
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        if (!cancelled && json?.success && Array.isArray(json.data)) {
+          setBudgetPools(json.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isCreateModalOpen, selectedAppDetail?.id]);
+
+  const handlePromoteApprovalToProject = async (app: ApprovalApplication) => {
+    setIsPromotingProject(true);
+    try {
+      const res = await fetch(`/api/approvals/${encodeURIComponent(app.id)}/promote-project`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        showToast(json.error || '下推采购立项失败');
+        return;
+      }
+      const updatedApp: ApprovalApplication = json.data;
+      const nextList = applications.map(a => (a.id === updatedApp.id ? updatedApp : a));
+      onUpdateApplications(nextList);
+      setSelectedAppDetail(updatedApp);
+      window.dispatchEvent(new CustomEvent('medtech:project-ledger-updated'));
+      showToast(`已成功下推至《设备项目台账》(#${updatedApp.linkedProjectId})，可立即开展比价/招标与合同签订`);
+    } catch (err: any) {
+      showToast(err?.message || '网络异常，请稍后重试');
+    } finally {
+      setIsPromotingProject(false);
+    }
+  };
 
   const selectedApprovalEquipment = useMemo(() => {
     if (!selectedAppDetail) return undefined;
@@ -326,8 +374,43 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
     scrapCategory: 'beyond_repair',
     technicalEvaluation: '',
     salvageValueEstimate: 500,
-    safetyHazardNotice: ''
+    safetyHazardNotice: '',
+    budgetPoolId: '',
+    budgetPoolName: '',
+    expectedMonthlyExams: 180,
+    expectedUnitFee: 180,
+    sitePreparationStatus: '现有诊室/机房空间、电源及接地条件满足安装要求',
+    staffQualificationStatus: '科室已有持证/熟练操作医护骨干 3 名以上'
   });
+
+  // 同类设备存量自动核查（防重复购置）
+  const sameCategoryStockMatch = useMemo(() => {
+    const kw = (formData.targetEquipmentName || '').trim().toLowerCase();
+    if (!kw || kw.length < 2) return { count: 0, normalCount: 0, deptCount: 0 };
+    const matched = equipmentList.filter(eq => {
+      if (eq.status === '停用/报废') return false;
+      const nm = (eq.name || '').toLowerCase();
+      return nm.includes(kw) || kw.includes(nm.slice(0, Math.min(4, nm.length)));
+    });
+    const normalCount = matched.filter(eq => eq.status === '正常运行').length;
+    const deptCount = matched.filter(eq => eq.department === formData.applicantDepartment).length;
+    return { count: matched.length, normalCount, deptCount };
+  }, [equipmentList, formData.targetEquipmentName, formData.applicantDepartment]);
+
+  const selectedBudgetPoolObj = useMemo(
+    () => budgetPools.find(p => p.id === formData.budgetPoolId) || null,
+    [budgetPools, formData.budgetPoolId]
+  );
+
+  const computedPaybackMonths = useMemo(() => {
+    const budget = Number(formData.estimatedBudget || 0);
+    const exams = Number(formData.expectedMonthlyExams || 0);
+    const fee = Number(formData.expectedUnitFee || 0);
+    const monthlyGross = exams * fee;
+    if (budget <= 0 || monthlyGross <= 0) return 0;
+    // 假设净收益系数约 55%（扣除耗材/折旧/人力）
+    return Math.max(1, Math.round(budget / (monthlyGross * 0.55)));
+  }, [formData.estimatedBudget, formData.expectedMonthlyExams, formData.expectedUnitFee]);
 
   // 如果有来自外部（应急库、维修中心、设备台账）传入的初始申请数据，自动打开新建模态框并填充
   React.useEffect(() => {
@@ -506,6 +589,10 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
       currentApprovalNode: '待科室主任签批',
       nextApproverRole: '科室主任 / 主管护师',
       ...formData,
+      budgetPoolName: selectedBudgetPoolObj?.name || formData.budgetPoolName,
+      budgetAvailableSnapshot: selectedBudgetPoolObj?.remainingAmount ?? formData.budgetAvailableSnapshot,
+      sameCategoryStockCount: createType === 'procurement_increase' ? sameCategoryStockMatch.count : formData.sameCategoryStockCount,
+      estimatedPaybackMonths: createType === 'procurement_increase' ? computedPaybackMonths : formData.estimatedPaybackMonths,
       auditLogs: [initialAudit]
     };
 
@@ -1525,11 +1612,77 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                           <div className="col-span-2 bg-slate-100 p-2.5 font-bold text-slate-800 flex items-center justify-center text-center">
                             预估资金预算
                           </div>
-                          <div className="col-span-4 p-2.5 font-mono font-bold text-emerald-800 bg-white flex items-center justify-between">
+                          <div className="col-span-4 p-2.5 font-mono font-bold text-emerald-800 bg-white flex items-center justify-between gap-2">
                             <span>¥{selectedAppDetail.estimatedBudget?.toLocaleString()} 元</span>
-                            <span className="text-[10px] text-slate-500 font-normal">资金来源: 医院装备专项预算</span>
+                            <span className="text-[10px] text-slate-500 font-normal truncate">
+                              {selectedAppDetail.budgetPoolName || '医院装备专项预算'}
+                            </span>
                           </div>
                         </div>
+
+                        {/* 结构化可行性论证与闭环流转状态栏 */}
+                        <div className="grid grid-cols-12 divide-x divide-slate-700">
+                          <div className="col-span-2 bg-slate-100 p-2.5 font-bold text-slate-800 flex items-center justify-center text-center">
+                            存量防重与效益
+                          </div>
+                          <div className="col-span-4 p-2.5 text-slate-800 bg-white text-[11px] space-y-0.5">
+                            <div>
+                              院内同类现存：<strong className="font-mono">{selectedAppDetail.sameCategoryStockCount ?? 0}</strong> 台
+                              {selectedAppDetail.sourceScrapOrderId && (
+                                <span className="ml-2 text-rose-700 font-semibold">· 替换报废单 {selectedAppDetail.sourceScrapOrderId}</span>
+                              )}
+                            </div>
+                            <div className="text-slate-600">
+                              预期月工作量 {selectedAppDetail.expectedMonthlyExams || 180} 人次 × ¥{selectedAppDetail.expectedUnitFee || 180}
+                              {selectedAppDetail.estimatedPaybackMonths ? ` · 预估回本 ${selectedAppDetail.estimatedPaybackMonths} 个月` : ''}
+                            </div>
+                          </div>
+                          <div className="col-span-2 bg-slate-100 p-2.5 font-bold text-slate-800 flex items-center justify-center text-center">
+                            场地与人员准入
+                          </div>
+                          <div className="col-span-4 p-2.5 text-slate-700 bg-white text-[11px] space-y-0.5">
+                            <div>场地条件：{selectedAppDetail.sitePreparationStatus || '符合安装条件'}</div>
+                            <div>人员资质：{selectedAppDetail.staffQualificationStatus || '科室骨干齐备'}</div>
+                          </div>
+                        </div>
+
+                        {(selectedAppDetail.status === 'approved' || selectedAppDetail.status === 'archived') && (
+                          <div className="p-2.5 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-2 print:hidden">
+                            <div className="text-xs text-emerald-900">
+                              {selectedAppDetail.linkedProjectId
+                                ? `已自动下推至《设备项目台账》采购立项：#${selectedAppDetail.linkedProjectId}，可直接进入比价/招标与合同签订。`
+                                : '采购论证已终审通过，可一键下推至《设备项目台账》开展比价/招标与采购合同签订。'}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {selectedAppDetail.linkedProjectId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (onNavigateToProjectLedger) {
+                                      onNavigateToProjectLedger(selectedAppDetail.linkedProjectId);
+                                    } else {
+                                      window.dispatchEvent(new CustomEvent('medtech:focus-project-ledger', { detail: { projectId: selectedAppDetail.linkedProjectId } }));
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <span>前往采购项目 #{selectedAppDetail.linkedProjectId}</span>
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isPromotingProject}
+                                  onClick={() => handlePromoteApprovalToProject(selectedAppDetail)}
+                                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <span>{isPromotingProject ? '正在下推立项...' : '一键下推采购立项'}</span>
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </>
                     )}
 
@@ -1597,6 +1750,26 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                             <span>{selectedAppDetail.equipmentPurchaseDate}</span>
                             <span className="font-mono font-semibold text-slate-900 block">¥{selectedAppDetail.equipmentPurchasePrice?.toLocaleString()} 元</span>
                           </div>
+                          {(selectedAppDetail.status === 'approved' || selectedAppDetail.status === 'archived') && (
+                            <div className="col-span-12 p-2.5 bg-rose-50/70 border-t border-slate-300 flex flex-wrap items-center justify-between gap-2 print:hidden">
+                              <span className="text-xs text-rose-900">
+                                {selectedAppDetail.linkedScrapOrderId
+                                  ? `已自动同步至《设备报废处置》统一主线（处置单 ${selectedAppDetail.linkedScrapOrderId}），可继续办理环保/财政批复、残值竞拍与销账更新。`
+                                  : '报废鉴定已通过审批，请前往《设备报废处置》办理国资财政批复、残值处置及台账销账。'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onNavigateToScrapWorkflow) onNavigateToScrapWorkflow();
+                                  else window.dispatchEvent(new CustomEvent('medtech:navigate-tab', { detail: { tab: 'scrap_workflow' } }));
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <span>前往报废处置主线</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
                           <div className="col-span-2 bg-slate-100 p-2.5 font-bold text-slate-800 flex items-center justify-center text-center">
                             累计维修 / 预估残值
                           </div>
@@ -2213,6 +2386,111 @@ export const ApprovalsView: React.FC<ApprovalsViewProps> = ({
                         required
                         value={formData.estimatedBudget || 0}
                         onChange={(e) => setFormData(prev => ({ ...prev, estimatedBudget: Number(e.target.value) }))}
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs bg-white outline-none focus:border-blue-500 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 年度预算池强绑定与额度校验 */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">关联年度预算池（前置预算校验）</label>
+                      <select
+                        value={formData.budgetPoolId || ''}
+                        onChange={(e) => {
+                          const pool = budgetPools.find(p => p.id === e.target.value);
+                          setFormData(prev => ({
+                            ...prev,
+                            budgetPoolId: e.target.value,
+                            budgetPoolName: pool?.name || '',
+                            budgetAvailableSnapshot: pool?.remainingAmount
+                          }));
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs bg-white outline-none focus:border-blue-500"
+                      >
+                        <option value="">-- 选择归口年度预算池（推荐绑定） --</option>
+                        {budgetPools
+                          .filter(p => p.category === 'equipment_purchase' && p.status !== 'frozen')
+                          .map(pool => (
+                            <option key={pool.id} value={pool.id}>
+                              [{pool.fiscalYear} · {pool.department}] {pool.name}（可用 ¥{pool.remainingAmount.toLocaleString()}）
+                            </option>
+                          ))}
+                      </select>
+                      {selectedBudgetPoolObj && (
+                        <p className={`text-[11px] mt-1 font-mono ${
+                          (formData.estimatedBudget || 0) > selectedBudgetPoolObj.remainingAmount
+                            ? 'text-rose-600 font-semibold'
+                            : 'text-emerald-700'
+                        }`}>
+                          {(formData.estimatedBudget || 0) > selectedBudgetPoolObj.remainingAmount
+                            ? `超预算提醒：申请额 ¥${(formData.estimatedBudget || 0).toLocaleString()} 超出该池剩余额度 ¥${selectedBudgetPoolObj.remainingAmount.toLocaleString()}，需先增补预算！`
+                            : `预算校验通过：该池剩余可用 ¥${selectedBudgetPoolObj.remainingAmount.toLocaleString()}（当前执行率 ${selectedBudgetPoolObj.executionRate}%）`}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">院内同类存量防重核查（实时自动计算）</label>
+                      <div className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white flex items-center justify-between text-xs text-slate-700 font-mono">
+                        <span>全院同类在用：{sameCategoryStockMatch.count} 台</span>
+                        <span className="text-slate-500">本科室：{sameCategoryStockMatch.deptCount} 台</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        {sameCategoryStockMatch.count > 0
+                          ? `提示：全院已有 ${sameCategoryStockMatch.count} 台同类设备（正常 ${sameCategoryStockMatch.normalCount} 台），论证需说明无法院内调剂的理由。`
+                          : '输入拟购设备品类后自动比对全院台账存量，防范重复购置。'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 经济效益回本预测 + 场地与人员准入条件 */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">预期月工作量 (人次/月)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={formData.expectedMonthlyExams ?? 180}
+                        onChange={(e) => setFormData(prev => ({ ...prev, expectedMonthlyExams: Number(e.target.value) }))}
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs bg-white outline-none focus:border-blue-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">预计单次收费 (元)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={formData.expectedUnitFee ?? 180}
+                        onChange={(e) => setFormData(prev => ({ ...prev, expectedUnitFee: Number(e.target.value) }))}
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs bg-white outline-none focus:border-blue-500 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">静态投资回收期估算</label>
+                      <div className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white flex items-center text-xs font-mono font-semibold text-slate-800">
+                        {computedPaybackMonths > 0 ? `约 ${computedPaybackMonths} 个月（${(computedPaybackMonths / 12).toFixed(1)} 年）` : '待填写预算与收费'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">场地、水电与防护改造条件</label>
+                      <input
+                        type="text"
+                        value={formData.sitePreparationStatus || ''}
+                        onChange={(e) => setFormData(prev => ({ ...prev, sitePreparationStatus: e.target.value }))}
+                        placeholder="如：机房屏蔽防护、UPS供电及给排水条件已就绪"
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs bg-white outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">科室人员上岗资质配置</label>
+                      <input
+                        type="text"
+                        value={formData.staffQualificationStatus || ''}
+                        onChange={(e) => setFormData(prev => ({ ...prev, staffQualificationStatus: e.target.value }))}
+                        placeholder="如：已配备大型设备上岗证技师2名、骨干医师3名"
                         className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs bg-white outline-none focus:border-blue-500"
                       />
                     </div>

@@ -2,7 +2,8 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   MedicalEquipment,
   AuthUser,
-  ActiveTab
+  ActiveTab,
+  MobileInspectionAuditRecord
 } from '../types';
 import { DepartmentIndexedSelect } from './common/DepartmentIndexedSelect';
 import { Pagination } from './Pagination';
@@ -33,7 +34,11 @@ import {
   getUserDepartment
 } from '../utils/authUtils';
 import { matchesDepartment } from '../utils/masterData';
-import { getMonthlyFrameworkBatches } from '../utils/monthlyFrameworkData';
+import {
+  getMonthlyFrameworkBatches,
+  hydrateMonthlyFrameworkBatchesFromServer,
+  MONTHLY_FRAMEWORK_UPDATED_EVENT
+} from '../utils/monthlyFrameworkData';
 import { EngineeringWorkOrder } from '../types/dispatchTypes';
 import { sortWorkOrdersNewestFirst } from '../utils/dispatchData';
 import {
@@ -178,6 +183,60 @@ export const FormRecordsCenterView: React.FC<FormRecordsCenterViewProps> = ({
       });
     return () => {
       active = false;
+    };
+  }, []);
+
+  // Live backend mobile inspection audit records (for inspection category)
+  const [liveMobileInspections, setLiveMobileInspections] = useState<MobileInspectionAuditRecord[]>([]);
+  useEffect(() => {
+    let active = true;
+    const loadInspections = () => {
+      fetch('/api/inspections')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (!active) return;
+          if (json?.success && Array.isArray(json.data) && json.data.length > 0) {
+            setLiveMobileInspections(json.data);
+            return;
+          }
+          try {
+            const raw = localStorage.getItem('hospital-mobile-inspection-audits');
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) setLiveMobileInspections(parsed);
+            }
+          } catch {}
+        })
+        .catch(() => {
+          try {
+            const raw = localStorage.getItem('hospital-mobile-inspection-audits');
+            if (raw && active) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) setLiveMobileInspections(parsed);
+            }
+          } catch {}
+        });
+    };
+    loadInspections();
+    window.addEventListener('medtech:inspections-updated', loadInspections);
+    return () => {
+      active = false;
+      window.removeEventListener('medtech:inspections-updated', loadInspections);
+    };
+  }, []);
+
+  // Keep monthly framework sporadic repairs synced with backend updates
+  const [frameworkRevision, setFrameworkRevision] = useState<number>(0);
+  useEffect(() => {
+    let active = true;
+    void hydrateMonthlyFrameworkBatchesFromServer();
+    const bump = () => {
+      if (active) setFrameworkRevision((n) => n + 1);
+    };
+    window.addEventListener(MONTHLY_FRAMEWORK_UPDATED_EVENT, bump);
+    return () => {
+      active = false;
+      window.removeEventListener(MONTHLY_FRAMEWORK_UPDATED_EVENT, bump);
     };
   }, []);
 
@@ -788,6 +847,57 @@ export const FormRecordsCenterView: React.FC<FormRecordsCenterViewProps> = ({
       }
     }
 
+    // 4) Persisted mobile scan inspection audits -> inspection
+    const resultLabelMap: Record<string, string> = {
+      normal_present: '正常在位',
+      location_mismatch: '位置变动已纠偏',
+      fault_reported: '现场故障已报修',
+      missing_or_idle: '闲置/未见异常'
+    };
+    for (const rec of liveMobileInspections) {
+      if (deptRestricted && userDept && !matchesDepartment(rec.department || '', userDept)) continue;
+      const eq = rec.equipmentId ? equipmentById.get(rec.equipmentId) : undefined;
+      const ymd = normalizeYmd(rec.inspectionTime);
+      const statusText = resultLabelMap[rec.result] || rec.statusSnapshot || '已巡检';
+      inspection.push({
+        id: `mob_insp_${rec.id}`,
+        category: 'inspection',
+        formName: '移动扫码巡检与在位盘点单',
+        recordNo: rec.id,
+        date: ymd,
+        timestamp: rec.inspectionTime || ymd,
+        department: rec.department || eq?.department || '未分配科室',
+        equipmentId: rec.equipmentId,
+        equipmentName: rec.equipmentName || eq?.name || '未命名设备',
+        equipmentModel: rec.equipmentModel || eq?.model,
+        equipmentSn: eq?.sn,
+        codeId: eq?.codeId ? String(eq.codeId) : undefined,
+        operator: rec.inspectorName || '现场巡检员',
+        status: statusText,
+        statusTone: resolveStatusTone(statusText),
+        summary:
+          rec.remarks ||
+          `${statusText} · 外观${rec.appearanceCondition} / 电气${rec.electricalSafe ? '正常' : '异常'} / 附件${rec.accessoriesComplete ? '齐全' : '缺件'}`,
+        cost: 0,
+        sourceLabel: '移动扫码巡检',
+        equipment: eq,
+        detailFields: [
+          { label: '巡检单号', value: rec.id },
+          { label: '巡检时间', value: rec.inspectionTime || '-' },
+          { label: '巡检人员', value: [rec.inspectorName, rec.inspectorRole].filter(Boolean).join(' · ') || '-' },
+          { label: '巡检结论', value: statusText },
+          { label: '系统登记位置', value: rec.recordedLocation || '-' },
+          { label: '现场核查位置', value: rec.actualLocation || '-' },
+          { label: '位置核对', value: rec.locationMatched ? '位置相符' : '存在偏差/已纠偏' },
+          { label: '外观与清洁', value: `${rec.appearanceCondition} / ${rec.cleanliness}` },
+          { label: '电气与附件', value: `电源接地${rec.electricalSafe ? '正常' : '异常'} / 附件${rec.accessoriesComplete ? '齐全' : '缺件'}` },
+          ...(rec.batteryCondition ? [{ label: '电池状态', value: rec.batteryCondition }] : []),
+          ...(rec.repairRequestId ? [{ label: '联动报修单号', value: rec.repairRequestId }] : []),
+          ...(rec.remarks ? [{ label: '现场备注', value: rec.remarks }] : [])
+        ]
+      });
+    }
+
     const sortByDateDesc = (arr: UnifiedFormRecord[]) =>
       arr.sort((a, b) => (b.timestamp || b.date || '').localeCompare(a.timestamp || a.date || ''));
 
@@ -798,7 +908,7 @@ export const FormRecordsCenterView: React.FC<FormRecordsCenterViewProps> = ({
       metrology_qc: sortByDateDesc(metrology),
       loan_return: sortByDateDesc(loans)
     };
-  }, [equipmentList, liveWorkOrders, equipmentById, deptRestricted, userDept]);
+  }, [equipmentList, liveWorkOrders, liveMobileInspections, frameworkRevision, equipmentById, deptRestricted, userDept]);
 
   // Convert live Caoliao records into UnifiedFormRecord
   const caoliaoUnifiedRecords = useMemo<UnifiedFormRecord[]>(() => {

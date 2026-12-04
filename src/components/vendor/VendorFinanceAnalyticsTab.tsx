@@ -162,7 +162,7 @@ export const VendorFinanceAnalyticsTab: React.FC<VendorFinanceAnalyticsTabProps>
         <div className="bg-white border border-slate-200/90 rounded-xl p-3.5 shadow-2xs">
           <div className="text-[11px] font-semibold text-blue-600 mb-1 flex items-center justify-between">
             <span>医院财务在途电汇</span>
-            <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
+            <span className="w-2 h-2 rounded-full bg-blue-500"></span>
           </div>
           <div className="text-xl font-black text-blue-700 font-mono">
             ¥{totalInTransit.toLocaleString()}

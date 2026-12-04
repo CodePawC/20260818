@@ -88,6 +88,10 @@ export interface EquipmentScrapOrder {
   isLedgerDeregistered: boolean; // 是否已完成资产台账核销
   deregisteredAt?: string;
   deregisteredBy?: string;
+  // 全生命周期闭环联动溯源
+  linkedApprovalId?: string;             // 关联的审批中心报废申请单 ID
+  linkedReplacementDemandId?: string;    // 已纳入的更新预算需求池 ID
+  linkedReplacementApprovalId?: string;  // 已发起的替换更新采购论证单 ID
   createdAt: string;
   updatedAt: string;
 }

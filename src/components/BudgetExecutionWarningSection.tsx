@@ -58,6 +58,42 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
   const [showTrajectoryChart, setShowTrajectoryChart] = useState<boolean>(true);
   const [selectedTrajectoryId, setSelectedTrajectoryId] = useState<string | undefined>(undefined);
   const chartSectionRef = useRef<HTMLDivElement | null>(null);
+  const [enqueuedDemandMap, setEnqueuedDemandMap] = useState<Record<string, boolean>>({});
+  const [enqueuingId, setEnqueuingId] = useState<string | null>(null);
+
+  const handleEnqueueHighRiskToBudgetPool = async (
+    profile: EquipmentBudgetExecutionProfile,
+    rawEquipment: MedicalEquipment
+  ) => {
+    if (enqueuingId || enqueuedDemandMap[profile.equipmentId]) return;
+    setEnqueuingId(profile.equipmentId);
+    try {
+      const res = await fetch('/api/lifecycle/replacement-demands', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetFiscalYear: new Date().getFullYear() + 1,
+          source: profile.warningLevel === 'exceeded' ? 'high_repair_ratio' : 'overdue_service',
+          sourceEquipmentId: rawEquipment.id,
+          sourceEquipmentName: rawEquipment.name,
+          sourceAssetNo: rawEquipment.assetNo || rawEquipment.id,
+          department: rawEquipment.department,
+          targetEquipmentName: `${rawEquipment.name}（超限更新替代）`,
+          targetCount: 1,
+          estimatedBudget: Math.max(30000, Math.round(profile.purchasePrice)),
+          salvageOffsetAmount: Math.round(profile.purchasePrice * 0.05),
+          priority: profile.warningLevel === 'exceeded' ? 'critical' : 'high',
+          reason: `预算执行预警回流：累计维保已达上限 ${profile.budgetExecutionRate}%（已服役 ${profile.serviceYears} 年 / 标称 ${profile.expectedLifespanYears} 年），建议停止大修并纳入下期更新预算。`
+        })
+      });
+      const json = await res.json();
+      if (res.ok && json?.success) {
+        setEnqueuedDemandMap(prev => ({ ...prev, [profile.equipmentId]: true }));
+      }
+    } finally {
+      setEnqueuingId(null);
+    }
+  };
 
   // 全局概览统计
   const overviewStats = useMemo(() => {
@@ -529,10 +565,31 @@ export const BudgetExecutionWarningSection: React.FC<BudgetExecutionWarningSecti
                       <button
                         type="button"
                         onClick={() => onViewDeviceDetail(rawEquipment)}
-                        className="px-2.5 py-1 text-xs bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold rounded border border-slate-200 transition flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1 text-xs bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold rounded border border-slate-200 transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <Eye className="w-3 h-3" />
                         <span>全生命周期档案</span>
+                      </button>
+                    )}
+                    {(profile.warningLevel === 'exceeded' || profile.warningLevel === 'approaching') && (
+                      <button
+                        type="button"
+                        disabled={enqueuingId === profile.equipmentId || Boolean(enqueuedDemandMap[profile.equipmentId])}
+                        onClick={() => void handleEnqueueHighRiskToBudgetPool(profile, rawEquipment)}
+                        className={`px-2.5 py-1 text-xs font-semibold rounded border transition flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                          enqueuedDemandMap[profile.equipmentId]
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        <Coins className="w-3 h-3" />
+                        <span>
+                          {enqueuedDemandMap[profile.equipmentId]
+                            ? '已纳入更新池'
+                            : enqueuingId === profile.equipmentId
+                            ? '提交中...'
+                            : '纳入更新预算池'}
+                        </span>
                       </button>
                     )}
                   </div>

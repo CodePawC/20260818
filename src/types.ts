@@ -19,7 +19,7 @@ export interface MetrologyCatalogueItem {
   notes?: string;
 }
 
-export type ActiveTab = 'welcome' | 'department_timeline' | 'ledger' | 'non_medical_ledger' | 'terminal_management' | 'special_equipment' | 'hyperbaric_chamber' | 'radiation_safety' | 'project_ledger' | 'contract_invoice' | 'dashboard' | 'maintenance' | 'laminar_health' | 'repairs' | 'form_records_center' | 'dispatch' | 'duty_roster' | 'parts_inventory' | 'adverse_events' | 'emergency_reserve' | 'tracking' | 'analytics' | 'roi' | 'drg_cost_audit' | 'ai' | 'partners' | 'master_data' | 'approvals' | 'mobile_inspection' | 'vendor_collaboration' | 'factory_repair_workflow' | 'repair_closed_loop' | 'regulations' | 'project_concluding' | 'ai_config' | 'database_backup' | 'system_update' | 'system_ops' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'mobile_collaboration' | 'accreditation_quality' | 'scrap_workflow' | 'smart_management' | 'digital_twin_sandbox' | 'user_manual' | 'regulatory_platforms' | 'personal_settings';
+export type ActiveTab = 'welcome' | 'department_timeline' | 'ledger' | 'non_medical_ledger' | 'terminal_management' | 'special_equipment' | 'hyperbaric_chamber' | 'radiation_safety' | 'project_ledger' | 'contract_invoice' | 'budget_management' | 'usage_training' | 'dashboard' | 'maintenance' | 'laminar_health' | 'repairs' | 'form_records_center' | 'dispatch' | 'duty_roster' | 'parts_inventory' | 'adverse_events' | 'emergency_reserve' | 'tracking' | 'analytics' | 'roi' | 'drg_cost_audit' | 'ai' | 'partners' | 'master_data' | 'approvals' | 'mobile_inspection' | 'vendor_collaboration' | 'factory_repair_workflow' | 'repair_closed_loop' | 'regulations' | 'project_concluding' | 'ai_config' | 'database_backup' | 'system_update' | 'system_ops' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'mobile_collaboration' | 'accreditation_quality' | 'scrap_workflow' | 'smart_management' | 'digital_twin_sandbox' | 'user_manual' | 'regulatory_platforms' | 'personal_settings';
 
 // ==================== 草料二维码接口对接与分类映射规则配置 ====================
 export interface CaoliaoCategoryMappingRule {
@@ -597,6 +597,13 @@ export interface MedicalEquipment {
 
   // 新机入库与开箱验收纸质档案 (New Equipment Inbound Unboxing & Acceptance Dossier)
   acceptanceDossier?: EquipmentAcceptanceDossier;
+  commissioningStatus?: import('./types/lifecycleLoopTypes').CommissioningGateStatus;
+  commissioningGate?: import('./types/lifecycleLoopTypes').EquipmentCommissioningGate;
+  /** 关联标准固定资产入库单号与财务/国资回写信息 */
+  fixedAssetInboundVoucherNo?: string;
+  fixedAssetDecision?: import('./types/fixedAssetInboundTypes').AssetAccountingDecision;
+  financeAssetCardNo?: string;
+  financeVoucherNo?: string;
 
   // 手术室层流净化机组初/中/高三级过滤器周期追踪与扫码更换存证
   laminarFilterConfig?: LaminarFilterConfig;
@@ -608,6 +615,7 @@ export interface MedicalEquipment {
   purchaseDate?: string; // 购入日期
   purchasePrice?: number; // 购入价格
   supplier?: string; // 供应商
+  contractNo?: string; // 关联采购合同编号（合同验收自动建账溯源）
   warrantyUntil?: string; // 保修到期
   lastMaintenanceDate?: string; // 上次维保
   nextMaintenanceDate?: string; // 下次维保

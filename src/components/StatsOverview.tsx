@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { SystemStats, MedicalEquipment } from '../types';
-import { ShieldCheck, Wrench, AlertTriangle, Coins, Layers, ExternalLink, ArrowUpRight, CheckCircle2, Landmark, Wind } from 'lucide-react';
+import { ShieldCheck, Wrench, AlertTriangle, Coins, Layers, ExternalLink, ArrowUpRight, CheckCircle2, Landmark } from 'lucide-react';
 import { RepairExpenseDetailModal } from './RepairExpenseDetailModal';
 import { MonthlyFinanceReportModal } from './MonthlyFinanceReportModal';
 
@@ -91,14 +91,8 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
   return (
     <>
       {onToggleIncludeNonMedicalSpecial && nonMedicalSpecialCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-2xl bg-[var(--app-surface)] border border-[var(--app-border)] shadow-[var(--app-shadow-card)] text-[0.78rem] shrink-0">
-          <div className="flex items-center gap-2 text-[var(--app-text-secondary)]">
-            <Wind className="w-3.5 h-3.5 text-[var(--app-accent)] shrink-0" />
-            <span>
-              资产口径：{includeNonMedicalSpecial ? '医疗器械 + 非医特殊设备' : '仅统计医疗器械（已自动剔除非医特殊设备）'}
-            </span>
-          </div>
-          <label className="inline-flex items-center gap-2 font-medium text-[var(--app-text)] cursor-pointer select-none">
+        <div className="flex items-center justify-end text-[0.78rem] shrink-0">
+          <label className="inline-flex items-center gap-2 font-medium text-[var(--app-text-secondary)] hover:text-[var(--app-text)] cursor-pointer select-none">
             <input
               type="checkbox"
               checked={includeNonMedicalSpecial}
@@ -106,7 +100,7 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
               className="rounded border-[var(--app-border-strong)] accent-[var(--app-accent)] cursor-pointer"
             />
             <span>包含非医特殊设备</span>
-            <span className="font-mono tabular-nums text-[var(--app-text-muted)]">({nonMedicalSpecialCount}台)</span>
+            <span className="font-mono tabular-nums text-[var(--app-text-muted)]">{nonMedicalSpecialCount}</span>
           </label>
         </div>
       )}
@@ -135,11 +129,6 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
             <span className="text-[0.74rem] text-[var(--app-text-secondary)] font-mono tabular-nums shrink-0">
               原值 ￥{(stats.totalValue / 10000).toFixed(1)}万
             </span>
-          </div>
-
-          <div className="mt-2.5 flex items-center justify-between text-[0.72rem] text-[var(--app-text-muted)]">
-            <span>全部在册台账</span>
-            <span className="font-mono tabular-nums text-[var(--app-accent)] font-medium">100%</span>
           </div>
         </div>
 
@@ -232,14 +221,7 @@ export const StatsOverview: React.FC<StatsOverviewProps> = ({
               </span>
               <span className="text-[0.75rem] text-[var(--app-text-muted)] font-normal">台</span>
             </div>
-            <span className={`text-[0.74rem] font-medium shrink-0 ${stats.faultCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-[var(--app-text-muted)]'}`}>
-              {stats.faultCount > 0 ? '急需派工' : '无未决故障'}
-            </span>
-          </div>
-
-          <div className="mt-2.5 flex items-center justify-between text-[0.72rem]">
-            <span className="text-[var(--app-text-muted)]">{stats.faultCount > 0 ? '已暂停使用' : '全部可用'}</span>
-            <span className={`font-mono tabular-nums font-medium ${stats.faultCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+            <span className={`text-[0.74rem] font-mono tabular-nums font-medium shrink-0 ${stats.faultCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
               故障率 {faultRate}%
             </span>
           </div>

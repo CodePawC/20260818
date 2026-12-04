@@ -39,7 +39,8 @@ import {
   X,
   Activity,
   GitBranch,
-  Users
+  Users,
+  Printer
 } from 'lucide-react';
 import jsQR from 'jsqr';
 import { ActiveTab, MedicalEquipment } from '../types';
@@ -53,6 +54,12 @@ import {
   fetchBidirectionalOverview,
   saveBidirectionalConfig
 } from '../utils/caoliaoWritebackClient';
+import {
+  BadgePrintItem,
+  loadBadgePrintPrefs,
+  printEquipmentBadges
+} from '../utils/badgePrintEngine';
+import { loadNiimbotB32Settings, niimbotB32Client } from '../utils/niimbotB32Sdk';
 
 interface CaoliaoIntegrationViewProps {
   equipmentList?: MedicalEquipment[];
@@ -153,6 +160,8 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
   const [allCodesPage, setAllCodesPage] = useState(1);
   const [isLoadingAllCodes, setIsLoadingAllCodes] = useState(false);
   const [previewBadgeItem, setPreviewBadgeItem] = useState<any | null>(null);
+  const [selectedBadgeRowsMap, setSelectedBadgeRowsMap] = useState<Record<string, any>>({});
+  const [isBatchPrintingBadges, setIsBatchPrintingBadges] = useState(false);
 
   // 扫码输入与联动结果
   const [scanInput, setScanInput] = useState('麻醉手术科-病人监护仪');
@@ -178,6 +187,91 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
   const showToast = (type: 'success' | 'error', text: string) => {
     setToastNotice({ type, text });
     setTimeout(() => setToastNotice(null), 3500);
+  };
+
+  const buildBadgeItemFromRow = (row: any): BadgePrintItem => {
+    const codeId = String(row.codeId || row.caoliaoCodeId || row.id || '').trim();
+    return {
+      id: String(row.linkedEquipmentId || row.id || codeId || 'badge'),
+      name: row.productName || row.caoliaoProductName || row.name || row.codeName || '未命名设备',
+      model: row.model,
+      sn: row.sn,
+      registrationNo: row.registrationNo,
+      department: row.department || row.directory,
+      category: row.category || row.templateName || '医疗器械',
+      assetNo: row.assetNo || row.linkedEquipmentId || codeId,
+      codeId,
+      caoliaoUrl: row.url || row.caoliaoUrl,
+      uploadedImageUrl: row.labelImageUrl || row.caoliaoLabelImageUrl
+    };
+  };
+
+  const handlePrintCaoliaoRows = async (rows: any[], documentTitle?: string) => {
+    if (!rows || rows.length === 0 || isBatchPrintingBadges) return;
+    setIsBatchPrintingBadges(true);
+    try {
+      const prefs = loadBadgePrintPrefs();
+      const items = rows.map(buildBadgeItemFromRow);
+
+      if (prefs.paperMode === 'niimbot_b32') {
+        await niimbotB32Client.printBadges(items, {
+          sizePreset: prefs.sizePreset,
+          styleMode: 'caoliao_mint',
+          copies: 1,
+          settings: loadNiimbotB32Settings()
+        });
+        showToast('success', `精臣 B32 已完成打印，共输出 ${items.length} 张标识牌`);
+        return;
+      }
+
+      await printEquipmentBadges(items, {
+        styleMode: 'caoliao_mint',
+        paperMode: prefs.paperMode,
+        sizePreset: prefs.sizePreset,
+        copies: 1,
+        showCutLines: prefs.showCutLines,
+        documentTitle: documentTitle || `设备管理标识牌_${rows.length}张`
+      });
+    } catch (e: any) {
+      console.error('Print caoliao badges error:', e);
+      showToast('error', e?.message || '标识牌打印准备失败，请重试');
+    } finally {
+      setIsBatchPrintingBadges(false);
+    }
+  };
+
+  const selectedBadgeRows = Object.values(selectedBadgeRowsMap);
+  const currentPageAllSelected =
+    allCodesData.data.length > 0 &&
+    allCodesData.data.every((r) => Boolean(selectedBadgeRowsMap[String(r.codeId)]));
+
+  const toggleSelectBadgeRow = (row: any) => {
+    const key = String(row.codeId);
+    setSelectedBadgeRowsMap((prev) => {
+      const next = { ...prev };
+      if (next[key]) {
+        delete next[key];
+      } else {
+        next[key] = row;
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAllCurrentPage = () => {
+    setSelectedBadgeRowsMap((prev) => {
+      const next = { ...prev };
+      if (currentPageAllSelected) {
+        for (const r of allCodesData.data) {
+          delete next[String(r.codeId)];
+        }
+      } else {
+        for (const r of allCodesData.data) {
+          next[String(r.codeId)] = r;
+        }
+      }
+      return next;
+    });
   };
 
   const loadBidirectionalOverview = async () => {
@@ -1621,6 +1715,16 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
+                            onClick={() => handlePrintCaoliaoRows([item], `设备标识牌_${item.caoliaoProductName || item.name}`)}
+                            disabled={isBatchPrintingBadges}
+                            title="按上次保存的纸张与尺寸直接打印"
+                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white rounded text-xs font-bold transition cursor-pointer shadow-2xs inline-flex items-center gap-1"
+                          >
+                            <Printer className="w-3 h-3" />
+                            <span>打印</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setPreviewBadgeItem({
                               codeId: item.codeId,
                               url: item.caoliaoUrl,
@@ -1759,6 +1863,51 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
               >
                 检索活码库
               </button>
+
+              {selectedBadgeRows.length > 0 ? (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isBatchPrintingBadges}
+                    onClick={() =>
+                      handlePrintCaoliaoRows(
+                        selectedBadgeRows,
+                        `批量打印标识牌_${selectedBadgeRows.length}张`
+                      )
+                    }
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>
+                      {isBatchPrintingBadges
+                        ? '正在排版...'
+                        : `批量打印 (${selectedBadgeRows.length})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBadgeRowsMap({})}
+                    className="px-2 py-1.5 text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    清空
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isBatchPrintingBadges || allCodesData.data.length === 0}
+                  onClick={() =>
+                    handlePrintCaoliaoRows(
+                      allCodesData.data,
+                      `标识牌_第${allCodesPage}页_${allCodesData.data.length}张`
+                    )
+                  }
+                  className="px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>打印本页</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1766,7 +1915,16 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-100/80 text-slate-700 border-b border-slate-200 font-semibold">
                 <tr>
-                  <th className="px-4 py-3">code_id</th>
+                  <th className="pl-4 pr-2 py-3 w-9">
+                    <input
+                      type="checkbox"
+                      checked={currentPageAllSelected}
+                      onChange={toggleSelectAllCurrentPage}
+                      aria-label="全选本页活码"
+                      className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer align-middle"
+                    />
+                  </th>
+                  <th className="px-3 py-3">code_id</th>
                   <th className="px-3 py-3">草料活码名称 / 商品名</th>
                   <th className="px-3 py-3">模板 / 目录分类</th>
                   <th className="px-3 py-3">型号 / 出厂编号 (SN)</th>
@@ -1779,69 +1937,101 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {isLoadingAllCodes ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                    <td colSpan={9} className="py-10 text-center text-slate-400">
                       <RefreshCw className="w-5 h-5 animate-spin mx-auto text-emerald-600 mb-2" />
                       <span>正在读取草料全量活码数据库...</span>
                     </td>
                   </tr>
                 ) : allCodesData.data.length > 0 ? (
-                  allCodesData.data.map((row) => (
-                    <tr key={row.codeId} className="hover:bg-slate-50 transition">
-                      <td className="px-4 py-3 font-mono font-bold text-emerald-800 whitespace-nowrap">
-                        {row.codeId}
-                      </td>
-                      <td className="px-3 py-3 min-w-[200px]">
-                        <div className="font-bold text-slate-900">{row.productName || row.codeName}</div>
-                        {row.codeName && row.codeName !== row.productName && (
-                          <div className="text-[11px] text-slate-500">{row.codeName}</div>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-slate-700 whitespace-nowrap">
-                        <div className="font-medium">{row.templateName}</div>
-                        <div className="text-[11px] text-slate-500">{row.department || row.directory}</div>
-                      </td>
-                      <td className="px-3 py-3 font-mono text-slate-700 whitespace-nowrap">
-                        <div>{row.model || '-'}</div>
-                        <div className="text-[11px] text-slate-500">SN: {row.sn || '-'}</div>
-                      </td>
-                      <td className="px-3 py-3 font-mono text-slate-700 whitespace-nowrap">
-                        {row.registrationNo || <span className="text-slate-400">-</span>}
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap text-slate-600 font-mono">
-                        <span>{row.photos?.length || 0}图</span>
-                        <span className="mx-1 text-slate-300">/</span>
-                        <span>{row.manuals?.length || 0}册</span>
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        {row.url ? (
-                          <a
-                            href={row.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-mono text-[11px]"
-                          >
-                            <span>扫码页</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        ) : (
-                          <span className="text-slate-400">-</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewBadgeItem(row)}
-                          className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
-                        >
-                          <QrCode className="w-3 h-3" />
-                          <span>查看标识牌</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                  allCodesData.data.map((row) => {
+                    const isChecked = Boolean(selectedBadgeRowsMap[String(row.codeId)]);
+                    return (
+                      <tr
+                        key={row.codeId}
+                        className={`transition ${isChecked ? 'bg-emerald-50/50' : 'hover:bg-slate-50'}`}
+                      >
+                        <td className="pl-4 pr-2 py-3 w-9">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectBadgeRow(row)}
+                            aria-label={`选择 ${row.productName || row.codeName || row.codeId}`}
+                            className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer align-middle"
+                          />
+                        </td>
+                        <td className="px-3 py-3 font-mono font-bold text-emerald-800 whitespace-nowrap">
+                          {row.codeId}
+                        </td>
+                        <td className="px-3 py-3 min-w-[200px]">
+                          <div className="font-bold text-slate-900">{row.productName || row.codeName}</div>
+                          {row.codeName && row.codeName !== row.productName && (
+                            <div className="text-[11px] text-slate-500">{row.codeName}</div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-slate-700 whitespace-nowrap">
+                          <div className="font-medium">{row.templateName}</div>
+                          <div className="text-[11px] text-slate-500">{row.department || row.directory}</div>
+                        </td>
+                        <td className="px-3 py-3 font-mono text-slate-700 whitespace-nowrap">
+                          <div>{row.model || '-'}</div>
+                          <div className="text-[11px] text-slate-500">SN: {row.sn || '-'}</div>
+                        </td>
+                        <td className="px-3 py-3 font-mono text-slate-700 whitespace-nowrap">
+                          {row.registrationNo || <span className="text-slate-400">-</span>}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap text-slate-600 font-mono">
+                          <span>{row.photos?.length || 0}图</span>
+                          <span className="mx-1 text-slate-300">/</span>
+                          <span>{row.manuals?.length || 0}册</span>
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          {row.url ? (
+                            <a
+                              href={row.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-mono text-[11px]"
+                            >
+                              <span>扫码页</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBatchPrintingBadges}
+                              onClick={() =>
+                                handlePrintCaoliaoRows(
+                                  [row],
+                                  `设备标识牌_${row.productName || row.codeName || row.codeId}`
+                                )
+                              }
+                              title="直接打印标识牌"
+                              className="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white rounded text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
+                            >
+                              <Printer className="w-3 h-3" />
+                              <span>打印</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewBadgeItem(row)}
+                              className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
+                            >
+                              <QrCode className="w-3 h-3" />
+                              <span>查看标识牌</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 ) : (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                    <td colSpan={9} className="py-10 text-center text-slate-400">
                       未找到匹配的草料活码记录
                     </td>
                   </tr>

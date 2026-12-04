@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { EngineeringWorkOrder, BiomedicalEngineerProfile, OutsourcedDispatchMeta } from '../types/dispatchTypes';
 import { ImmediateReconciliationItem } from './ImmediateReconciliationPanel';
-import { RepairAlertPopupModal, RepairAlertData } from './RepairAlertPopupModal';
 import { RepairReportDetailModal, RepairReportDetailData } from './RepairReportDetailModal';
 import { DispatchAssignModal } from './DispatchAssignModal';
 import { FieldOperationModal } from './FieldOperationModal';
@@ -109,7 +108,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // RBAC 权限开关
   const allowDispatch = canDispatchWorkOrder(currentUser);
   const allowRepair = canInitiateRepair(currentUser);
-  const canViewCaoliaoLogsTab = canAccessTab(currentUser, 'caoliao_webhook_logs');
 
   // 日程工作列表与持久化
   const [scheduleItems, setScheduleItems] = useState<WorkScheduleItem[]>(() => loadScheduleItems());
@@ -181,7 +179,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [liveWorkOrders, setLiveWorkOrders] = useState<EngineeringWorkOrder[]>([]);
 
   // 各类闭环弹窗状态
-  const [activeRepairAlert, setActiveRepairAlert] = useState<RepairAlertData | null>(null);
   const [selectedRepairDetail, setSelectedRepairDetail] = useState<RepairReportDetailData | null>(null);
   const [localAssigningOrder, setLocalAssigningOrder] = useState<EngineeringWorkOrder | null>(null);
   const [localFieldOrder, setLocalFieldOrder] = useState<EngineeringWorkOrder | null>(null);
@@ -216,64 +213,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     };
 
-    let lastAlertId = '';
-    const checkLatestAlert = async () => {
-      try {
-        const res = await fetch('/api/caoliao/latest-alert');
-        const json = await res.json();
-        if (isMounted && json.success && json.hasNewAlert && json.alert) {
-          setActiveRepairAlert(json.alert);
-          if (json.alert.id !== lastAlertId) {
-            lastAlertId = json.alert.id;
-            fetchLiveWorkOrders();
-            window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
-          }
-        }
-      } catch {
-        // 静默容错
-      }
-    };
-
-    checkLatestAlert();
     fetchLiveWorkOrders();
     const bootCatchupTimer = setTimeout(fetchLiveWorkOrders, 2800);
-    const pollTimer = setInterval(() => {
-      checkLatestAlert();
-      fetchLiveWorkOrders();
-    }, 5000);
-
-    const handleAlertReceived = (e: any) => {
-      fetchLiveWorkOrders();
-      if (e.detail?.alert) {
-        setActiveRepairAlert(e.detail.alert);
-        lastAlertId = e.detail.alert.id;
-      } else if (e.detail?.workOrderId) {
-        setActiveRepairAlert({
-          id: `ALERT-${Date.now()}`,
-          timestamp: '刚刚',
-          workOrderId: e.detail.workOrderId,
-          equipmentId: e.detail.matchedEquipmentId || '',
-          equipmentName: e.detail.equipmentName || '报修设备',
-          department: e.detail.department || '临床科室',
-          reporterName: e.detail.reporterName || '临床医护',
-          reporterPhone: e.detail.reporterPhone || '',
-          faultDescription: e.detail.faultDescription || '现场扫码报修：设备运行异常，需医工人员及时核查处置',
-          urgency: e.detail.urgency || 'P1',
-          source: '草料二维码现场扫码',
-          isRead: false
-        });
-      }
-    };
+    const pollTimer = setInterval(fetchLiveWorkOrders, 5000);
 
     const handleWorkOrdersUpdated = () => {
       fetchLiveWorkOrders();
     };
-    const handleAlertDismissed = () => {
-      setActiveRepairAlert(null);
-    };
 
-    window.addEventListener('caoliao_repair_received', handleAlertReceived);
-    window.addEventListener('caoliao_alert_dismissed', handleAlertDismissed);
+    window.addEventListener('caoliao_repair_received', handleWorkOrdersUpdated);
     window.addEventListener('work_orders_updated', handleWorkOrdersUpdated);
     window.addEventListener('medical_equipment_updated', handleWorkOrdersUpdated);
 
@@ -281,22 +229,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       isMounted = false;
       clearTimeout(bootCatchupTimer);
       clearInterval(pollTimer);
-      window.removeEventListener('caoliao_repair_received', handleAlertReceived);
-      window.removeEventListener('caoliao_alert_dismissed', handleAlertDismissed);
+      window.removeEventListener('caoliao_repair_received', handleWorkOrdersUpdated);
       window.removeEventListener('work_orders_updated', handleWorkOrdersUpdated);
       window.removeEventListener('medical_equipment_updated', handleWorkOrdersUpdated);
     };
   }, []);
-
-  const handleDismissRepairAlert = async () => {
-    setActiveRepairAlert(null);
-    window.dispatchEvent(new CustomEvent('caoliao_alert_dismissed'));
-    try {
-      await fetch('/api/caoliao/dismiss-alert', { method: 'POST' });
-    } catch {
-      // ignore
-    }
-  };
 
   // 大盘内直接暂存预派工 (拟定工程师，留存内部讨论)
   const handleLocalPreDispatch = async (
@@ -1033,78 +970,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       )}
-
-      {/* ==================== 4. 实时草料二维码报修弹出消息模态框 ==================== */}
-      <RepairAlertPopupModal
-        alert={activeRepairAlert}
-        onClose={handleDismissRepairAlert}
-        onFastDispatch={(device, alertData) => {
-          const order = liveWorkOrders.find(
-            o => o.id === alertData?.workOrderId || (alertData?.rawRecordNo && o.caoliaoRecordNo === alertData?.rawRecordNo)
-          ) || {
-            id: alertData?.workOrderId || `WO-${Date.now().toString().slice(-6)}`,
-            equipmentId: device?.id || alertData?.equipmentId || '',
-            equipmentName: device?.name || alertData?.equipmentName || '报修设备',
-            equipmentModel: device?.model || '',
-            equipmentSn: device?.sn || alertData?.sn || '',
-            department: device?.department || alertData?.department || '临床科室',
-            location: device?.location || '诊疗室现场',
-            reporterName: alertData?.reporterName || '临床医护',
-            reporterPhone: alertData?.reporterPhone || '',
-            reportTime: alertData?.timestamp || '',
-            priority: (alertData?.urgency === 'P1' ? 'P1_CRITICAL' : 'P2_URGENT') as any,
-            workOrderType: 'emergency_breakdown' as const,
-            faultDescription: alertData?.faultDescription || '临床设备故障现场报修',
-            status: 'pending_dispatch' as const,
-            biomedicalGroup: '超声与综合诊疗组' as const,
-            source: 'caoliao' as const,
-            caoliaoRecordNo: alertData?.rawRecordNo,
-            photoUrl: alertData?.photoUrl,
-            partsReplaced: [],
-            totalRepairCost: 0,
-            totalDowntimeHours: 0.2,
-            slaResponseLimitMinutes: 30,
-            slaRepairLimitHours: 4,
-            isSlaResponseMet: false,
-            isSlaRepairMet: false
-          };
-          if (onDirectDispatch) {
-            onDirectDispatch(order);
-          } else {
-            setLocalAssigningOrder(order as any);
-          }
-        }}
-        onViewLogs={
-          canViewCaoliaoLogsTab
-            ? () => {
-                onNavigateToTab?.('caoliao_webhook_logs');
-              }
-            : undefined
-        }
-        onViewEquipmentDetail={device => {
-          onSelectDeviceDetail(device);
-        }}
-        onViewRepairDetail={alert => {
-          setSelectedRepairDetail({
-            id: alert.workOrderId,
-            workOrderId: alert.workOrderId,
-            recordNo: alert.rawRecordNo,
-            timestamp: alert.timestamp,
-            equipmentId: alert.equipmentId,
-            equipmentName: alert.equipmentName,
-            equipmentSn: alert.sn,
-            department: alert.department,
-            reporterName: alert.reporterName,
-            reporterPhone: alert.reporterPhone,
-            faultDescription: alert.faultDescription,
-            photoUrl: alert.photoUrl,
-            urgency: alert.urgency,
-            source: alert.source
-          });
-        }}
-        equipmentList={equipmentList}
-        currentUser={currentUser}
-      />
 
       {/* ==================== 5. 报修工单完整详情模态框 ==================== */}
       <RepairReportDetailModal

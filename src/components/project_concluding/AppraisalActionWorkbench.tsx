@@ -213,8 +213,8 @@ export const AppraisalActionWorkbench: React.FC<AppraisalActionWorkbenchProps> =
             </span>
           </div>
           <div className="text-xs text-slate-300 flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>3项不足整改 + 3项深入研究方向 全部在原型中落地闭环</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span>3项不足整改 + 3项深入研究方向已闭环</span>
           </div>
         </div>
 

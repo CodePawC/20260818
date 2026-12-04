@@ -13,7 +13,9 @@ import {
   saveStoredSpareParts,
   saveStoredStockTransactions,
   loadStoredSpareParts,
-  loadStoredStockTransactions
+  loadStoredStockTransactions,
+  hydrateSparePartsFromServer,
+  SPARE_PARTS_UPDATED_EVENT
 } from '../utils/sparePartsData';
 import {
   Package,
@@ -91,6 +93,27 @@ export const SparePartsWarehouseView: React.FC<SparePartsWarehouseViewProps> = (
       setInternalTransactions(propTransactionsList);
     }
   }, [propTransactionsList]);
+
+  // 启动时从服务端拉取最新备件库存与流水，支持多终端同步
+  useEffect(() => {
+    let active = true;
+    const syncLocal = () => {
+      if (!active || propPartsList) return;
+      setInternalParts(loadStoredSpareParts());
+      setInternalTransactions(loadStoredStockTransactions());
+    };
+    hydrateSparePartsFromServer().then(synced => {
+      if (active && synced && !propPartsList) {
+        setInternalParts(synced.parts);
+        setInternalTransactions(synced.transactions);
+      }
+    });
+    window.addEventListener(SPARE_PARTS_UPDATED_EVENT, syncLocal);
+    return () => {
+      active = false;
+      window.removeEventListener(SPARE_PARTS_UPDATED_EVENT, syncLocal);
+    };
+  }, [propPartsList]);
 
   // Safe active references
   const currentParts = useMemo(() => {

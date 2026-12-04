@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Building2, ArrowLeft, Printer, FileSpreadsheet, 
   Wrench, Users, Receipt, ChevronDown, Check,
   Sparkles, Layers, LayoutDashboard, Award, Coins,
   ShieldCheck, Upload, TrendingUp, Calendar, ChevronRight,
-  FileCheck2, AlertTriangle, ExternalLink, HelpCircle
+  FileCheck2, AlertTriangle, ExternalLink, HelpCircle,
+  KeyRound, LogOut, ChevronsUpDown, Eye, EyeOff, X,
+  AlertCircle, CheckCircle2, RefreshCw
 } from 'lucide-react';
 import { 
   VendorCollaborationOrder, 
@@ -15,6 +17,7 @@ import {
   BidSubmission
 } from '../types/vendorCollaborationTypes';
 import { VENDOR_ACCOUNTS, matchesVendorAccount } from '../utils/vendorCollaborationData';
+import { setAuthSessionToken } from '../utils/authFetch';
 import { 
   getBiddingProjects, 
   saveBiddingProjects,
@@ -42,6 +45,7 @@ interface VendorPortalViewProps {
   onUpdateOrder: (updatedOrder: VendorCollaborationOrder) => void;
   onLogout: () => void;
   onSwitchVendor?: (vendor: VendorUserAccount) => void;
+  isHospitalPreview?: boolean;
 }
 
 export type VendorPortalTab = 
@@ -61,9 +65,31 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
   onUpdateOrder,
   onLogout,
   onSwitchVendor,
+  isHospitalPreview = false,
 }) => {
   // 左侧主菜单标签，默认进入主页数据简要分析
   const [activeMainTab, setActiveMainTab] = useState<VendorPortalTab>('HOME');
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPwdFields, setShowPwdFields] = useState(false);
+  const [pwdError, setPwdError] = useState('');
+  const [pwdSuccess, setPwdSuccess] = useState('');
+  const [isSavingPwd, setIsSavingPwd] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showAccountMenu) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setShowAccountMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [showAccountMenu]);
 
   // 数据集状态
   const [biddingProjects, setBiddingProjects] = useState<BiddingProject[]>(() => getBiddingProjects());
@@ -275,6 +301,50 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
     setShowDossierModal(true);
   };
 
+  const handleVendorPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdError('');
+    setPwdSuccess('');
+    if (!currentPassword) {
+      setPwdError('请输入当前登录密码');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPwdError('新密码长度至少需要 6 位');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwdError('两次输入的新密码不一致');
+      return;
+    }
+    setIsSavingPwd(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setPwdError(data?.error || '密码修改失败，请重试');
+        return;
+      }
+      if (data.token) setAuthSessionToken(data.token);
+      setPwdSuccess('登录密码已更新，下次登录请使用新密码。');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      window.setTimeout(() => {
+        setIsPasswordModalOpen(false);
+        setPwdSuccess('');
+      }, 1200);
+    } catch {
+      setPwdError('无法连接认证服务，请稍后重试');
+    } finally {
+      setIsSavingPwd(false);
+    }
+  };
+
   return (
     <div id="vendor-portal-view" className="h-screen w-screen overflow-hidden bg-slate-50 text-slate-800 flex flex-col font-sans select-none">
       
@@ -298,108 +368,86 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
           </div>
         </div>
 
-        {/* 右侧：服务商切换、审计底稿与退出 */}
+        {/* 右侧：审计底稿与（仅医院管理员预览可见的）服务商切换 */}
         <div className="flex items-center gap-2.5 shrink-0">
-          {/* 服务商切换下拉 */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowVendorDropdown(!showVendorDropdown)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer"
-              title="点击切换外协服务商视角"
-            >
-              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
-              <span className="max-w-[140px] sm:max-w-[200px] truncate">{currentVendor.vendorName}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-0.5" />
-            </button>
+          {isHospitalPreview && onSwitchVendor && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowVendorDropdown(!showVendorDropdown)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer"
+                title="医院管理员预览：切换外协服务商视角"
+              >
+                <span className="max-w-[140px] sm:max-w-[190px] truncate">{currentVendor.vendorName}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-0.5" />
+              </button>
 
-            {showVendorDropdown && (
-              <div className="absolute right-0 top-full mt-1.5 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100">
-                <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 bg-slate-50 flex items-center justify-between">
-                  <span>切换入驻外协服务商</span>
-                  <span className="font-mono">共{VENDOR_ACCOUNTS.length}家</span>
+              {showVendorDropdown && (
+                <div className="absolute right-0 top-full mt-1.5 w-64 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 divide-y divide-slate-100">
+                  <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 bg-slate-50 flex items-center justify-between">
+                    <span>管理员预览切换服务商</span>
+                    <span className="font-mono">共{VENDOR_ACCOUNTS.length}家</span>
+                  </div>
+                  <div className="py-1 max-h-56 overflow-y-auto">
+                    {VENDOR_ACCOUNTS.map((v) => (
+                      <button
+                        key={v.vendorId}
+                        type="button"
+                        onClick={() => {
+                          onSwitchVendor(v);
+                          setShowVendorDropdown(false);
+                          showToast(`已切换预览视角：${v.vendorName}`, 'info');
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between hover:bg-slate-50 transition cursor-pointer ${
+                          v.vendorId === currentVendor.vendorId ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700'
+                        }`}
+                      >
+                        <span className="truncate">{v.vendorName}</span>
+                        <span className="text-[10px] text-slate-400 shrink-0 ml-2">{v.contactPerson}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="py-1 max-h-56 overflow-y-auto">
-                  {VENDOR_ACCOUNTS.map((v) => (
-                    <button
-                      key={v.vendorId}
-                      type="button"
-                      onClick={() => {
-                        if (onSwitchVendor) onSwitchVendor(v);
-                        setShowVendorDropdown(false);
-                        showToast(`已切换至：${v.vendorName}`, 'info');
-                      }}
-                      className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between hover:bg-slate-50 transition cursor-pointer ${
-                        v.vendorId === currentVendor.vendorId ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700'
-                      }`}
-                    >
-                      <span className="truncate">{v.vendorName}</span>
-                      <span className="text-[10px] text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
-                        {v.category}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
             onClick={() => setShowAuditReportModal(true)}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold border border-slate-200 transition cursor-pointer shadow-2xs"
+            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold border border-slate-200 transition cursor-pointer"
             title="打印或预览审计对账底稿"
           >
             <Printer className="w-3.5 h-3.5 text-slate-500" />
             <span>审计底稿</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onLogout}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition cursor-pointer active:scale-95 border border-slate-200"
-            title="退出服务商协同门户，返回医院内部管理系统"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-slate-600" />
-            <span>返回医院管理端</span>
-          </button>
+          {isHospitalPreview && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition cursor-pointer border border-slate-200"
+              title="退出预览，返回医院内部管理系统"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-slate-600" />
+              <span>返回医院管理端</span>
+            </button>
+          )}
         </div>
       </header>
 
-      {/* 主界面主体结构：左侧菜单栏 + 右侧功能视窗 (支持CSS选择器1) */}
+      {/* 主界面主体结构：左侧菜单栏 + 右侧功能视窗 */}
       <main className="flex-1 min-h-0 overflow-hidden relative w-full flex flex-row">
         
         {/* ===================== 左侧菜单栏 (Left Sidebar Navigation) ===================== */}
-        <aside className="w-[268px] bg-white border-r border-slate-200 flex flex-col shrink-0 h-full z-20 shadow-2xs">
-          
-          {/* 服务商简要名片 */}
-          <div className="p-3.5 border-b border-slate-100 bg-slate-50/70">
-            <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium mb-1">
-              <span>认证合作供应商</span>
-              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full font-medium border border-emerald-200/60">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                履约中
-              </span>
-            </div>
-            <div className="font-bold text-xs text-slate-900 truncate" title={currentVendor.vendorName}>
-              {currentVendor.vendorName}
-            </div>
-            <div className="flex items-center gap-1.5 mt-1.5 text-[10px] text-slate-500">
-              <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 font-medium border border-blue-100/80">
-                {currentVendor.category}
-              </span>
-              <span className="text-slate-300">•</span>
-              <span className="text-slate-600 font-mono">{currentVendor.contactPerson}</span>
-            </div>
-          </div>
+        <aside className="w-[268px] bg-white border-r border-slate-200 flex flex-col shrink-0 h-full z-20">
 
           {/* 导航菜单列表 (规范整齐、高一致性、无省略号) */}
           <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-3.5 text-xs">
             {menuGroups.map((group) => (
               <div key={group.groupTitle} className="space-y-1">
-                <div className="px-2.5 py-1 text-[10px] font-bold text-slate-400 tracking-wider flex items-center justify-between">
+                <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400 tracking-wider">
                   <span className="whitespace-nowrap">{group.groupTitle}</span>
-                  <span className="font-mono text-[9px] text-slate-300 font-normal">{group.items.length}项</span>
                 </div>
                 
                 <div className="space-y-0.5">
@@ -433,26 +481,19 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
                           <span className="whitespace-nowrap tracking-normal text-left font-medium">{item.title}</span>
                         </div>
 
-                        {/* 统一规整徽标 (无省略号、完全对齐) */}
-                        <div className="shrink-0 pl-1">
-                          {isActive ? (
-                            <span className="h-5 min-w-[34px] px-1.5 rounded-full text-[10px] font-semibold inline-flex items-center justify-center bg-white/20 text-white backdrop-blur-xs whitespace-nowrap">
-                              {item.badgeText}
-                            </span>
-                          ) : (
-                            <span className={`h-5 min-w-[34px] px-1.5 rounded-full text-[10px] font-medium inline-flex items-center justify-center whitespace-nowrap ${
-                              item.badgeVariant === 'warning'
-                                ? 'bg-amber-100 text-amber-800'
-                                : item.badgeVariant === 'danger'
-                                ? 'bg-rose-100 text-rose-700'
-                                : item.badgeVariant === 'success'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200/70 font-mono'
-                            }`}>
-                              {item.badgeText}
-                            </span>
-                          )}
-                        </div>
+                        <span className={`shrink-0 pl-2 text-[11px] font-mono tabular-nums whitespace-nowrap ${
+                          isActive
+                            ? 'text-white/85 font-semibold'
+                            : item.badgeVariant === 'warning'
+                            ? 'text-amber-600 font-semibold'
+                            : item.badgeVariant === 'danger'
+                            ? 'text-rose-600 font-semibold'
+                            : item.badgeVariant === 'success'
+                            ? 'text-emerald-600 font-semibold'
+                            : 'text-slate-400'
+                        }`}>
+                          {item.badgeText}
+                        </span>
                       </button>
                     );
                   })}
@@ -461,20 +502,76 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
             ))}
           </div>
 
-          {/* 底部系统协同连接状态 */}
-          <div className="p-3 border-t border-slate-100 bg-slate-50/70 text-[11px] text-slate-500 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 font-medium text-slate-600">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-emerald-100 shrink-0" />
-                <span>医院专线通道</span>
-              </span>
-              <span className="font-mono text-emerald-600 font-bold text-[10px] bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60">
-                实时连通
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-400 truncate">
-              标准：公立医院DRG与医疗装备品控
-            </div>
+          {/* 底部已登录服务商账号位（与院内生产端一致，位于菜单栏下方） */}
+          <div className="relative p-2.5 border-t border-slate-200 bg-white shrink-0" ref={accountMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowAccountMenu((prev) => !prev)}
+              className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-[9px] hover:bg-slate-100 transition-colors text-left cursor-pointer"
+              title={`${currentVendor.vendorName} · ${currentVendor.accountUsername}`}
+            >
+              <div className="w-8 h-8 rounded-[8px] bg-blue-600/12 text-blue-700 flex items-center justify-center text-xs font-semibold shrink-0">
+                {(currentVendor.contactPerson || currentVendor.vendorName || '商').slice(0, 1)}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold text-slate-900 truncate leading-tight">
+                  {currentVendor.contactPerson}
+                </div>
+                <div className="text-[11px] text-slate-500 truncate leading-tight mt-0.5">
+                  {currentVendor.vendorName}
+                </div>
+              </div>
+              <ChevronsUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            </button>
+
+            {showAccountMenu && (
+              <div className="absolute left-2.5 right-2.5 bottom-full mb-2 rounded-[12px] bg-white border border-slate-200 shadow-xl z-50 overflow-hidden text-slate-800">
+                <div className="p-3 border-b border-slate-100 space-y-1">
+                  <div className="text-xs font-semibold text-slate-900 truncate">
+                    {currentVendor.vendorName}
+                  </div>
+                  <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2">
+                    <span>登录账号</span>
+                    <span className="font-mono text-slate-700">{currentVendor.accountUsername}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2">
+                    <span>合作类别</span>
+                    <span className="truncate">{currentVendor.category}</span>
+                  </div>
+                </div>
+                <div className="p-1.5 space-y-0.5">
+                  {!isHospitalPreview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAccountMenu(false);
+                        setPwdError('');
+                        setPwdSuccess('');
+                        setCurrentPassword('');
+                        setNewPassword('');
+                        setConfirmPassword('');
+                        setIsPasswordModalOpen(true);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-[8px] flex items-center gap-2 text-xs text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer text-left"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>修改登录密码</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAccountMenu(false);
+                      onLogout();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-[8px] flex items-center gap-2 text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer text-left"
+                  >
+                    <LogOut className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isHospitalPreview ? '退出预览返回医院端' : '退出登录'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </aside>
 
@@ -626,6 +723,107 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
         <MonthlyFrameworkAuditReportModal
           onClose={() => setShowAuditReportModal(false)}
         />
+      )}
+
+      {/* 服务商修改登录密码弹窗 */}
+      {isPasswordModalOpen && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => !isSavingPwd && setIsPasswordModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-[400px] rounded-[14px] bg-white border border-slate-200 shadow-2xl p-6 text-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">修改服务商登录密码</h3>
+                <p className="text-xs text-slate-500 mt-0.5 font-mono">{currentVendor.accountUsername}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isSavingPwd && setIsPasswordModalOpen(false)}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleVendorPasswordChange} className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">当前密码</label>
+                <div className="relative">
+                  <input
+                    type={showPwdFields ? 'text' : 'password'}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="请输入当前密码"
+                    className="w-full h-9 px-3 pr-9 rounded-lg border border-slate-300 text-xs focus:outline-none focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwdFields((prev) => !prev)}
+                    className="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showPwdFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">新密码（至少 6 位）</label>
+                <input
+                  type={showPwdFields ? 'text' : 'password'}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="请输入新密码"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">确认新密码</label>
+                <input
+                  type={showPwdFields ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="请再次输入新密码"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              {pwdError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 flex items-center gap-2 text-xs text-rose-700">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{pwdError}</span>
+                </div>
+              )}
+              {pwdSuccess && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 flex items-center gap-2 text-xs text-emerald-700">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{pwdSuccess}</span>
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingPwd}
+                  onClick={() => setIsPasswordModalOpen(false)}
+                  className="h-8 px-3 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPwd}
+                  className="h-8 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isSavingPwd && <RefreshCw className="w-3 h-3 animate-spin" />}
+                  <span>确认修改</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

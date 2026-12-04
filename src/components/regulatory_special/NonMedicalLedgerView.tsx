@@ -10,7 +10,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   X,
-  ClipboardCheck
+  ClipboardCheck,
+  Printer
 } from 'lucide-react';
 import {
   ActiveTab,
@@ -36,6 +37,7 @@ interface NonMedicalLedgerViewProps {
   onUpdateEquipment: (updatedEq: MedicalEquipment) => void;
   onSelectDeviceDetail: (device: MedicalEquipment) => void;
   onOpenRepairModal: (device: MedicalEquipment) => void;
+  onOpenPrintLabels?: (devices: MedicalEquipment[]) => void;
   onNavigateToTab: (tab: ActiveTab) => void;
   onShowToast?: (message: string, type?: 'success' | 'warning' | 'error' | 'info') => void;
 }
@@ -56,6 +58,7 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
   onUpdateEquipment,
   onSelectDeviceDetail,
   onOpenRepairModal,
+  onOpenPrintLabels,
   onNavigateToTab,
   onShowToast
 }) => {
@@ -65,6 +68,7 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
   const [keyword, setKeyword] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(20);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Add non-medical modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -142,6 +146,71 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
     const start = (currentPage - 1) * pageSize;
     return filteredItems.slice(start, start + pageSize);
   }, [filteredItems, currentPage, pageSize]);
+
+  const selectedEquipments = useMemo(
+    () => nonMedicalItems.filter(({ eq }) => selectedIds.has(eq.id)).map(({ eq }) => eq),
+    [nonMedicalItems, selectedIds]
+  );
+
+  const allPageSelected =
+    pagedItems.length > 0 && pagedItems.every(({ eq }) => selectedIds.has(eq.id));
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        if (next.size >= 100) {
+          onShowToast?.('单次批量打印上限为 100 台设备', 'info');
+          return prev;
+        }
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectPage = () => {
+    const pageIds = pagedItems.map(({ eq }) => eq.id);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        pageIds.forEach((id) => next.delete(id));
+      } else {
+        for (const id of pageIds) {
+          if (next.size >= 100) break;
+          next.add(id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    const ids = filteredItems.slice(0, 100).map(({ eq }) => eq.id);
+    setSelectedIds(new Set(ids));
+    if (filteredItems.length > 100) {
+      onShowToast?.('已勾选当前筛选前 100 台非医设备（单次批量上限 100 台）', 'info');
+    }
+  };
+
+  const handleBatchPrint = () => {
+    if (!onOpenPrintLabels) return;
+    if (selectedEquipments.length > 0) {
+      onOpenPrintLabels(selectedEquipments);
+      return;
+    }
+    if (filteredItems.length === 0) {
+      onShowToast?.('当前筛选条件下暂无可打印的非医设备', 'warning');
+      return;
+    }
+    const batch = filteredItems.slice(0, 100).map(({ eq }) => eq);
+    if (filteredItems.length > 100) {
+      onShowToast?.('已载入当前筛选前 100 台非医设备进入批量打印（如需指定设备可先勾选）', 'info');
+    }
+    onOpenPrintLabels(batch);
+  };
 
   const handleCreateNonMedical = (e: React.FormEvent) => {
     e.preventDefault();
@@ -291,6 +360,21 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
               <span>医用氧舱维护</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
+            {onOpenPrintLabels && (
+              <button
+                type="button"
+                onClick={handleBatchPrint}
+                disabled={filteredItems.length === 0 && selectedEquipments.length === 0}
+                className="px-3 py-1.5 text-xs font-medium text-[var(--app-text)] bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] border border-[var(--app-border)] rounded-lg transition cursor-pointer disabled:opacity-50 whitespace-nowrap flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>
+                  {selectedEquipments.length > 0
+                    ? `批量打印 (${selectedEquipments.length}台)`
+                    : '批量打印标牌'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportCsv}
@@ -422,12 +506,63 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
           </div>
         </div>
 
+        {/* 批量打印选择操作条 */}
+        {selectedEquipments.length > 0 && (
+          <div className="px-4 py-2.5 bg-[var(--app-surface-subtle)] border-b border-[var(--app-border-subtle)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+            <div className="flex items-center gap-2 text-[var(--app-text-secondary)]">
+              <span>
+                已勾选 <strong className="font-mono tabular-nums text-[var(--app-text)]">{selectedEquipments.length}</strong> 台非医设备
+              </span>
+              {filteredItems.length > selectedEquipments.length && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllFiltered}
+                    className="text-[var(--app-accent)] hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    全选当前筛选 ({Math.min(filteredItems.length, 100)} 台)
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {onOpenPrintLabels && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPrintLabels(selectedEquipments)}
+                  className="px-3 py-1.5 rounded-lg bg-[var(--app-accent-solid)] text-white text-xs font-semibold hover:opacity-92 transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>批量打印标牌 ({selectedEquipments.length}台)</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="px-2.5 py-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-text-secondary)] hover:text-[var(--app-text)] text-xs cursor-pointer whitespace-nowrap"
+              >
+                取消勾选
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 独立滚动数据表体（表头吸顶） */}
         <div className="flex-1 min-h-0 w-full overflow-auto relative panoramic-scrollbar">
-          <table className="w-full text-left text-xs border-collapse min-w-[1060px]">
+          <table className="w-full text-left text-xs border-collapse min-w-[1120px]">
             <thead className="sticky top-0 z-10">
               <tr>
-                <th className="py-2.5 px-4 whitespace-nowrap">资产编号 / 名称</th>
+                <th className="py-2.5 pl-4 pr-2 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={toggleSelectPage}
+                    aria-label="全选本页非医设备"
+                    className="rounded border-slate-300 accent-slate-900 cursor-pointer"
+                  />
+                </th>
+                <th className="py-2.5 px-3 whitespace-nowrap">资产编号 / 名称</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">非医监管分类</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">型号 / 出厂编号</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">所属科室与安装场所</th>
@@ -440,7 +575,7 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
             <tbody className="divide-y divide-[var(--app-border-subtle)]">
               {pagedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-16 text-center text-sm text-[var(--app-text-muted)]">
+                  <td colSpan={9} className="py-16 text-center text-sm text-[var(--app-text-muted)]">
                     暂无符合条件的非医设备记录，可点击右上角“登记非医设备”新增建档。
                   </td>
                 </tr>
@@ -450,9 +585,24 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
                   const certLabel = eq.nonMedicalCertType
                     ? NON_MEDICAL_CERT_TYPE_LABELS[eq.nonMedicalCertType]
                     : '无医疗器械注册证';
+                  const isChecked = selectedIds.has(eq.id);
                   return (
-                    <tr key={eq.id} className="hover:bg-[var(--app-surface-subtle)]/70 transition-colors">
-                      <td className="py-3 px-4 max-w-[280px]">
+                    <tr
+                      key={eq.id}
+                      className={`hover:bg-[var(--app-surface-subtle)]/70 transition-colors ${
+                        isChecked ? 'bg-[var(--app-surface-subtle)]/60' : ''
+                      }`}
+                    >
+                      <td className="py-3 pl-4 pr-2 align-middle">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleSelectRow(eq.id)}
+                          aria-label={`勾选 ${eq.name}`}
+                          className="rounded border-slate-300 accent-slate-900 cursor-pointer"
+                        />
+                      </td>
+                      <td className="py-3 px-3 max-w-[280px]">
                         <button
                           type="button"
                           onClick={() => onSelectDeviceDetail(eq)}
@@ -522,7 +672,18 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex items-center gap-2.5">
+                          {onOpenPrintLabels && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPrintLabels([eq])}
+                              className="text-xs font-medium text-[var(--app-text)] hover:text-[var(--app-accent)] cursor-pointer inline-flex items-center gap-1"
+                              title="打印此非医设备标识牌（支持 B32 / 标签机 / A4）"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>打印</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenInspectModal(eq)}
@@ -530,7 +691,7 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
                             title="登记周期巡检或冷链/水质验证记录"
                           >
                             <ClipboardCheck className="w-3.5 h-3.5" />
-                            <span>登记巡检</span>
+                            <span>巡检</span>
                           </button>
                           <button
                             type="button"

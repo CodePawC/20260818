@@ -201,7 +201,7 @@ export const MobileInspectionView: React.FC<MobileInspectionViewProps> = ({
   const [consoleSearch, setConsoleSearch] = useState<string>('');
   const [consoleFilterStatus, setConsoleFilterStatus] = useState<'all' | 'pending' | 'audited' | 'discrepancy' | 'fault'>('all');
 
-  // 历史巡检盘点流水记录
+  // 历史巡检盘点流水记录（本地缓存 + 服务端 /api/inspections 跨终端持久化同步）
   const [inspectionRecords, setInspectionRecords] = useState<MobileInspectionAuditRecord[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -212,6 +212,8 @@ export const MobileInspectionView: React.FC<MobileInspectionViewProps> = ({
     } catch (e) {}
     return [];
   });
+  const inspectionsHydratedRef = useRef<boolean>(false);
+  const inspectionsSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 成功反馈 Toast
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'warn' } | null>(null);
@@ -219,6 +221,62 @@ export const MobileInspectionView: React.FC<MobileInspectionViewProps> = ({
     setToastMessage({ text, type });
     setTimeout(() => setToastMessage(null), 3500);
   };
+
+  // 首次挂载从后端 /api/inspections 拉取全院持久化巡检记录，并与本地缓存无损合并
+  useEffect(() => {
+    let active = true;
+    fetch('/api/inspections')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active) return;
+        const serverList: MobileInspectionAuditRecord[] =
+          json?.success && Array.isArray(json.data) ? json.data : [];
+        let localList: MobileInspectionAuditRecord[] = [];
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed)) localList = parsed;
+          }
+        } catch {}
+
+        const byId = new Map<string, MobileInspectionAuditRecord>();
+        for (const rec of serverList) {
+          if (rec?.id) byId.set(rec.id, rec);
+        }
+        let hasLocalOnly = false;
+        for (const rec of localList) {
+          if (rec?.id && !byId.has(rec.id)) {
+            byId.set(rec.id, rec);
+            hasLocalOnly = true;
+          }
+        }
+        const merged = Array.from(byId.values()).sort((a, b) =>
+          String(b.inspectionTime || '').localeCompare(String(a.inspectionTime || ''))
+        );
+
+        inspectionsHydratedRef.current = true;
+        if (merged.length > 0) {
+          setInspectionRecords(merged);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          } catch {}
+        }
+        if (hasLocalOnly && merged.length > 0) {
+          fetch('/api/inspections', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(merged)
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {
+        if (active) inspectionsHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // 响应预选设备联动载入
   useEffect(() => {
@@ -235,11 +293,30 @@ export const MobileInspectionView: React.FC<MobileInspectionViewProps> = ({
     }
   }, [preSelectedEquipmentId, equipmentList, selectedDeptName, onClearPreSelectedEquipment]);
 
-  // 持久化记录
+  // 持久化记录（localStorage 即时落盘 + 200ms 防抖写回后端 /api/inspections）
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(inspectionRecords));
     } catch (e) {}
+    window.dispatchEvent(new CustomEvent('medtech:inspections-updated'));
+
+    if (!inspectionsHydratedRef.current) return;
+    if (inspectionsSyncTimerRef.current) clearTimeout(inspectionsSyncTimerRef.current);
+    inspectionsSyncTimerRef.current = setTimeout(() => {
+      inspectionsSyncTimerRef.current = null;
+      fetch('/api/inspections', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(inspectionRecords)
+      }).catch(() => {
+        // 离线或无权限角色时静默保留本地缓存
+      });
+    }, 200);
+    return () => {
+      if (inspectionsSyncTimerRef.current) {
+        clearTimeout(inspectionsSyncTimerRef.current);
+      }
+    };
   }, [inspectionRecords]);
 
   // 当选定设备变化时，重置巡检清单项

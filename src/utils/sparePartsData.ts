@@ -704,6 +704,66 @@ export const INITIAL_STOCK_TRANSACTIONS: StockTransactionRecord[] = [
 
 const LOCAL_STORAGE_KEY_PARTS = 'hospital_spare_parts_catalog_v1';
 const LOCAL_STORAGE_KEY_TRANSACTIONS = 'hospital_spare_parts_transactions_v2';
+export const SPARE_PARTS_UPDATED_EVENT = 'medtech:spare-parts-updated';
+
+let sparePartsSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let sparePartsPendingPatch: Partial<{
+  parts: SparePartItem[];
+  transactions: StockTransactionRecord[];
+}> = {};
+
+function scheduleSparePartsServerSync(
+  patch: Partial<{
+    parts: SparePartItem[];
+    transactions: StockTransactionRecord[];
+  }>
+): void {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+  sparePartsPendingPatch = { ...sparePartsPendingPatch, ...patch };
+  if (sparePartsSyncTimer) clearTimeout(sparePartsSyncTimer);
+  sparePartsSyncTimer = setTimeout(() => {
+    const payload = { ...sparePartsPendingPatch };
+    sparePartsPendingPatch = {};
+    sparePartsSyncTimer = null;
+    window
+      .fetch('/api/spare-parts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      })
+      .catch(() => {
+        // 离线或只读角色时保留本地缓存
+      });
+  }, 150);
+}
+
+export async function hydrateSparePartsFromServer(): Promise<{
+  parts: SparePartItem[];
+  transactions: StockTransactionRecord[];
+} | null> {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return null;
+  try {
+    const res = await window.fetch('/api/spare-parts');
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json?.success || !json?.data) return null;
+    const parts = Array.isArray(json.data.parts) && json.data.parts.length > 0 ? json.data.parts : null;
+    const transactions = Array.isArray(json.data.transactions) ? json.data.transactions : null;
+    if (!parts) return null;
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY_PARTS, JSON.stringify(parts));
+      if (transactions) {
+        localStorage.setItem(LOCAL_STORAGE_KEY_TRANSACTIONS, JSON.stringify(transactions));
+      }
+    } catch {
+      // ignore quota error
+    }
+    window.dispatchEvent(new CustomEvent(SPARE_PARTS_UPDATED_EVENT));
+    return { parts, transactions: transactions || INITIAL_STOCK_TRANSACTIONS };
+  } catch {
+    return null;
+  }
+}
 
 export function loadStoredSpareParts(): SparePartItem[] {
   try {
@@ -724,6 +784,10 @@ export function saveStoredSpareParts(parts: SparePartItem[]): void {
     localStorage.setItem(LOCAL_STORAGE_KEY_PARTS, JSON.stringify(parts));
   } catch (err) {
     console.error('Failed to save spare parts to localStorage:', err);
+  }
+  scheduleSparePartsServerSync({ parts });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SPARE_PARTS_UPDATED_EVENT));
   }
 }
 
@@ -746,6 +810,10 @@ export function saveStoredStockTransactions(txs: StockTransactionRecord[]): void
     localStorage.setItem(LOCAL_STORAGE_KEY_TRANSACTIONS, JSON.stringify(txs));
   } catch (err) {
     console.error('Failed to save stock transactions to localStorage:', err);
+  }
+  scheduleSparePartsServerSync({ transactions: txs });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SPARE_PARTS_UPDATED_EVENT));
   }
 }
 

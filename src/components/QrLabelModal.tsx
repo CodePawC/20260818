@@ -1,11 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   X,
   Printer,
   QrCode,
-  Building,
-  ShieldCheck,
   CheckCircle2,
   AlertTriangle,
   Sparkles,
@@ -13,10 +11,55 @@ import {
   RefreshCw,
   FileDown,
   ExternalLink,
-  Image as ImageIcon
+  StopCircle
 } from 'lucide-react';
 import { MedicalEquipment } from '../types';
-import { getEquipmentValidityInfo } from '../utils/validityUtils';
+import {
+  A4OfficePrintSettings,
+  BadgePaperMode,
+  BadgeSizePresetId,
+  BadgeStyleMode,
+  DEFAULT_A4_OFFICE_SETTINGS,
+  SystemDriverPrinterProfile,
+  buildBadgePrintItemFromEquipment,
+  getAllBadgeSizePresets,
+  getBadgeSizePreset,
+  loadA4OfficePrintSettings,
+  loadActiveSystemDriverPrinterId,
+  loadBadgePrintPrefs,
+  loadSystemDriverPrinters,
+  normalizeA4OfficeSettings,
+  printEquipmentBadges,
+  saveA4OfficePrintSettings,
+  saveActiveSystemDriverPrinterId,
+  saveBadgePrintPrefs,
+  saveSystemDriverPrinters
+} from '../utils/badgePrintEngine';
+import {
+  B32LabelTemplate,
+  B32PersistentConfig,
+  NIIMBOT_CONSUMABLE_PRESETS,
+  NiimbotB32Settings,
+  NiimbotConsumablePreset,
+  NiimbotPrinterModelId,
+  NiimbotSdkState,
+  SavedB32TemplateRecord,
+  fetchB32PersistentConfigFromServer,
+  getB32FontCss,
+  getNiimbotPrinterProfile,
+  inferNiimbotModelFromPrinterName,
+  loadB32PersistentConfigLocal,
+  loadB32Template,
+  loadNiimbotB32Settings,
+  niimbotB32Client,
+  resetB32Template,
+  resolveB32TextTemplate,
+  saveB32PersistentConfigToServer,
+  saveB32Template,
+  saveNiimbotB32Settings
+} from '../utils/niimbotB32Sdk';
+import { B32PrintWorkspace } from './B32PrintWorkspace';
+import { A4OfficePrintWorkspace } from './A4OfficePrintWorkspace';
 
 interface QrLabelModalProps {
   isOpen: boolean;
@@ -27,8 +70,6 @@ interface QrLabelModalProps {
   mintEndpoint?: string;
   mintPayloadKey?: 'equipmentIds' | 'terminalIds';
 }
-
-type LabelStyleMode = 'caoliao_mint' | 'caoliao_official' | 'asset_thermal';
 
 function isRealCaoliaoCode(eq: MedicalEquipment): boolean {
   const numericId = /^\d{5,20}$/.test(String(eq.codeId || '').trim());
@@ -41,15 +82,6 @@ function getRealNumericCodeId(eq: MedicalEquipment): string | null {
   return /^\d{5,20}$/.test(c) ? c : null;
 }
 
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 export const QrLabelModal: React.FC<QrLabelModalProps> = ({
   isOpen,
   onClose,
@@ -60,7 +92,13 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
   mintPayloadKey = 'equipmentIds'
 }) => {
   const [localList, setLocalList] = useState<MedicalEquipment[]>(equipmentList);
-  const [styleMode, setStyleMode] = useState<LabelStyleMode>('caoliao_mint');
+  const [styleMode, setStyleMode] = useState<BadgeStyleMode>('caoliao_mint');
+  const savedPrefs = loadBadgePrintPrefs();
+  const [sizePreset, setSizePreset] = useState<BadgeSizePresetId>(savedPrefs.sizePreset);
+  const [paperMode, setPaperMode] = useState<BadgePaperMode>(savedPrefs.paperMode);
+  const [showCutLines, setShowCutLines] = useState<boolean>(savedPrefs.showCutLines);
+  const [copiesPerDevice, setCopiesPerDevice] = useState<number>(1);
+  const [isPrinting, setIsPrinting] = useState(false);
   const [qrDataMap, setQrDataMap] = useState<Record<string, string>>({});
   const [officialPreviewMap, setOfficialPreviewMap] = useState<Record<string, string>>({});
   const [isLoadingOfficial, setIsLoadingOfficial] = useState(false);
@@ -68,12 +106,619 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
   const [exportingFormat, setExportingFormat] = useState<'a4_pdf' | 'png_zip' | null>(null);
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [exportFiles, setExportFiles] = useState<{ url: string; filename?: string }[]>([]);
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  // 精臣 B32 状态、参数、永久模板与自定义纸张规格
+  const [persistentConfig, setPersistentConfig] = useState<B32PersistentConfig>(() =>
+    loadB32PersistentConfigLocal()
+  );
+  const [b32Settings, setB32Settings] = useState<NiimbotB32Settings>(() => loadNiimbotB32Settings());
+  const [b32State, setB32State] = useState<NiimbotSdkState>(() => niimbotB32Client.getState());
+  const [b32PreviewUrl, setB32PreviewUrl] = useState<string | null>(null);
+  const [isGeneratingB32Preview, setIsGeneratingB32Preview] = useState(false);
+  const [isScanningWifi, setIsScanningWifi] = useState(false);
+  const [showB32Trace, setShowB32Trace] = useState(false);
+  const [activeTemplateId, setActiveTemplateId] = useState<string | null>(() => {
+    const cfg = loadB32PersistentConfigLocal();
+    const mappedId = cfg.activeTemplateBySize?.[savedPrefs.sizePreset];
+    return mappedId && cfg.savedTemplates.some((t) => t.id === mappedId) ? mappedId : null;
+  });
+  const [hasUnsavedTemplateChanges, setHasUnsavedTemplateChanges] = useState(false);
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const [b32Template, setB32Template] = useState<B32LabelTemplate>(() => {
+    const cfg = loadB32PersistentConfigLocal();
+    const mappedId = cfg.activeTemplateBySize?.[savedPrefs.sizePreset];
+    const matched = mappedId ? cfg.savedTemplates.find((t) => t.id === mappedId) : null;
+    return matched ? matched.template : loadB32Template(savedPrefs.sizePreset, 'caoliao_mint');
+  });
+
+  // 系统驱动标签机：多台驱动打印机方案（保存各自纸张、偏移、旋转、份数与模板）
+  const [systemPrinters, setSystemPrinters] = useState<SystemDriverPrinterProfile[]>(() =>
+    loadSystemDriverPrinters()
+  );
+  const [activeSystemPrinterId, setActiveSystemPrinterId] = useState<string>(() =>
+    loadActiveSystemDriverPrinterId(loadSystemDriverPrinters())
+  );
+
+  // A4 办公打印：排版网格、出血、裁切线与整页偏移设置（本地持久化）
+  const [officeSettings, setOfficeSettings] = useState<A4OfficePrintSettings>(() =>
+    loadA4OfficePrintSettings()
+  );
+
+  const updateOfficeSettings = (patch: Partial<A4OfficePrintSettings>) => {
+    setOfficeSettings((prev) => {
+      const next = normalizeA4OfficeSettings({ ...prev, ...patch });
+      saveA4OfficePrintSettings(next);
+      return next;
+    });
+    if (patch.cutMarkStyle !== undefined) {
+      updatePrintPrefs({ showCutLines: patch.cutMarkStyle !== 'none' });
+    }
+  };
+
+  const resetOfficeSettings = () => {
+    const fresh = { ...DEFAULT_A4_OFFICE_SETTINGS };
+    setOfficeSettings(fresh);
+    saveA4OfficePrintSettings(fresh);
+    updatePrintPrefs({ showCutLines: true });
+  };
+
+  useEffect(() => {
+    return niimbotB32Client.subscribe(setB32State);
+  }, []);
+
+  // 打开弹窗时从服务端同步最新的永久模板与自定义纸张规格
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    fetchB32PersistentConfigFromServer().then((cfg) => {
+      if (cancelled) return;
+      setPersistentConfig(cfg);
+      const mappedId = cfg.activeTemplateBySize?.[sizePreset];
+      if (mappedId) {
+        const matched = cfg.savedTemplates.find((t) => t.id === mappedId);
+        if (matched) {
+          setActiveTemplateId(matched.id);
+          setB32Template(matched.template);
+          setHasUnsavedTemplateChanges(false);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  // 尺寸或版式切换时，自动加载该尺寸绑定的永久模板或默认排版
+  useEffect(() => {
+    const mappedId = persistentConfig.activeTemplateBySize?.[sizePreset];
+    const matched = mappedId
+      ? persistentConfig.savedTemplates.find((t) => t.id === mappedId)
+      : null;
+    if (matched) {
+      setActiveTemplateId(matched.id);
+      setB32Template(matched.template);
+    } else {
+      setActiveTemplateId(null);
+      setB32Template(loadB32Template(sizePreset, styleMode));
+    }
+    setHasUnsavedTemplateChanges(false);
+  }, [sizePreset, styleMode]);
+
+  const persistConfigAndNotify = async (
+    nextConfig: B32PersistentConfig,
+    successText: string
+  ) => {
+    setPersistentConfig(nextConfig);
+    setIsSavingConfig(true);
+    const result = await saveB32PersistentConfigToServer(nextConfig);
+    setIsSavingConfig(false);
+    if (result.syncedToServer) {
+      setStatusBanner({ type: 'success', text: successText });
+    } else {
+      setStatusBanner({
+        type: 'info',
+        text: `${successText}（已保存至本机浏览器，服务端同步提示：${result.error || '离线'}）`
+      });
+    }
+  };
+
+  const patchActiveSystemPrinter = (patch: Partial<SystemDriverPrinterProfile>) => {
+    setSystemPrinters((prev) => {
+      const next = prev.map((p) => (p.id === activeSystemPrinterId ? { ...p, ...patch } : p));
+      saveSystemDriverPrinters(next);
+      return next;
+    });
+  };
+
+  const handleSelectSystemPrinter = (printerId: string) => {
+    const target = systemPrinters.find((p) => p.id === printerId);
+    if (!target) return;
+    setActiveSystemPrinterId(target.id);
+    saveActiveSystemDriverPrinterId(target.id);
+    updatePrintPrefs({ sizePreset: target.sizePreset, paperMode: 'thermal_roll' });
+    setCopiesPerDevice(Math.max(1, Math.min(20, target.copies || 1)));
+    updateB32Settings(
+      {
+        consumableId: target.consumableId,
+        offsetXMm: target.offsetXMm || 0,
+        offsetYMm: target.offsetYMm || 0,
+        rotate: target.rotate || 0
+      },
+      target.sizePreset
+    );
+    if (target.templateId) {
+      const tpl = persistentConfig.savedTemplates.find((t) => t.id === target.templateId);
+      if (tpl) {
+        setActiveTemplateId(tpl.id);
+        setB32Template(tpl.template);
+        setHasUnsavedTemplateChanges(false);
+      }
+    }
+    setStatusBanner({
+      type: 'info',
+      text: `已切换系统驱动方案「${target.name}」（${getBadgeSizePreset(target.sizePreset).label}，偏移 ${target.offsetXMm}/${target.offsetYMm}mm，旋转 ${target.rotate}°）。`
+    });
+  };
+
+  const handleAddSystemPrinter = (name: string, note?: string) => {
+    const newId = `sys_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const newProfile: SystemDriverPrinterProfile = {
+      id: newId,
+      name,
+      note,
+      sizePreset,
+      consumableId: b32Settings.consumableId,
+      offsetXMm: b32Settings.offsetXMm || 0,
+      offsetYMm: b32Settings.offsetYMm || 0,
+      rotate: b32Settings.rotate || 0,
+      copies: copiesPerDevice,
+      templateId: activeTemplateId,
+      isCustom: true
+    };
+    const next = [...systemPrinters, newProfile];
+    setSystemPrinters(next);
+    saveSystemDriverPrinters(next);
+    setActiveSystemPrinterId(newId);
+    saveActiveSystemDriverPrinterId(newId);
+    setStatusBanner({
+      type: 'success',
+      text: `已添加系统驱动打印机方案「${name}」，后续切换可自动恢复其纸张与偏移校准。`
+    });
+  };
+
+  const handleDeleteSystemPrinter = (printerId: string) => {
+    const target = systemPrinters.find((p) => p.id === printerId);
+    if (!target?.isCustom) return;
+    const next = systemPrinters.filter((p) => p.id !== printerId);
+    setSystemPrinters(next);
+    saveSystemDriverPrinters(next);
+    if (activeSystemPrinterId === printerId && next[0]) {
+      setActiveSystemPrinterId(next[0].id);
+      saveActiveSystemDriverPrinterId(next[0].id);
+    }
+    setStatusBanner({
+      type: 'info',
+      text: `已删除系统驱动打印机方案「${target.name}」。`
+    });
+  };
+
+  const updateB32Settings = (patch: Partial<NiimbotB32Settings>, targetSize?: BadgeSizePresetId) => {
+    const activeSizeKey = targetSize || sizePreset;
+    setB32Settings((prev) => {
+      const next: NiimbotB32Settings = { ...prev, ...patch };
+      next.calibrationBySize = {
+        ...(prev.calibrationBySize || {}),
+        [activeSizeKey]: {
+          offsetXMm: next.offsetXMm,
+          offsetYMm: next.offsetYMm,
+          density: next.density,
+          paperType: next.paperType,
+          rotate: next.rotate
+        }
+      };
+      saveNiimbotB32Settings(next);
+      return next;
+    });
+    if (paperMode === 'thermal_roll') {
+      const sysPatch: Partial<SystemDriverPrinterProfile> = {};
+      if (patch.offsetXMm !== undefined) sysPatch.offsetXMm = patch.offsetXMm;
+      if (patch.offsetYMm !== undefined) sysPatch.offsetYMm = patch.offsetYMm;
+      if (patch.rotate !== undefined) sysPatch.rotate = patch.rotate;
+      if (patch.consumableId !== undefined) sysPatch.consumableId = patch.consumableId;
+      if (Object.keys(sysPatch).length > 0) {
+        patchActiveSystemPrinter(sysPatch);
+      }
+    }
+    setB32PreviewUrl(null);
+  };
+
+  const handleSelectB32Consumable = (consumable: NiimbotConsumablePreset) => {
+    const nextPaperMode: BadgePaperMode = paperMode === 'thermal_roll' ? 'thermal_roll' : 'niimbot_b32';
+    updatePrintPrefs({ sizePreset: consumable.sizePreset, paperMode: nextPaperMode });
+    setB32Settings((prev) => {
+      const profile = getNiimbotPrinterProfile(prev.printerModel);
+      const savedCal = prev.calibrationBySize?.[consumable.sizePreset];
+      const rawDensity = savedCal?.density ?? consumable.defaultDensity;
+      const clampedDensity = Math.max(profile.minDensity, Math.min(profile.maxDensity, rawDensity));
+      const next: NiimbotB32Settings = {
+        ...prev,
+        consumableId: consumable.id,
+        paperType: savedCal?.paperType ?? consumable.paperType,
+        printMode: profile.allowManualPrintMode ? prev.printMode : profile.printMode,
+        density: clampedDensity,
+        rotate: savedCal?.rotate ?? 0,
+        offsetXMm: savedCal?.offsetXMm ?? 0,
+        offsetYMm: savedCal?.offsetYMm ?? 0
+      };
+      saveNiimbotB32Settings(next);
+      return next;
+    });
+    if (paperMode === 'thermal_roll') {
+      patchActiveSystemPrinter({
+        sizePreset: consumable.sizePreset,
+        consumableId: consumable.id
+      });
+    }
+    setB32PreviewUrl(null);
+  };
+
+  const handlePrinterModelChange = (modelId: NiimbotPrinterModelId) => {
+    const profile = getNiimbotPrinterProfile(modelId);
+    const prevProfile = getNiimbotPrinterProfile(b32Settings.printerModel);
+    const connectedName = b32State.selectedPrinter;
+    const onlinePrinters = b32State.printers;
+    const modelMap: Record<string, NiimbotPrinterModelId> = {
+      ...(b32Settings.modelByPrinterName || {})
+    };
+    const hwMap = b32State.hardwareModeByPrinter || {};
+
+    // 在线多台 USB 打印机时，按「历史绑定 -> 名称前缀 -> 硬件热敏/热转印特征」自动匹配对应端口
+    let autoTargetPrinter = onlinePrinters.find((p) => modelMap[p.name] === profile.id);
+    if (!autoTargetPrinter) {
+      autoTargetPrinter = onlinePrinters.find(
+        (p) => inferNiimbotModelFromPrinterName(p.name) === profile.id
+      );
+    }
+    if (!autoTargetPrinter && !profile.allowManualPrintMode && onlinePrinters.length > 1) {
+      const desiredHw = profile.printMode === 2 ? 'thermal_transfer' : 'thermal';
+      const oppositeHw = desiredHw === 'thermal_transfer' ? 'thermal' : 'thermal_transfer';
+      autoTargetPrinter = onlinePrinters.find((p) => hwMap[p.name] === desiredHw);
+      if (!autoTargetPrinter && connectedName) {
+        const currentHw =
+          hwMap[connectedName] ||
+          (b32State.detectedHardwareMode === 'thermal_transfer' ? 'thermal_transfer' : undefined);
+        if (currentHw === oppositeHw) {
+          autoTargetPrinter = onlinePrinters.find(
+            (p) => p.name !== connectedName && hwMap[p.name] !== oppositeHw
+          );
+        }
+      }
+    }
+
+    const shouldAutoSwitchPort = Boolean(
+      autoTargetPrinter &&
+        b32State.wsConnected &&
+        (!b32State.printerConnected || autoTargetPrinter.name !== connectedName)
+    );
+
+    if (shouldAutoSwitchPort && autoTargetPrinter) {
+      // 自动切走前，如旧设备尚未记住型号且模式吻合，先保留旧设备的型号绑定，方便下次切回时自动切回端口
+      if (connectedName && !modelMap[connectedName]) {
+        const currentHw =
+          hwMap[connectedName] ||
+          (b32State.detectedHardwareMode === 'thermal_transfer' ? 'thermal_transfer' : undefined);
+        const prevHw = prevProfile.printMode === 2 ? 'thermal_transfer' : 'thermal';
+        if (!currentHw || currentHw === prevHw) {
+          modelMap[connectedName] = prevProfile.id;
+        }
+      }
+      modelMap[autoTargetPrinter.name] = profile.id;
+
+      updateB32Settings({
+        printerModel: profile.id,
+        printMode: profile.printMode,
+        density: profile.defaultDensity,
+        modelByPrinterName: modelMap
+      });
+
+      const targetDevice = autoTargetPrinter;
+      setStatusBanner({
+        type: 'info',
+        text: `已切换机型为「${profile.shortLabel}」，正在自动切换至 USB 设备 ${targetDevice.name} (端口 ${targetDevice.port})...`
+      });
+      niimbotB32Client
+        .selectAndInitPrinter(targetDevice.name)
+        .then(() => {
+          setStatusBanner({
+            type: 'success',
+            text: `已切换至「${profile.shortLabel}」，并自动连接 USB 设备 ${targetDevice.name} (端口 ${targetDevice.port})。`
+          });
+        })
+        .catch((err: any) => {
+          setStatusBanner({
+            type: 'error',
+            text: err?.message || `自动切换至 ${targetDevice.name} 失败`
+          });
+        });
+      return;
+    }
+
+    if (connectedName) {
+      const currentHw =
+        hwMap[connectedName] ||
+        (b32State.detectedHardwareMode === 'thermal_transfer' ? 'thermal_transfer' : undefined);
+      const desiredHw = profile.printMode === 2 ? 'thermal_transfer' : 'thermal';
+      if (profile.allowManualPrintMode || !currentHw || currentHw === desiredHw) {
+        modelMap[connectedName] = profile.id;
+      }
+    }
+
+    updateB32Settings({
+      printerModel: profile.id,
+      printMode: profile.printMode,
+      density: profile.defaultDensity,
+      modelByPrinterName: modelMap
+    });
+    setStatusBanner({
+      type: 'info',
+      text: `已切换打印机型号为「${profile.shortLabel}」（${profile.dpi}dpi ${profile.printModeLabel}，最大宽度 ${profile.maxWidthMm}mm，浓度 ${profile.minDensity}~${profile.maxDensity}）。`
+    });
+  };
+
+  const handleAddCustomPaper = async (newPreset: NiimbotConsumablePreset) => {
+    const nextConfig: B32PersistentConfig = {
+      ...persistentConfig,
+      customPaperPresets: [...persistentConfig.customPaperPresets, newPreset]
+    };
+    await persistConfigAndNotify(
+      nextConfig,
+      `已永久保存自定义纸张规格「${newPreset.code}」(${newPreset.widthMm}×${newPreset.heightMm}mm)`
+    );
+    handleSelectB32Consumable(newPreset);
+  };
+
+  const handleDeleteCustomPaper = async (paperId: string) => {
+    const removed = persistentConfig.customPaperPresets.find((p) => p.id === paperId);
+    const nextCustom = persistentConfig.customPaperPresets.filter((p) => p.id !== paperId);
+    const nextActiveMap = { ...persistentConfig.activeTemplateBySize };
+    if (removed) {
+      delete nextActiveMap[removed.sizePreset];
+    }
+    const nextConfig: B32PersistentConfig = {
+      ...persistentConfig,
+      customPaperPresets: nextCustom,
+      activeTemplateBySize: nextActiveMap
+    };
+    await persistConfigAndNotify(
+      nextConfig,
+      `已删除自定义纸张规格「${removed?.code || paperId}」`
+    );
+    if (removed && sizePreset === removed.sizePreset) {
+      handleSelectB32Consumable(NIIMBOT_CONSUMABLE_PRESETS[0]);
+    }
+  };
+
+  const handleSelectSavedTemplate = async (templateId: string | null) => {
+    if (!templateId) {
+      setActiveTemplateId(null);
+      setB32Template(loadB32Template(sizePreset, styleMode));
+      setHasUnsavedTemplateChanges(false);
+      setB32PreviewUrl(null);
+      const nextActiveMap = { ...persistentConfig.activeTemplateBySize };
+      delete nextActiveMap[sizePreset];
+      const nextConfig: B32PersistentConfig = {
+        ...persistentConfig,
+        activeTemplateBySize: nextActiveMap
+      };
+      setPersistentConfig(nextConfig);
+      saveB32PersistentConfigToServer(nextConfig);
+      return;
+    }
+
+    const found = persistentConfig.savedTemplates.find((t) => t.id === templateId);
+    if (!found) return;
+
+    const nextActiveMap = {
+      ...persistentConfig.activeTemplateBySize,
+      [found.sizePreset]: found.id
+    };
+    const nextConfig: B32PersistentConfig = {
+      ...persistentConfig,
+      activeTemplateBySize: nextActiveMap
+    };
+    setPersistentConfig(nextConfig);
+    saveB32PersistentConfigToServer(nextConfig);
+
+    if (found.sizePreset !== sizePreset) {
+      updatePrintPrefs({
+        sizePreset: found.sizePreset,
+        paperMode: paperMode === 'thermal_roll' ? 'thermal_roll' : 'niimbot_b32'
+      });
+    }
+    if (paperMode === 'thermal_roll') {
+      patchActiveSystemPrinter({ sizePreset: found.sizePreset, templateId: found.id });
+    }
+    setActiveTemplateId(found.id);
+    setB32Template(found.template);
+    setHasUnsavedTemplateChanges(false);
+    setB32PreviewUrl(null);
+    updateB32Settings(
+      {
+        paperType: found.paperType,
+        ...(found.defaultDensity ? { density: found.defaultDensity } : {})
+      },
+      found.sizePreset
+    );
+  };
+
+  const handleSaveCurrentTemplate = async (name?: string) => {
+    const presetNow = getBadgeSizePreset(sizePreset);
+    const nowIso = new Date().toISOString();
+    const existing = activeTemplateId
+      ? persistentConfig.savedTemplates.find((t) => t.id === activeTemplateId)
+      : null;
+
+    if (existing) {
+      const updatedRecord: SavedB32TemplateRecord = {
+        ...existing,
+        name: (name || existing.name).trim() || existing.name,
+        sizePreset,
+        widthMm: presetNow.widthMm,
+        heightMm: presetNow.heightMm,
+        paperColor: b32Template.paperColor,
+        paperType: b32Settings.paperType,
+        defaultDensity: b32Settings.density,
+        template: { ...b32Template, sizePreset, widthMm: presetNow.widthMm, heightMm: presetNow.heightMm },
+        updatedAt: nowIso
+      };
+      const nextConfig: B32PersistentConfig = {
+        ...persistentConfig,
+        savedTemplates: persistentConfig.savedTemplates.map((t) =>
+          t.id === existing.id ? updatedRecord : t
+        ),
+        activeTemplateBySize: {
+          ...persistentConfig.activeTemplateBySize,
+          [sizePreset]: existing.id
+        }
+      };
+      setHasUnsavedTemplateChanges(false);
+      await persistConfigAndNotify(nextConfig, `已永久更新模板「${updatedRecord.name}」`);
+      return;
+    }
+
+    await handleSaveAsNewTemplate(name || `${presetNow.widthMm}×${presetNow.heightMm} 自定义模板`);
+  };
+
+  const handleSaveAsNewTemplate = async (name: string) => {
+    const presetNow = getBadgeSizePreset(sizePreset);
+    const trimmedName = name.trim() || `${presetNow.widthMm}×${presetNow.heightMm} 自定义模板`;
+    const newId = `tpl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const newRecord: SavedB32TemplateRecord = {
+      id: newId,
+      name: trimmedName.slice(0, 40),
+      sizePreset,
+      widthMm: presetNow.widthMm,
+      heightMm: presetNow.heightMm,
+      paperColor: b32Template.paperColor,
+      paperType: b32Settings.paperType,
+      defaultDensity: b32Settings.density,
+      template: { ...b32Template, sizePreset, widthMm: presetNow.widthMm, heightMm: presetNow.heightMm },
+      updatedAt: new Date().toISOString()
+    };
+    const nextConfig: B32PersistentConfig = {
+      ...persistentConfig,
+      savedTemplates: [newRecord, ...persistentConfig.savedTemplates],
+      activeTemplateBySize: {
+        ...persistentConfig.activeTemplateBySize,
+        [sizePreset]: newId
+      }
+    };
+    setActiveTemplateId(newId);
+    setHasUnsavedTemplateChanges(false);
+    await persistConfigAndNotify(nextConfig, `已永久保存新模板「${newRecord.name}」`);
+  };
+
+  const handleDeleteSavedTemplate = async (templateId: string) => {
+    const removed = persistentConfig.savedTemplates.find((t) => t.id === templateId);
+    const nextTemplates = persistentConfig.savedTemplates.filter((t) => t.id !== templateId);
+    const nextActiveMap: Record<string, string> = {};
+    for (const [sz, tid] of Object.entries(persistentConfig.activeTemplateBySize || {})) {
+      if (typeof tid === 'string' && tid !== templateId) {
+        nextActiveMap[sz] = tid;
+      }
+    }
+    const nextConfig: B32PersistentConfig = {
+      ...persistentConfig,
+      savedTemplates: nextTemplates,
+      activeTemplateBySize: nextActiveMap
+    };
+    if (activeTemplateId === templateId) {
+      setActiveTemplateId(null);
+      setB32Template(loadB32Template(sizePreset, styleMode));
+      setHasUnsavedTemplateChanges(false);
+    }
+    await persistConfigAndNotify(
+      nextConfig,
+      `已删除永久模板「${removed?.name || templateId}」`
+    );
+  };
+
+  const handleUpdateB32Template = (nextTpl: B32LabelTemplate) => {
+    setB32Template(nextTpl);
+    saveB32Template(nextTpl, styleMode);
+    if (activeTemplateId) {
+      setHasUnsavedTemplateChanges(true);
+    }
+    setB32PreviewUrl(null);
+  };
+
+  const handleResetB32Template = () => {
+    const fresh = resetB32Template(sizePreset, styleMode);
+    setB32Template(fresh);
+    if (activeTemplateId) {
+      setHasUnsavedTemplateChanges(true);
+    }
+    setB32PreviewUrl(null);
+  };
+
+  const allSizePresets = useMemo(
+    () => getAllBadgeSizePresets(),
+    [persistentConfig.customPaperPresets]
+  );
+
+  const updatePrintPrefs = (next: Partial<{ sizePreset: BadgeSizePresetId; paperMode: BadgePaperMode; showCutLines: boolean }>) => {
+    const merged = {
+      sizePreset: next.sizePreset ?? sizePreset,
+      paperMode: next.paperMode ?? paperMode,
+      showCutLines: next.showCutLines ?? showCutLines
+    };
+    setSizePreset(merged.sizePreset);
+    setPaperMode(merged.paperMode);
+    setShowCutLines(merged.showCutLines);
+    saveBadgePrintPrefs(merged);
+    if (next.sizePreset && next.sizePreset !== sizePreset) {
+      setB32PreviewUrl(null);
+      const matchedCustom = persistentConfig.customPaperPresets.find(
+        (c) => c.sizePreset === next.sizePreset
+      );
+      setB32Settings((prev) => {
+        const profile = getNiimbotPrinterProfile(prev.printerModel);
+        const savedCal = prev.calibrationBySize?.[next.sizePreset!];
+        const nextConsumableId = matchedCustom
+          ? matchedCustom.id
+          : next.sizePreset === '60x40'
+            ? 'v60x40_white'
+            : next.sizePreset === '50x25'
+              ? 'p50x25_yellow'
+              : undefined;
+        const rawDensity =
+          savedCal?.density ??
+          matchedCustom?.defaultDensity ??
+          (next.sizePreset === '50x25' ? 10 : prev.density);
+        const clampedDensity = Math.max(
+          profile.minDensity,
+          Math.min(profile.maxDensity, rawDensity)
+        );
+        const nextSettings: NiimbotB32Settings = {
+          ...prev,
+          consumableId: nextConsumableId,
+          offsetXMm: savedCal?.offsetXMm ?? 0,
+          offsetYMm: savedCal?.offsetYMm ?? 0,
+          density: clampedDensity,
+          paperType: savedCal?.paperType ?? matchedCustom?.paperType ?? prev.paperType,
+          rotate: savedCal?.rotate ?? prev.rotate
+        };
+        saveNiimbotB32Settings(nextSettings);
+        return nextSettings;
+      });
+    }
+  };
 
   useEffect(() => {
     setLocalList(equipmentList);
     setStatusBanner(null);
     setExportFiles([]);
+    setB32PreviewUrl(null);
   }, [equipmentList, isOpen]);
 
   const uncodedDevices = useMemo(
@@ -276,169 +921,211 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
     }
   };
 
-  // 使用隐藏同源 iframe 安全直接打印（无 window.open 弹窗拦截，适合热敏标签机与 A4 打印）
-  const handlePrintViaIframe = () => {
-    const cardsHtml = localList
-      .map((eq) => {
-        const qrSrc = qrDataMap[eq.id] || '';
-        const numericId = getRealNumericCodeId(eq);
-        const officialSrc = numericId ? officialPreviewMap[numericId] : '';
+  const buildPrintItems = () =>
+    localList.map((eq) => {
+      const numericId = getRealNumericCodeId(eq);
+      const officialSrc = numericId ? officialPreviewMap[numericId] : undefined;
+      return buildBadgePrintItemFromEquipment(eq, {
+        qrDataUrl: qrDataMap[eq.id],
+        officialImageUrl: officialSrc
+      });
+    });
 
-        if (styleMode === 'caoliao_official' && officialSrc) {
-          return `
-            <div class="official-card">
-              <img src="${escapeHtml(officialSrc)}" alt="${escapeHtml(eq.name)}" />
-            </div>
-          `;
-        }
+  const activePrinterProfile = getNiimbotPrinterProfile(b32Settings.printerModel);
 
-        if (styleMode === 'caoliao_mint') {
-          return `
-            <div class="mint-card">
-              <div class="mint-head">
-                <div class="emblem">+</div>
-                <div class="head-text">
-                  <div class="head-title">五莲县人民医院设备管理标识</div>
-                  <div class="head-sub">类别：${escapeHtml(eq.category || '医疗器械')}</div>
-                </div>
-              </div>
-              <div class="mint-body">
-                <div class="mint-info">
-                  <div><span>设备名称：</span><strong>${escapeHtml(eq.name || '-')}</strong></div>
-                  <div><span>设备型号：</span><strong>${escapeHtml(eq.model || '-')}</strong></div>
-                  <div><span>出厂编号：</span><strong>${escapeHtml(eq.sn || '-')}</strong></div>
-                  <div><span>注册证编号：</span><strong>${escapeHtml(eq.registrationNo || '未登记')}</strong></div>
-                  <div><span>使用科室：</span><strong>${escapeHtml(eq.department || '-')}</strong></div>
-                </div>
-                <div class="mint-qr">
-                  ${qrSrc ? `<img src="${qrSrc}" alt="QR" />` : ''}
-                </div>
-              </div>
-            </div>
-          `;
-        }
-
-        // asset_thermal (80x50mm)
-        const vInfo = getEquipmentValidityInfo(eq);
-        const isCertifiedOverdue = Boolean(vInfo.dualBadge && vInfo.isFilingActive && eq.overdueFiling);
-        return `
-          <div class="thermal-card ${isCertifiedOverdue ? 'certified' : ''}">
-            <div class="thermal-head">
-              <span class="hosp">五莲县人民医院 • 医学装备科</span>
-              <span class="badge">${isCertifiedOverdue ? '超期准用合格' : '医疗设备标识卡'}</span>
-            </div>
-            ${
-              isCertifiedOverdue && eq.overdueFiling
-                ? `<div class="overdue-bar">72h稳定性合格·备案:${escapeHtml(eq.overdueFiling.filingNo)} 至 ${escapeHtml(eq.overdueFiling.validUntil)}</div>`
-                : ''
-            }
-            <div class="thermal-body">
-              <div class="thermal-qr">
-                ${qrSrc ? `<img src="${qrSrc}" alt="QR" />` : ''}
-                <div class="qr-cap">${isRealCaoliaoCode(eq) ? '微信扫码报修' : '院内溯源码'}</div>
-              </div>
-              <div class="thermal-info">
-                <div><b>设备名称:</b> ${escapeHtml(eq.name || '-')}</div>
-                <div><b>资产编号:</b> ${escapeHtml(eq.assetNo || eq.id)}</div>
-                ${eq.internalNo ? `<div><b>科内编号:</b> ${escapeHtml(eq.internalNo)}</div>` : ''}
-                <div><b>规格型号:</b> ${escapeHtml(eq.model || '-')}</div>
-                <div><b>使用科室:</b> ${escapeHtml(eq.department || '-')}</div>
-                <div><b>出厂编号:</b> ${escapeHtml(eq.sn || '-')}</div>
-              </div>
-            </div>
-            <div class="thermal-foot">
-              <span>启用: ${escapeHtml(eq.enableDate || '-')}</span>
-              <span>${numericId ? `code_id: ${escapeHtml(numericId)}` : '待绑草料码'}</span>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    const htmlDoc = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>五莲县人民医院医疗设备标识贴打印</title>
-  <style>
-    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    body { margin: 0; padding: 8mm; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: #fff; color: #0f172a; }
-    .sheet { display: flex; flex-wrap: wrap; gap: 6mm; align-items: flex-start; }
-    .official-card { width: 60mm; height: 40mm; border: 0.3mm solid #cbd5e1; break-inside: avoid; page-break-inside: avoid; overflow: hidden; }
-    .official-card img { width: 100%; height: 100%; object-fit: contain; display: block; }
-    .mint-card { width: 60mm; height: 40mm; border: 0.35mm solid #64748b; border-radius: 2mm; overflow: hidden; display: flex; flex-direction: column; break-inside: avoid; page-break-inside: avoid; }
-    .mint-head { height: 12.5mm; background: #fff; padding: 1.5mm 2.5mm; display: flex; align-items: center; gap: 2mm; border-bottom: 0.25mm solid #e2e8f0; }
-    .emblem { width: 7.5mm; height: 7.5mm; border-radius: 50%; background: #047857; color: #fff; font-weight: 900; font-size: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-    .head-title { font-size: 9.5pt; font-weight: 800; line-height: 1.15; color: #0f172a; }
-    .head-sub { font-size: 6.5pt; color: #334155; margin-top: 0.5mm; }
-    .mint-body { flex: 1; background: #8BC7B8; padding: 2mm 2.5mm; display: flex; align-items: center; justify-content: space-between; gap: 2mm; }
-    .mint-info { flex: 1; min-width: 0; font-size: 6.4pt; line-height: 1.48; color: #0f172a; }
-    .mint-info div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .mint-qr { width: 19.5mm; height: 19.5mm; background: #fff; border-radius: 1.5mm; padding: 1mm; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-    .mint-qr img { width: 100%; height: 100%; display: block; }
-    .thermal-card { width: 80mm; min-height: 50mm; border: 0.6mm solid #0f172a; border-radius: 2mm; padding: 2.5mm; display: flex; flex-direction: column; justify-content: space-between; break-inside: avoid; page-break-inside: avoid; }
-    .thermal-card.certified { border-color: #065f46; }
-    .thermal-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 0.45mm solid #0f172a; padding-bottom: 1.2mm; margin-bottom: 1.8mm; }
-    .thermal-head .hosp { font-size: 8.5pt; font-weight: 800; }
-    .thermal-head .badge { font-size: 6.5pt; font-weight: 700; background: #0f172a; color: #fff; padding: 0.5mm 1.5mm; border-radius: 1mm; }
-    .thermal-card.certified .badge { background: #065f46; }
-    .overdue-bar { background: #ecfdf5; border: 0.25mm solid #10b981; color: #064e3b; font-size: 6pt; font-weight: 700; padding: 0.8mm 1.5mm; border-radius: 1mm; margin-bottom: 1.5mm; }
-    .thermal-body { display: flex; gap: 2.5mm; align-items: center; }
-    .thermal-qr { width: 21mm; text-align: center; flex-shrink: 0; border: 0.25mm solid #cbd5e1; border-radius: 1mm; padding: 1mm; }
-    .thermal-qr img { width: 18mm; height: 18mm; display: block; margin: 0 auto; }
-    .qr-cap { font-size: 5.8pt; font-weight: 700; margin-top: 0.5mm; }
-    .thermal-info { flex: 1; min-width: 0; font-size: 6.8pt; line-height: 1.42; }
-    .thermal-info div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .thermal-foot { margin-top: 1.5mm; padding-top: 1mm; border-top: 0.25mm dashed #94a3b8; font-size: 6pt; color: #475569; display: flex; justify-content: space-between; }
-    @media print {
-      body { padding: 4mm; }
+  const syncModelFromConnectedName = (printerName: string) => {
+    const remembered = b32Settings.modelByPrinterName?.[printerName];
+    const targetModelId = remembered || inferNiimbotModelFromPrinterName(printerName);
+    if (!targetModelId || targetModelId === b32Settings.printerModel) {
+      return activePrinterProfile;
     }
-  </style>
-</head>
-<body>
-  <div class="sheet">${cardsHtml}</div>
-</body>
-</html>`;
-
-    let iframe = iframeRef.current;
-    if (!iframe) {
-      iframe = document.createElement('iframe');
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = '0';
-      document.body.appendChild(iframe);
-      iframeRef.current = iframe;
-    }
-
-    const doc = iframe.contentWindow?.document;
-    if (!doc || !iframe.contentWindow) return;
-    doc.open();
-    doc.write(htmlDoc);
-    doc.close();
-
-    const win = iframe.contentWindow;
-    setTimeout(() => {
-      win.focus();
-      win.print();
-    }, 350);
+    const nextProfile = getNiimbotPrinterProfile(targetModelId);
+    const clampedDensity = Math.max(
+      nextProfile.minDensity,
+      Math.min(nextProfile.maxDensity, b32Settings.density)
+    );
+    updateB32Settings({
+      printerModel: nextProfile.id,
+      printMode: nextProfile.printMode,
+      density: clampedDensity
+    });
+    return nextProfile;
   };
 
-  useEffect(() => {
-    return () => {
-      if (iframeRef.current && iframeRef.current.parentNode) {
-        iframeRef.current.parentNode.removeChild(iframeRef.current);
-        iframeRef.current = null;
+  const handleConnectB32 = async () => {
+    setStatusBanner(null);
+    try {
+      const preferredEntry = Object.entries(b32Settings.modelByPrinterName || {}).find(
+        ([, savedModel]) => savedModel === b32Settings.printerModel
+      );
+      const preferredPrinter = preferredEntry?.[0];
+      const printerName = await niimbotB32Client.connectAndPrepare(preferredPrinter, b32Settings.wsUrl);
+      const matchedProfile = syncModelFromConnectedName(printerName);
+      setStatusBanner({
+        type: 'success',
+        text: `已连接 ${matchedProfile.shortLabel} (${printerName})，SDK 初始化完成，可直接打印。`
+      });
+    } catch (err: any) {
+      setStatusBanner({
+        type: 'error',
+        text: err?.message || `连接 ${activePrinterProfile.shortLabel} 打印机失败`
+      });
+    }
+  };
+
+  const handleScanWifiPrinters = async () => {
+    setIsScanningWifi(true);
+    setStatusBanner(null);
+    try {
+      const list = await niimbotB32Client.scanWifiPrinters();
+      if (list.length === 0) {
+        setStatusBanner({
+          type: 'info',
+          text: '未扫描到局域网内的精臣 WiFi 打印机，请确认打印机已连入同一局域网并开启电源。'
+        });
+      } else {
+        setStatusBanner({
+          type: 'success',
+          text: `扫描到 ${list.length} 台局域网精臣 WiFi 打印机，点击下方设备即可连接。`
+        });
       }
-    };
-  }, []);
+    } catch (err: any) {
+      setStatusBanner({
+        type: 'error',
+        text: err?.message || '扫描 WiFi 打印机失败，请确认本机精臣打印服务已启动'
+      });
+    } finally {
+      setIsScanningWifi(false);
+    }
+  };
+
+  const handleConnectWifiPrinter = async (deviceName: string, tcpPort: number) => {
+    setStatusBanner(null);
+    try {
+      await niimbotB32Client.connectWifiPrinter(deviceName, tcpPort);
+      const matchedProfile = syncModelFromConnectedName(deviceName);
+      setStatusBanner({
+        type: 'success',
+        text: `已通过 WiFi 连接 ${matchedProfile.shortLabel} (${deviceName})，SDK 已就绪。`
+      });
+    } catch (err: any) {
+      setStatusBanner({
+        type: 'error',
+        text: err?.message || `连接 WiFi 打印机 ${deviceName} 失败`
+      });
+    }
+  };
+
+  const handleGenerateB32Preview = async () => {
+    const items = buildPrintItems();
+    if (items.length === 0) return;
+    setIsGeneratingB32Preview(true);
+    setStatusBanner(null);
+    try {
+      const dataUrl = await niimbotB32Client.generatePreview(items[0], {
+        sizePreset,
+        styleMode,
+        settings: b32Settings,
+        template: b32Template
+      });
+      setB32PreviewUrl(dataUrl);
+    } catch (err: any) {
+      setStatusBanner({
+        type: 'error',
+        text: err?.message || `生成 ${activePrinterProfile.shortLabel} 预览图失败`
+      });
+    } finally {
+      setIsGeneratingB32Preview(false);
+    }
+  };
+
+  // 使用统一打印入口（支持精臣 SDK 直打、系统驱动标签机、A4 办公打印）
+  const handlePrintViaIframe = async () => {
+    setIsPrinting(true);
+    setStatusBanner(null);
+    try {
+      const items = buildPrintItems();
+
+      if (paperMode === 'niimbot_b32') {
+        await niimbotB32Client.printBadges(items, {
+          sizePreset,
+          styleMode,
+          copies: copiesPerDevice,
+          settings: b32Settings,
+          template: b32Template
+        });
+        setStatusBanner({
+          type: 'success',
+          text: `${activePrinterProfile.shortLabel} 打印完成，共输出 ${items.length * copiesPerDevice} 张设备标识牌。`
+        });
+        return;
+      }
+
+      if (paperMode === 'thermal_roll' && b32State.printerConnected) {
+        // 先释放精臣 SDK 占用的 USB/COM 端口，避免与 Windows 系统驱动抢占端口导致卡在「打印中」
+        await niimbotB32Client.disconnectPrinter();
+      }
+
+      const useCustomTemplateForDriver =
+        paperMode === 'thermal_roll' && styleMode !== 'caoliao_official';
+      const activeDriverPageSizeMode =
+        (systemPrinters.find((p) => p.id === activeSystemPrinterId) || systemPrinters[0])
+          ?.pageSizeMode || 'driver_managed';
+
+      await printEquipmentBadges(items, {
+        styleMode,
+        paperMode,
+        sizePreset,
+        copies: copiesPerDevice,
+        showCutLines: officeSettings.cutMarkStyle !== 'none',
+        documentTitle: `五莲县人民医院设备标识牌-${localList.length}台`,
+        ...(paperMode === 'a4_sheet' ? { officeLayout: officeSettings } : {}),
+        ...(paperMode === 'thermal_roll'
+          ? {
+              offsetXMm: b32Settings.offsetXMm,
+              offsetYMm: b32Settings.offsetYMm,
+              rotate: b32Settings.rotate,
+              pageSizeMode: activeDriverPageSizeMode
+            }
+          : {}),
+        ...(useCustomTemplateForDriver
+          ? {
+              customTemplate: {
+                widthMm: b32Template.widthMm,
+                heightMm: b32Template.heightMm,
+                defaultFontFamily: b32Template.defaultFontFamily,
+                elements: b32Template.elements,
+                resolveText: resolveB32TextTemplate,
+                resolveFontCss: (fontId?: string) => getB32FontCss(fontId as any)
+              }
+            }
+          : {})
+      });
+    } catch (err: any) {
+      setStatusBanner({
+        type: 'error',
+        text: err?.message || '标识牌打印失败，请检查打印机连接状态'
+      });
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
+  const activePreset = getBadgeSizePreset(sizePreset);
+  const activeSystemPrinter =
+    systemPrinters.find((p) => p.id === activeSystemPrinterId) || systemPrinters[0];
+  const isWorkspaceMode = paperMode === 'niimbot_b32' || paperMode === 'thermal_roll';
+  const b32PrintHeadWidthMm =
+    b32Settings.rotate === 90 || b32Settings.rotate === 270
+      ? activePreset.heightMm
+      : activePreset.widthMm;
+  const b32WidthExceedsLimit =
+    paperMode === 'niimbot_b32' && b32PrintHeadWidthMm > activePrinterProfile.maxWidthMm;
 
   return (
     <div className="apple-modal-backdrop" onClick={onClose}>
       <div
-        className="apple-modal-panel apple-modal-lg"
+        className="apple-modal-panel apple-modal-lg !max-w-[1160px]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -530,92 +1217,320 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
           </div>
         )}
 
-        {/* 工具栏：标牌版式切换 + 官方导出 + 直接打印 */}
-        <div className="px-6 py-2.5 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-          <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
-            <button
-              type="button"
-              onClick={() => setStyleMode('caoliao_mint')}
-              className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
-                styleMode === 'caoliao_mint'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              五莲医院草料绿标 (60×40mm)
-            </button>
-            <button
-              type="button"
-              onClick={() => setStyleMode('caoliao_official')}
-              className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer inline-flex items-center gap-1 ${
-                styleMode === 'caoliao_official'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ImageIcon className="w-3 h-3" />
-              <span>草料云端原图</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStyleMode('asset_thermal')}
-              className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
-                styleMode === 'asset_thermal'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              热敏黑白标贴 (80×50mm)
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {numericCodeIds.length > 0 && (
-              <>
+        {/* 精简单行工具栏：打印机通道 + 版式 + （非精臣模式下的纸张/份数）+ 导出与打印 */}
+        <div className="px-6 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
                 <button
                   type="button"
-                  onClick={() => handleExportOfficialLabels('a4_pdf')}
-                  disabled={exportingFormat !== null}
-                  className="px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  title="调用草料 OpenAPI V2 导出 A4 多标签排版 PDF，打印裁剪后人工贴码"
+                  onClick={() => updatePrintPrefs({ paperMode: 'niimbot_b32' })}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                    paperMode === 'niimbot_b32'
+                      ? 'bg-emerald-700 text-white font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
                 >
-                  {exportingFormat === 'a4_pdf' ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <FileDown className="w-3.5 h-3.5" />
-                  )}
-                  <span>导出草料 A4 PDF</span>
+                  精臣标签机
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleExportOfficialLabels('png_zip')}
-                  disabled={exportingFormat !== null}
-                  className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  title="导出每台设备独立高清 PNG 标签图片包，适合标签打印机"
+                  onClick={() => updatePrintPrefs({ paperMode: 'thermal_roll' })}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                    paperMode === 'thermal_roll'
+                      ? 'bg-slate-900 text-white font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
                 >
-                  {exportingFormat === 'png_zip' ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5" />
-                  )}
-                  <span>导出 PNG 包</span>
+                  系统驱动标签机
                 </button>
-              </>
-            )}
+                <button
+                  type="button"
+                  onClick={() => updatePrintPrefs({ paperMode: 'a4_sheet' })}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                    paperMode === 'a4_sheet'
+                      ? 'bg-slate-900 text-white font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  A4 办公打印
+                </button>
+              </div>
 
-            <button
-              type="button"
-              onClick={handlePrintViaIframe}
-              className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-              <span>直接打印贴码</span>
-            </button>
+              <select
+                value={styleMode}
+                onChange={(e) => setStyleMode(e.target.value as BadgeStyleMode)}
+                className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+                aria-label="选择标牌版式"
+              >
+                <option value="caoliao_mint">版式：标准绿标</option>
+                <option value="asset_thermal">版式：黑白热敏</option>
+                <option value="caoliao_official">版式：草料原图</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {numericCodeIds.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleExportOfficialLabels('a4_pdf')}
+                    disabled={exportingFormat !== null}
+                    className="h-8 px-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium whitespace-nowrap transition inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    {exportingFormat === 'a4_pdf' ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>导出 PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportOfficialLabels('png_zip')}
+                    disabled={exportingFormat !== null}
+                    className="h-8 px-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium whitespace-nowrap transition inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    {exportingFormat === 'png_zip' ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    <span>PNG</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={handlePrintViaIframe}
+                disabled={isPrinting || b32State.isPrinting}
+                className="h-8 px-3.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg text-xs font-semibold whitespace-nowrap transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                {isPrinting || b32State.isPrinting ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Printer className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {paperMode === 'niimbot_b32'
+                    ? `${activePrinterProfile.shortLabel} 打印 (${localList.length * copiesPerDevice} 张)`
+                    : paperMode === 'thermal_roll'
+                      ? `系统驱动打印 (${localList.length * copiesPerDevice} 张)`
+                      : `${officeSettings.paperSize} 办公打印 (${localList.length * copiesPerDevice} 张)`}
+                </span>
+              </button>
+            </div>
           </div>
+
+          {/* 精臣实时提醒、打印进度、连接诊断与报文（仅在触发时展示） */}
+          {paperMode === 'niimbot_b32' &&
+            (b32WidthExceedsLimit ||
+              (b32State.isPrinting && b32State.printProgress) ||
+              b32State.failedStep ||
+              showB32Trace) && (
+              <div className="pt-2 border-t border-slate-200/80 space-y-2">
+                {b32WidthExceedsLimit && (
+                  <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+                    <span>
+                      当前出纸方向宽度 {b32PrintHeadWidthMm}mm 超出 {activePrinterProfile.shortLabel} 最大 {activePrinterProfile.maxWidthMm}mm 有效打印宽度，建议旋转 90° 或更换更窄纸张。
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateB32Settings({ rotate: 90 })}
+                      className="px-2 py-0.5 rounded bg-amber-700 hover:bg-amber-800 text-white font-semibold shrink-0 cursor-pointer"
+                    >
+                      设为 90°
+                    </button>
+                  </div>
+                )}
+
+                {b32State.isPrinting && b32State.printProgress && (
+                  <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-[11px] text-emerald-900 font-medium">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+                      <span>
+                        {activePrinterProfile.shortLabel} 正在输出：第 {b32State.printProgress.completedTotal} / {b32State.printProgress.totalCount} 张
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => niimbotB32Client.cancelJob()}
+                      className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <StopCircle className="w-3 h-3" />
+                      <span>取消打印</span>
+                    </button>
+                  </div>
+                )}
+
+              {b32State.failedStep && (
+                <div className="p-3 rounded-lg bg-white border border-rose-200 space-y-2 text-[11px]">
+                  {b32State.isEmbeddedIframe && b32State.isHttpsPage && b32State.failedStep === 'websocket' && (
+                    <div className="p-2.5 rounded-md bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-amber-950">
+                      <span>
+                        当前处于嵌套预览窗口（HTTPS iframe），浏览器会拦截访问本机 <code className="font-mono">127.0.0.1:37989</code>。请在新标签页直接打开系统后再连接精臣打印机。
+                      </span>
+                      <a
+                        href={typeof window !== 'undefined' ? window.location.href : '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded-md bg-amber-700 hover:bg-amber-800 text-white font-semibold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>在独立标签页打开</span>
+                      </a>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {b32State.diagnosticSteps.map((step, idx) => (
+                      <div
+                        key={step.key}
+                        className={`px-2 py-1.5 rounded border flex items-start gap-1.5 ${
+                          step.status === 'ok'
+                            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                            : step.status === 'error'
+                              ? 'bg-rose-50/70 border-rose-200 text-rose-900'
+                              : 'bg-slate-50 border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        <span className="font-mono font-bold shrink-0">{idx + 1}.</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold truncate">{step.label}</div>
+                          {step.detail && (
+                            <div className="text-[10px] opacity-80 break-all font-mono">{step.detail}</div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                    <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
+                      <span className="text-slate-500 shrink-0">服务地址</span>
+                      <input
+                        type="text"
+                        value={b32Settings.wsUrl}
+                        onChange={(e) => updateB32Settings({ wsUrl: e.target.value })}
+                        placeholder="ws://127.0.0.1:37989"
+                        className="flex-1 h-6.5 px-2 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-800 focus:bg-white focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusBanner(null);
+                        niimbotB32Client
+                          .connectAndPrepare(undefined, b32Settings.wsUrl)
+                          .then((name) => {
+                            const matched = syncModelFromConnectedName(name);
+                            setStatusBanner({
+                              type: 'success',
+                              text: `已连接 ${matched.shortLabel} (${name})，SDK 就绪。`
+                            });
+                          })
+                          .catch((err: any) =>
+                            setStatusBanner({
+                              type: 'error',
+                              text: err?.message || `连接 ${activePrinterProfile.shortLabel} 失败`
+                            })
+                          );
+                      }}
+                      disabled={b32State.isConnecting}
+                      className="h-6.5 px-2.5 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      重新探测连接
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {showB32Trace && (
+                <div className="p-2.5 rounded-lg bg-slate-900 text-slate-100 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-300">
+                      精臣 SDK 通信报文（最近 {b32State.traceLogs.length} 条）
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const text = b32State.traceLogs
+                            .map((t) => `[${t.time}] ${t.dir} ${t.apiName} ${t.summary}`)
+                            .join('\n');
+                          navigator.clipboard?.writeText(text).then(() => {
+                            setStatusBanner({ type: 'info', text: '已复制精臣通信报文到剪贴板。' });
+                          }).catch(() => {});
+                        }}
+                        disabled={b32State.traceLogs.length === 0}
+                        className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-100 text-[10px] cursor-pointer disabled:opacity-40"
+                      >
+                        复制
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => niimbotB32Client.clearTraceLogs()}
+                        disabled={b32State.traceLogs.length === 0}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] cursor-pointer disabled:opacity-40"
+                      >
+                        清空
+                      </button>
+                    </div>
+                  </div>
+                  {b32State.traceLogs.length === 0 ? (
+                    <div className="text-slate-400 font-mono text-[10px] py-1">
+                      暂无报文记录，请先点击「连接 {activePrinterProfile.shortLabel}」或「打印」后查看。
+                    </div>
+                  ) : (
+                    <div className="max-h-36 overflow-y-auto space-y-1 font-mono text-[10px] leading-relaxed pr-1">
+                      {b32State.traceLogs.map((log, i) => (
+                        <div key={`${log.time}-${i}`} className="break-all">
+                          <span className="text-slate-500">[{log.time}]</span>{' '}
+                          <span className={log.dir === 'TX' ? 'text-sky-400 font-semibold' : 'text-emerald-400 font-semibold'}>
+                            {log.dir}
+                          </span>{' '}
+                          <span className="text-amber-300">{log.apiName}</span>{' '}
+                          <span className="text-slate-300">{log.summary}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Labels Preview Grid */}
-        <div className="p-6 overflow-y-auto flex-1 bg-slate-50/60">
+        <div className="p-5 overflow-y-auto flex-1 bg-slate-50/60">
+          {b32PreviewUrl && paperMode === 'niimbot_b32' && (
+            <div className="mb-4 p-3.5 bg-white rounded-xl border border-emerald-200 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-4 min-w-0">
+                <img
+                  src={b32PreviewUrl}
+                  alt={`${activePrinterProfile.shortLabel} ${activePrinterProfile.dpi}dpi 实际出纸预览`}
+                  className="max-h-32 max-w-[260px] object-contain border border-slate-300 rounded bg-white p-1"
+                />
+                <div className="text-xs space-y-1">
+                  <div className="font-semibold text-slate-900">
+                    {activePrinterProfile.shortLabel} 实机 {activePrinterProfile.dpi}dpi 渲染预览（首张）
+                  </div>
+                  <div className="text-slate-500 font-mono text-[11px]">
+                    {activePreset.label} · 旋转 {b32Settings.rotate}° · 浓度 {b32Settings.density} · 偏移 ({b32Settings.offsetXMm}, {b32Settings.offsetYMm})mm
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setB32PreviewUrl(null)}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
+                收起预览
+              </button>
+            </div>
+          )}
+
           {styleMode === 'caoliao_official' && isLoadingOfficial && (
             <div className="mb-4 px-4 py-3 bg-white rounded-xl border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
               <RefreshCw className="w-4 h-4 animate-spin text-emerald-600" />
@@ -623,265 +1538,110 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 justify-items-center">
-            {localList.map((eq) => {
-              const qrSrc = qrDataMap[eq.id] || '';
-              const numericId = getRealNumericCodeId(eq);
-              const hasRealCode = isRealCaoliaoCode(eq);
-              const officialSrc = numericId ? officialPreviewMap[numericId] : '';
-              const vInfo = getEquipmentValidityInfo(eq);
-              const isCertifiedOverdue = Boolean(vInfo.dualBadge && vInfo.isFilingActive && eq.overdueFiling);
-
-              if (styleMode === 'caoliao_official') {
-                return (
-                  <div
-                    key={eq.id}
-                    className="bg-white border border-slate-200 rounded-xl p-3 w-full max-w-[360px] shadow-xs space-y-2"
-                  >
-                    {officialSrc ? (
-                      <img
-                        src={officialSrc}
-                        alt={`${eq.name} 草料官方标牌`}
-                        className="w-full h-auto rounded-lg border border-slate-200 bg-white"
-                      />
-                    ) : (
-                      <div className="h-44 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center text-xs text-slate-500 p-4 text-center gap-1.5">
-                        <QrCode className="w-7 h-7 text-slate-400" />
-                        <span className="font-semibold text-slate-700">{eq.name}</span>
-                        <span>
-                          {numericId
-                            ? '暂未获取到云端预览图，可切换「五莲医院草料绿标」或点击导出 A4 PDF'
-                            : '尚未生成草料活码，请点击顶部「一键调用草料正式生码」'}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between text-[11px] text-slate-600 font-mono">
-                      <span>{numericId ? `code_id: ${numericId}` : '未生码'}</span>
-                      {eq.caoliaoUrl && (
-                        <a
-                          href={eq.caoliaoUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-emerald-700 hover:underline inline-flex items-center gap-1"
-                        >
-                          <span>打开活码页</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                );
-              }
-
-              if (styleMode === 'caoliao_mint') {
-                return (
-                  <div
-                    key={eq.id}
-                    className="w-full max-w-[360px] rounded-xl border border-slate-300 overflow-hidden shadow-sm bg-white flex flex-col"
-                  >
-                    <div className="px-3.5 py-2.5 bg-white flex items-center gap-2.5 border-b border-slate-100">
-                      <div className="w-8 h-8 rounded-full bg-emerald-700 text-white flex items-center justify-center shrink-0">
-                        <svg viewBox="0 0 40 40" className="w-5 h-5" aria-hidden="true">
-                          <rect x="17" y="9" width="6" height="22" rx="1" fill="#ffffff" />
-                          <rect x="9" y="17" width="22" height="6" rx="1" fill="#ffffff" />
-                        </svg>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-extrabold text-slate-900 tracking-tight truncate">
-                          五莲县人民医院设备管理标识
-                        </div>
-                        <div className="text-[11px] text-slate-600 truncate">
-                          类别：{eq.category || '医疗器械'}
-                        </div>
-                      </div>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                          hasRealCode
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {hasRealCode ? '草料真码' : '待生码'}
-                      </span>
-                    </div>
-
-                    <div
-                      className="p-3.5 flex items-center justify-between gap-3 flex-1"
-                      style={{ backgroundColor: '#8BC7B8' }}
-                    >
-                      <div className="space-y-1 text-[11px] text-slate-950 font-semibold min-w-0 flex-1">
-                        <div className="truncate" title={eq.name}>
-                          <span className="font-normal text-slate-800">设备名称：</span>
-                          <strong>{eq.name || '-'}</strong>
-                        </div>
-                        <div className="truncate" title={eq.model}>
-                          <span className="font-normal text-slate-800">设备型号：</span>
-                          <span className="font-mono">{eq.model || '-'}</span>
-                        </div>
-                        <div className="truncate" title={eq.sn}>
-                          <span className="font-normal text-slate-800">出厂编号：</span>
-                          <span className="font-mono">{eq.sn || '-'}</span>
-                        </div>
-                        <div className="truncate" title={eq.registrationNo}>
-                          <span className="font-normal text-slate-800">注册证编号：</span>
-                          <span className="font-mono">{eq.registrationNo || '未登记'}</span>
-                        </div>
-                        <div className="truncate" title={eq.department}>
-                          <span className="font-normal text-slate-800">使用科室：</span>
-                          <strong>{eq.department || '-'}</strong>
-                        </div>
-                      </div>
-
-                      <div className="bg-white p-1.5 rounded-lg shadow-xs shrink-0">
-                        {qrSrc ? (
-                          <img
-                            src={qrSrc}
-                            alt={`${eq.name} 二维码`}
-                            className="w-24 h-24 object-contain block"
-                          />
-                        ) : (
-                          <div className="w-24 h-24 flex items-center justify-center bg-slate-100 rounded text-slate-400">
-                            <QrCode className="w-8 h-8" />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="px-3.5 py-1.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[10px] font-mono text-slate-600">
-                      <span className="truncate">
-                        {numericId ? `code_id: ${numericId}` : `院内ID: ${eq.id}`}
-                      </span>
-                      {eq.caoliaoUrl ? (
-                        <a
-                          href={eq.caoliaoUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-emerald-700 hover:underline inline-flex items-center gap-0.5 shrink-0 ml-2"
-                        >
-                          <span>核验扫码页</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      ) : (
-                        <span className="text-amber-700 shrink-0">未绑草料云端码</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              }
-
-              // asset_thermal
-              return (
-                <div
-                  key={eq.id}
-                  className={`bg-white border-2 ${
-                    isCertifiedOverdue ? 'border-emerald-800 ring-1 ring-emerald-600/30' : 'border-slate-900'
-                  } rounded-lg p-3.5 w-full max-w-[350px] shadow-sm flex flex-col justify-between`}
-                >
-                  <div
-                    className={`border-b-2 ${
-                      isCertifiedOverdue ? 'border-emerald-800' : 'border-slate-900'
-                    } pb-2 mb-2 flex items-center justify-between`}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Building className="w-4 h-4 text-slate-800 shrink-0" />
-                      <span className="font-extrabold text-xs tracking-tight text-slate-900">
-                        五莲县人民医院 • 医学装备科
-                      </span>
-                    </div>
-                    {isCertifiedOverdue ? (
-                      <span className="text-[10px] font-bold bg-emerald-800 text-white px-1.5 py-0.5 rounded flex items-center gap-1">
-                        <ShieldCheck className="w-3 h-3 text-emerald-200" />
-                        超期准用合格
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">
-                        医疗设备标识卡
-                      </span>
-                    )}
-                  </div>
-
-                  {isCertifiedOverdue && eq.overdueFiling && (
-                    <div className="mb-2 px-2 py-1 bg-emerald-50 border border-emerald-300 rounded text-[9.5px] text-emerald-950 font-semibold flex items-center justify-between">
-                      <span className="flex items-center gap-1 truncate">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />
-                        <span>72h稳定性合格·备案:{eq.overdueFiling.filingNo}</span>
-                      </span>
-                      <span className="font-mono font-bold text-emerald-800 shrink-0 ml-1">
-                        至 {eq.overdueFiling.validUntil}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="flex gap-3 items-center">
-                    <div className="shrink-0 flex flex-col items-center justify-center p-1 bg-slate-50 border border-slate-300 rounded text-center">
-                      {qrSrc ? (
-                        <img src={qrSrc} alt="QR Code" className="w-16 h-16 object-contain" />
-                      ) : (
-                        <div className="w-16 h-16 flex items-center justify-center text-slate-400">
-                          <QrCode className="w-8 h-8" />
-                        </div>
-                      )}
-                      <span className="text-[9px] font-mono font-bold text-slate-700 mt-1">
-                        {hasRealCode ? '微信扫码报修' : '院内溯源码'}
-                      </span>
-                    </div>
-
-                    <div className="flex-1 min-w-0 text-[11px] leading-tight space-y-1">
-                      <div className="flex items-baseline gap-1">
-                        <span className="font-bold text-slate-500 shrink-0">设备名称:</span>
-                        <span className="font-bold text-slate-900 truncate" title={eq.name}>{eq.name}</span>
-                      </div>
-                      <div className="flex items-baseline gap-1">
-                        <span className="font-bold text-slate-500 shrink-0">资产编号:</span>
-                        <span className="font-mono font-extrabold text-blue-700">{eq.assetNo || eq.id}</span>
-                      </div>
-                      {eq.internalNo && (
-                        <div className="flex items-baseline gap-1">
-                          <span className="font-bold text-amber-800 shrink-0">科室内部号:</span>
-                          <span className="font-mono font-bold text-amber-900 bg-amber-50 px-1 rounded border border-amber-200 text-[10.5px]">
-                            {eq.internalNo}
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex items-baseline gap-1">
-                        <span className="font-bold text-slate-500 shrink-0">规格型号:</span>
-                        <span className="font-mono text-slate-800 truncate">{eq.model || '-'}</span>
-                      </div>
-                      <div className="flex items-baseline gap-1">
-                        <span className="font-bold text-slate-500 shrink-0">使用科室:</span>
-                        <span className="font-bold text-slate-800 truncate">{eq.department}</span>
-                      </div>
-                      <div className="flex items-baseline gap-1">
-                        <span className="font-bold text-slate-500 shrink-0">出厂编号:</span>
-                        <span className="font-mono text-slate-700 truncate">{eq.sn || '-'}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-2.5 pt-1.5 border-t border-dashed border-slate-300 text-[9px] text-slate-500 flex items-center justify-between">
-                    <span>启用日期: {eq.enableDate || '-'}</span>
-                    <span className="font-mono font-semibold text-slate-700">
-                      {numericId ? `code_id: ${numericId}` : '未绑草料码'}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          {isWorkspaceMode ? (
+            <B32PrintWorkspace
+              workspaceMode={paperMode === 'thermal_roll' ? 'system_driver' : 'niimbot_sdk'}
+              systemPrinters={systemPrinters}
+              activeSystemPrinterId={activeSystemPrinter?.id}
+              onSelectSystemPrinter={handleSelectSystemPrinter}
+              onAddSystemPrinter={handleAddSystemPrinter}
+              onDeleteSystemPrinter={handleDeleteSystemPrinter}
+              systemPageSizeMode={activeSystemPrinter?.pageSizeMode || 'driver_managed'}
+              onSystemPageSizeModeChange={(mode) => patchActiveSystemPrinter({ pageSizeMode: mode })}
+              items={buildPrintItems()}
+              sizePreset={sizePreset}
+              copies={copiesPerDevice}
+              onCopiesChange={(nextCopies) => {
+                setCopiesPerDevice(nextCopies);
+                if (paperMode === 'thermal_roll') {
+                  patchActiveSystemPrinter({ copies: nextCopies });
+                }
+              }}
+              settings={b32Settings}
+              onSettingsChange={(patch) => updateB32Settings(patch)}
+              onSelectConsumable={handleSelectB32Consumable}
+              customPaperPresets={persistentConfig.customPaperPresets}
+              onAddCustomPaper={handleAddCustomPaper}
+              onDeleteCustomPaper={handleDeleteCustomPaper}
+              b32State={b32State}
+              onConnectB32={handleConnectB32}
+              onDisconnectB32={() => niimbotB32Client.disconnectPrinter()}
+              onSwitchPrinter={(printerName) => {
+                niimbotB32Client
+                  .selectAndInitPrinter(printerName)
+                  .then(() => {
+                    const matched = syncModelFromConnectedName(printerName);
+                    setStatusBanner({
+                      type: 'success',
+                      text: `已切换至 ${matched.shortLabel} (${printerName})。`
+                    });
+                  })
+                  .catch((err) => {
+                    setStatusBanner({ type: 'error', text: err?.message || '切换打印机失败' });
+                  });
+              }}
+              onPrinterModelChange={handlePrinterModelChange}
+              onScanWifiPrinters={handleScanWifiPrinters}
+              onConnectWifiPrinter={handleConnectWifiPrinter}
+              isScanningWifi={isScanningWifi}
+              template={b32Template}
+              onTemplateChange={handleUpdateB32Template}
+              onResetTemplate={handleResetB32Template}
+              savedTemplates={persistentConfig.savedTemplates}
+              activeTemplateId={activeTemplateId}
+              hasUnsavedTemplateChanges={hasUnsavedTemplateChanges}
+              isSavingConfig={isSavingConfig}
+              onSelectSavedTemplate={handleSelectSavedTemplate}
+              onSaveCurrentTemplate={handleSaveCurrentTemplate}
+              onSaveAsNewTemplate={handleSaveAsNewTemplate}
+              onDeleteSavedTemplate={handleDeleteSavedTemplate}
+              isGeneratingPreview={isGeneratingB32Preview}
+              onGenerateSdkPreview={handleGenerateB32Preview}
+              showTrace={showB32Trace}
+              onToggleTrace={() => setShowB32Trace((v) => !v)}
+              isImageOnlyMode={styleMode === 'caoliao_official'}
+            />
+          ) : (
+            <A4OfficePrintWorkspace
+              items={buildPrintItems()}
+              styleMode={styleMode}
+              sizePreset={sizePreset}
+              allSizePresets={allSizePresets}
+              onSizePresetChange={(nextSize) => updatePrintPrefs({ sizePreset: nextSize })}
+              copies={copiesPerDevice}
+              onCopiesChange={setCopiesPerDevice}
+              settings={officeSettings}
+              onSettingsChange={updateOfficeSettings}
+              onResetSettings={resetOfficeSettings}
+            />
+          )}
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs text-slate-500 flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>
-              支持斑马热敏标签机（60×40mm / 80×50mm）直接打印，或导出草料官方 A4 排版 PDF 裁剪贴码
-            </span>
+        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+          <div className="text-xs text-slate-500 font-mono tabular-nums">
+            {activePreset.widthMm}×{activePreset.heightMm}mm ·{' '}
+            {paperMode === 'niimbot_b32'
+              ? `${activePrinterProfile.shortLabel} ${b32Settings.printMode === 1 ? '热敏' : '热转印'} (${activePrinterProfile.dpi}dpi · 浓度 ${b32Settings.density}${
+                  b32Settings.offsetXMm !== 0 || b32Settings.offsetYMm !== 0
+                    ? ` · 偏移 X:${b32Settings.offsetXMm > 0 ? '+' : ''}${b32Settings.offsetXMm.toFixed(1)} Y:${b32Settings.offsetYMm > 0 ? '+' : ''}${b32Settings.offsetYMm.toFixed(1)}mm`
+                    : ''
+                })`
+              : paperMode === 'thermal_roll'
+                ? '系统驱动标签机分页'
+                : `${officeSettings.paperSize} ${officeSettings.orientation === 'portrait' ? '纵向' : '横向'}拼版${
+                    officeSettings.bleedMm > 0 ? ` · 出血 +${officeSettings.bleedMm.toFixed(1)}mm` : ''
+                  }${
+                    officeSettings.offsetXMm !== 0 || officeSettings.offsetYMm !== 0
+                      ? ` · 偏移 X:${officeSettings.offsetXMm > 0 ? '+' : ''}${officeSettings.offsetXMm.toFixed(1)} Y:${officeSettings.offsetYMm > 0 ? '+' : ''}${officeSettings.offsetYMm.toFixed(1)}mm`
+                      : ''
+                  }`}{' '}
+            · 共 {localList.length * copiesPerDevice} 张
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 bg-slate-100 rounded-lg transition cursor-pointer"
+            className="px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200 bg-slate-100 rounded-lg transition cursor-pointer"
           >
             关闭
           </button>

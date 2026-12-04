@@ -89,6 +89,20 @@ export interface ApprovalApplication {
   borrowingHistorySummary?: string;    // 借调频次与超期数据依据
   clinicalRiskAnalysis?: string;       // 安全与周转风险
   aiRecommendationReport?: string;     // AI 智能论证报告
+  // 预算与结构化可行性论证扩展字段
+  budgetPoolId?: string;               // 绑定年度预算池 ID
+  budgetPoolName?: string;             // 绑定预算池名称
+  budgetAvailableSnapshot?: number;    // 提交时预算剩余额度快照
+  sameCategoryStockCount?: number;     // 院内同类设备现存台数（防重复购置）
+  sameCategoryAvgUtilization?: number; // 院内同类设备实测平均利用率 (%)
+  expectedMonthlyExams?: number;       // 预期月均诊疗/检查人次
+  expectedUnitFee?: number;            // 预计单次收费标准 (元)
+  estimatedPaybackMonths?: number;     // 预计投资回收周期 (月)
+  sitePreparationStatus?: string;      // 场地/水电/防护改造条件
+  staffQualificationStatus?: string;   // 科室操作人员资质配置
+  sourceReplacementDemandId?: string;  // 来源更新需求池 ID
+  sourceScrapOrderId?: string;         // 来源报废处置单号（替换更新溯源）
+  linkedScrapOrderId?: string;         // 报废审批通过后自动生成的报废处置单 ID
 
   // 2. 高额配件更换与重大维修专项 (part_replacement)
   partName?: string;                   // 拟更换配件名称 (如 "X射线球管")

@@ -41,6 +41,7 @@ interface EquipmentAcceptanceModalProps {
   onClose: () => void;
   equipment: MedicalEquipment | null;
   initialViewMode?: 'paper' | 'training_paper' | 'unboxing' | 'technical' | 'photos' | 'signoffs';
+  onEquipmentUpdated?: (updated: MedicalEquipment) => void;
 }
 
 function formatChineseCurrency(num: number): string {
@@ -67,7 +68,8 @@ export const EquipmentAcceptanceModal: React.FC<EquipmentAcceptanceModalProps> =
   isOpen,
   onClose,
   equipment,
-  initialViewMode = 'paper'
+  initialViewMode = 'paper',
+  onEquipmentUpdated
 }) => {
   if (!isOpen || !equipment) return null;
 
@@ -104,20 +106,115 @@ export const EquipmentAcceptanceModal: React.FC<EquipmentAcceptanceModalProps> =
   const technicalSheetRef = useRef<HTMLDivElement | null>(null);
   const signoffsSheetRef = useRef<HTMLDivElement | null>(null);
 
+  const [commissioningGate, setCommissioningGate] = useState<
+    import('../types/lifecycleLoopTypes').EquipmentCommissioningGate | null
+  >(() => equipment?.commissioningGate || null);
+  const [gateBusyAction, setGateBusyAction] = useState<string | null>(null);
+  const [gateFeedback, setGateFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [rectificationInputOpen, setRectificationInputOpen] = useState(false);
+  const [rectificationNotes, setRectificationNotes] = useState('');
+
   // 同步初始化模式
   useEffect(() => {
     setActiveViewMode(initialViewMode);
   }, [initialViewMode]);
 
-  // 当设备变更时重新载入档案
+  // 当设备变更时从后端持久化库载入验收档案与真实合同/发票数据
   useEffect(() => {
-    if (equipment) {
-      const loaded = getEquipmentAcceptanceDossier(equipment);
-      setDossier(loaded);
-      const photos = getStoredTrainingPhotos(equipment.id);
-      setTrainingPhotos(photos);
-    }
+    if (!equipment) return;
+    let cancelled = false;
+    const loaded = getEquipmentAcceptanceDossier(equipment);
+    setDossier(loaded);
+    setTrainingPhotos(getStoredTrainingPhotos(equipment.id));
+    setCommissioningGate(equipment.commissioningGate || null);
+    setGateFeedback(null);
+
+    fetch(`/api/lifecycle/acceptance/${encodeURIComponent(equipment.id)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        if (cancelled || !json?.success) return;
+        if (json.commissioningGate) {
+          setCommissioningGate(json.commissioningGate);
+        }
+        if (json.data?.dossier) {
+          const serverDossier = json.data.dossier as EquipmentAcceptanceDossier;
+          setDossier(serverDossier);
+          if (Array.isArray(serverDossier.trainingRecord?.photos) && serverDossier.trainingRecord.photos.length > 0) {
+            setTrainingPhotos(serverDossier.trainingRecord.photos);
+          }
+        } else if (json.linkedContract) {
+          // 用真实采购合同与发票号覆盖模板生成号
+          const realContract = json.linkedContract;
+          const firstInv = Array.isArray(json.linkedInvoices) ? json.linkedInvoices[0] : null;
+          setDossier(prev => ({
+            ...prev,
+            contractNo: realContract.contractNo || prev.contractNo,
+            biddingNo: realContract.approvalDocNo || prev.biddingNo,
+            invoiceCode: firstInv?.invoiceCode || prev.invoiceCode,
+            invoiceNo: firstInv?.invoiceNumber || prev.invoiceNo
+          }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
   }, [equipment]);
+
+  const persistDossierToServer = async (nextDossier: EquipmentAcceptanceDossier) => {
+    saveEquipmentAcceptanceDossier(equipment.id, nextDossier);
+    try {
+      await fetch(`/api/lifecycle/acceptance/${encodeURIComponent(equipment.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dossier: nextDossier, gate: commissioningGate })
+      });
+    } catch {
+      // 保留本地兜底
+    }
+  };
+
+  const handleGateAction = async (
+    action: 'pass_unboxing' | 'pass_tech_test' | 'pass_training' | 'commission' | 'rectification'
+  ) => {
+    setGateBusyAction(action);
+    setGateFeedback(null);
+    try {
+      const res = await fetch(`/api/lifecycle/acceptance/${encodeURIComponent(equipment.id)}/gate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          dossier,
+          rectificationNotes: action === 'rectification' ? rectificationNotes : undefined
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setGateFeedback({ type: 'error', text: json.error || '执行验收门禁操作失败' });
+        return;
+      }
+      if (json.gate) setCommissioningGate(json.gate);
+      if (json.data) {
+        onEquipmentUpdated?.(json.data);
+        window.dispatchEvent(new CustomEvent('medtech:equipment-updated', { detail: { equipment: json.data } }));
+      }
+      setRectificationInputOpen(false);
+      const labelMap: Record<string, string> = {
+        pass_unboxing: '已完成第 1 步：开箱清点与三证核验合格，档案已写入服务端。',
+        pass_tech_test: '已完成第 2 步：安装调试与电气安全/性能检测合格。',
+        pass_training: '已完成第 3 步：临床培训考核达标，并已同步写入全院《使用运行与培训授权》台账。',
+        commission: '四步验收门禁全部通过！设备已正式转固启用，台账状态已自动切换为「正常运行」。',
+        rectification: '已登记限期整改并标记财务暂缓付款，设备维持待验隔离状态。'
+      };
+      setGateFeedback({ type: 'success', text: labelMap[action] || '操作成功' });
+    } catch (err: any) {
+      setGateFeedback({ type: 'error', text: err?.message || '网络异常，请重试' });
+    } finally {
+      setGateBusyAction(null);
+    }
+  };
 
   // 原生系统打印
   const handlePrint = () => {
@@ -240,7 +337,7 @@ export const EquipmentAcceptanceModal: React.FC<EquipmentAcceptanceModalProps> =
       }
     };
     setDossier(updatedDossier);
-    saveEquipmentAcceptanceDossier(equipment.id, updatedDossier);
+    void persistDossierToServer(updatedDossier);
   };
 
   // 删除照片
@@ -260,7 +357,7 @@ export const EquipmentAcceptanceModal: React.FC<EquipmentAcceptanceModalProps> =
       }
     };
     setDossier(updatedDossier);
-    saveEquipmentAcceptanceDossier(equipment.id, updatedDossier);
+    void persistDossierToServer(updatedDossier);
   };
 
   const isLandscape = pageOrientation === 'landscape';
@@ -366,6 +463,133 @@ export const EquipmentAcceptanceModal: React.FC<EquipmentAcceptanceModalProps> =
               <X className="w-5 h-5" />
             </button>
           </div>
+        </div>
+
+        {/* ======================= 四步验收与培训转固门禁控制条 (Screen only) ======================= */}
+        <div className="bg-slate-50 border-b border-slate-200 px-5 py-2.5 shrink-0 print:hidden space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="font-semibold text-slate-800">转固验收门禁</span>
+              <span className="text-slate-400">|</span>
+              <span className={commissioningGate?.unboxingChecked ? 'text-emerald-700 font-medium' : 'text-slate-500'}>
+                1. 开箱三证 {commissioningGate?.unboxingChecked ? '已核验' : '待核验'}
+              </span>
+              <span className="text-slate-300">→</span>
+              <span className={commissioningGate?.techTestPassed ? 'text-emerald-700 font-medium' : 'text-slate-500'}>
+                2. 性能安检 {commissioningGate?.techTestPassed ? '已合格' : '待检测'}
+              </span>
+              <span className="text-slate-300">→</span>
+              <span className={commissioningGate?.trainingPassed ? 'text-emerald-700 font-medium' : 'text-slate-500'}>
+                3. 临床培训 {commissioningGate?.trainingPassed ? '已达标' : '待培训'}
+              </span>
+              <span className="text-slate-300">→</span>
+              <span className={
+                commissioningGate?.status === 'commissioned'
+                  ? 'text-emerald-700 font-semibold'
+                  : commissioningGate?.status === 'rectification_required'
+                  ? 'text-rose-700 font-semibold'
+                  : 'text-amber-700 font-medium'
+              }>
+                4. {commissioningGate?.status === 'commissioned'
+                  ? '已正式转固启用'
+                  : commissioningGate?.status === 'rectification_required'
+                  ? '限期整改（暂缓付款）'
+                  : '待五方会签转固'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {!commissioningGate?.unboxingChecked && (
+                <button
+                  type="button"
+                  disabled={gateBusyAction !== null}
+                  onClick={() => handleGateAction('pass_unboxing')}
+                  className="px-2.5 py-1 rounded-md bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-medium cursor-pointer transition whitespace-nowrap"
+                >
+                  {gateBusyAction === 'pass_unboxing' ? '提交中...' : '确认开箱合格'}
+                </button>
+              )}
+              {commissioningGate?.unboxingChecked && !commissioningGate?.techTestPassed && (
+                <button
+                  type="button"
+                  disabled={gateBusyAction !== null}
+                  onClick={() => handleGateAction('pass_tech_test')}
+                  className="px-2.5 py-1 rounded-md bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-medium cursor-pointer transition whitespace-nowrap"
+                >
+                  {gateBusyAction === 'pass_tech_test' ? '提交中...' : '确认检测合格'}
+                </button>
+              )}
+              {commissioningGate?.techTestPassed && !commissioningGate?.trainingPassed && (
+                <button
+                  type="button"
+                  disabled={gateBusyAction !== null}
+                  onClick={() => handleGateAction('pass_training')}
+                  className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer transition whitespace-nowrap"
+                >
+                  {gateBusyAction === 'pass_training' ? '同步中...' : '确认培训达标并入台账'}
+                </button>
+              )}
+              {commissioningGate?.status !== 'commissioned' && (
+                <button
+                  type="button"
+                  disabled={gateBusyAction !== null}
+                  onClick={() => handleGateAction('commission')}
+                  className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold cursor-pointer transition whitespace-nowrap"
+                >
+                  {gateBusyAction === 'commission' ? '转固中...' : '正式转固启用'}
+                </button>
+              )}
+              {commissioningGate?.status !== 'commissioned' && (
+                <button
+                  type="button"
+                  onClick={() => setRectificationInputOpen(v => !v)}
+                  className="px-2.5 py-1 rounded-md bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 font-medium cursor-pointer transition whitespace-nowrap"
+                >
+                  不合格/整改
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void persistDossierToServer(dossier);
+                  setGateFeedback({ type: 'success', text: '验收与培训档案已持久化保存至服务端。' });
+                }}
+                className="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-medium cursor-pointer transition whitespace-nowrap"
+              >
+                云端存档
+              </button>
+            </div>
+          </div>
+
+          {rectificationInputOpen && (
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="text"
+                value={rectificationNotes}
+                onChange={e => setRectificationNotes(e.target.value)}
+                placeholder="填写不合格项及整改期限要求（提交后将自动标记财务暂缓付款）..."
+                className="flex-1 h-8 px-2.5 text-xs bg-white border border-rose-300 rounded-md focus:outline-none focus:border-rose-500"
+              />
+              <button
+                type="button"
+                disabled={gateBusyAction !== null}
+                onClick={() => handleGateAction('rectification')}
+                className="px-3 h-8 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                确认登记整改
+              </button>
+            </div>
+          )}
+
+          {gateFeedback && (
+            <div className={`text-xs px-3 py-1.5 rounded-md border ${
+              gateFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}>
+              {gateFeedback.text}
+            </div>
+          )}
         </div>
 
         {/* ======================= 二级导航：所有表格 A4 规范切换 (Screen only) ======================= */}

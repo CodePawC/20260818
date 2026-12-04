@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "sessions": {
+    "7305fd15f662b2eb3b2d2aef41256a5973d07b6451cf98f6": {
+      "sid": "7305fd15f662b2eb3b2d2aef41256a5973d07b6451cf98f6",
+      "accountKey": "staff:EMP-8001",
+      "portalType": "staff",
+      "user": {
+        "id": "STAFF-01",
+        "employeeNo": "EMP-8001",
+        "name": "崔伟",
+        "role": "维修工程师",
+        "departmentName": "医疗设备科",
+        "organization": "五莲县人民医院",
+        "stakeholderCategory": "hospital_engineering",
+        "isAdmin": false
+      },
+      "auditFromAdmin": false,
+      "rememberMe": false,
+      "createdAt": "2026-12-03T02:43:43.781Z",
+      "lastSeenAt": "2026-12-03T02:43:43.781Z",
+      "expiresAt": 1796309023781,
+      "ip": "127.0.0.1",
+      "userAgent": "API 客户端"
+    }
+  }
+}

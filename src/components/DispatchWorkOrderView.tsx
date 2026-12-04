@@ -818,6 +818,10 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
         setWorkOrders(prev => prev.map(o => (o.id === updated.id ? json.data : o)));
         setOperatingOrder(json.data);
       }
+      if (json.updatedEquipment) {
+        onEquipmentUpdated?.(json.updatedEquipment);
+        window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
+      }
       if (json.linkedProject || json.data?.linkedProjectId) {
         window.dispatchEvent(
           new CustomEvent('medtech:project-ledger-updated', {
@@ -871,36 +875,57 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
       })
     );
 
+    let serverUpdatedEquipment: MedicalEquipment | undefined;
     try {
-      await fetch(`/api/work-orders/${encodeURIComponent(orderId)}/clinical-accept`, {
+      const resp = await fetch(`/api/work-orders/${encodeURIComponent(orderId)}/clinical-accept`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(ratingData)
       });
+      const json = await resp.json().catch(() => ({}));
+      if (json?.updatedEquipment) {
+        serverUpdatedEquipment = json.updatedEquipment as MedicalEquipment;
+      }
       window.dispatchEvent(new CustomEvent('work_orders_updated'));
       window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
     } catch (err) {
       console.warn('[ClinicalAccept] Server sync warning:', err);
     }
 
-    // Sync back to equipment's status & repair records
-    if (targetOrder && onEquipmentUpdated) {
+    // 优先采用后端归集好的设备记录（含精准备件明细与费用），避免前端重复写入维修记录
+    if (serverUpdatedEquipment && onEquipmentUpdated) {
+      onEquipmentUpdated(serverUpdatedEquipment);
+    } else if (targetOrder && onEquipmentUpdated) {
       const eq = equipmentList.find(e => e.id === targetOrder?.equipmentId || e.sn === targetOrder?.equipmentSn);
       if (eq) {
+        const issuedParts = (targetOrder.partsReplaced || []).filter(p => p.status !== 'returned');
+        const partsText =
+          issuedParts.length > 0
+            ? issuedParts.map(p => `${p.partName}×${p.quantity}`).join('、')
+            : undefined;
         const newRepairRecord = {
-          id: `REP-${Date.now().toString().slice(-6)}`,
+          id: `REP-${orderId}`,
           date: nowStr.split(' ')[0],
           fault: targetOrder.faultDescription,
           action: targetOrder.repairAction || '更换配件与参数定标合格',
           cost: targetOrder.totalRepairCost,
           engineer: targetOrder.assignedEngineerName || '院内工程师',
+          partsReplaced: partsText,
           status: '已完成' as const
         };
+
+        const existingRecords = eq.repairRecords || [];
+        const hasExisting = existingRecords.some(r => r.id === `REP-${orderId}` || r.id.includes(orderId));
+        const nextRecords = hasExisting
+          ? existingRecords.map(r =>
+              r.id === `REP-${orderId}` || r.id.includes(orderId) ? { ...r, ...newRepairRecord } : r
+            )
+          : [newRepairRecord, ...existingRecords];
 
         const updatedEq: MedicalEquipment = {
           ...eq,
           status: '正常运行',
-          repairRecords: [newRepairRecord, ...(eq.repairRecords || [])]
+          repairRecords: nextRecords
         };
         onEquipmentUpdated(updatedEq);
       }
@@ -908,7 +933,7 @@ export const DispatchWorkOrderView: React.FC<DispatchWorkOrderViewProps> = ({
 
     setAcceptingOrder(null);
     setOperatingOrder(null);
-    showToast(`临床验收合格！工单【${orderId}】已完成闭环归档，对应设备状态已恢复【正常运行】！`);
+    showToast(`临床验收合格！工单【${orderId}】已完成闭环归档，维修费用与配件已同步归集至设备台账！`);
   };
 
   const handleCreateWorkOrder = async (newOrder: EngineeringWorkOrder) => {

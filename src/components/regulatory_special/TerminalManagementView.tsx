@@ -112,7 +112,7 @@ function getCirculationActionLabel(action: TerminalCirculationLog['action']): st
 }
 
 function terminalToQrModalEquipment(t: TerminalAssetRecord): MedicalEquipment {
-  return {
+  const mapped: MedicalEquipment & Record<string, unknown> = {
     id: t.id,
     name: t.name,
     model: t.model || '-',
@@ -142,8 +142,19 @@ function terminalToQrModalEquipment(t: TerminalAssetRecord): MedicalEquipment {
     caoliaoCodeName: t.caoliaoCodeName || t.name,
     caoliaoTemplateName: t.caoliaoTemplateName || '电脑及终端',
     caoliaoStatus: t.caoliaoStatus || '正常',
-    assetCategoryType: 'non_medical_special'
+    assetCategoryType: 'non_medical_special',
+    // 透传终端专属硬件与网络字段，供 B32 自定义模板任意字段插入使用
+    terminalTypeLabel: TERMINAL_TYPE_META[t.terminalType]?.label || t.terminalType,
+    serialFlowNo: t.serialFlowNo || '-',
+    ipAddress: t.ipAddress || '-',
+    hostname: t.hostname || '-',
+    cpuSpec: t.cpuSpec || '-',
+    hostLevel: t.hostLevel || '-',
+    displayInterface: t.displayInterface || '-',
+    osVersion: t.osVersion || '-',
+    notes: t.notes || ''
   };
+  return mapped;
 }
 
 async function safeParseJson(res: Response) {
@@ -696,6 +707,31 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
     setIsQrModalOpen(true);
   };
 
+  const handleTopBatchPrint = () => {
+    if (selectedTerminals.length > 0) {
+      openPrintForTerminals(selectedTerminals);
+      return;
+    }
+    if (filteredTerminals.length === 0) {
+      notify('当前筛选条件下暂无可打印的终端设备', 'warning');
+      return;
+    }
+    const batch = filteredTerminals.slice(0, 100);
+    if (filteredTerminals.length > 100) {
+      notify('已载入当前筛选前 100 台终端进入批量打印（如需指定设备可先勾选）', 'info');
+    }
+    openPrintForTerminals(batch);
+  };
+
+  const handleSelectAllFilteredTerminals = () => {
+    const ids = filteredTerminals.slice(0, 100).map((t) => t.id);
+    setSelectedIds(new Set(ids));
+    setPrevalidateInfo(null);
+    if (filteredTerminals.length > 100) {
+      notify('已勾选当前筛选前 100 台终端（单次批量上限 100 台）', 'info');
+    }
+  };
+
   const getTypeIcon = (type: TerminalDeviceType) => {
     switch (type) {
       case 'handheld_pda':
@@ -817,6 +853,18 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleTopBatchPrint}
+            disabled={filteredTerminals.length === 0 && selectedTerminals.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            {selectedTerminals.length > 0
+              ? `批量打印 (${selectedTerminals.length}台)`
+              : '批量打印标牌'}
+          </button>
+
           <button
             type="button"
             onClick={handleExportCsv}
@@ -1068,12 +1116,30 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
         {/* 批量操作条（勾选终端后出现） */}
         {selectedIds.size > 0 && (
           <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-slate-700 font-medium tabular-nums">
-              已勾选 <span className="font-mono font-bold text-slate-900">{selectedIds.size}</span> 台终端
-              <span className="mx-2 text-slate-300">/</span>
-              待生码 <span className="font-mono font-semibold text-amber-700">{selectedUncoded.length}</span> 台
-              <span className="mx-2 text-slate-300">/</span>
-              已生码 <span className="font-mono font-semibold text-emerald-700">{selectedIds.size - selectedUncoded.length}</span> 台
+            <div className="text-xs text-slate-700 font-medium tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                已勾选 <span className="font-mono font-bold text-slate-900">{selectedIds.size}</span> 台终端
+              </span>
+              <span className="text-slate-300">/</span>
+              <span>
+                待生码 <span className="font-mono font-semibold text-amber-700">{selectedUncoded.length}</span> 台
+              </span>
+              <span className="text-slate-300">/</span>
+              <span>
+                已生码 <span className="font-mono font-semibold text-emerald-700">{selectedIds.size - selectedUncoded.length}</span> 台
+              </span>
+              {filteredTerminals.length > selectedIds.size && (
+                <>
+                  <span className="text-slate-300">·</span>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllFilteredTerminals}
+                    className="text-blue-700 hover:underline font-medium cursor-pointer whitespace-nowrap"
+                  >
+                    全选当前筛选 ({Math.min(filteredTerminals.length, 100)} 台)
+                  </button>
+                </>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1413,15 +1479,19 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
                             <button
                               type="button"
                               onClick={() => openPrintForTerminals([t])}
-                              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                                 coded
-                                  ? 'text-slate-700 hover:bg-slate-100'
+                                  ? 'text-slate-800 hover:bg-slate-100'
                                   : 'text-emerald-700 hover:bg-emerald-50 font-semibold'
                               }`}
-                              title={coded ? '打印/导出草料标牌贴码' : '一键调用草料生码并打印'}
+                              title={coded ? '单台打印/导出终端标牌（支持 B32 / 标签机 / A4）' : '一键调用草料生码并单台打印'}
                             >
-                              <QrCode className="w-3.5 h-3.5" />
-                              {coded ? '贴码' : '生码'}
+                              {coded ? (
+                                <Printer className="w-3.5 h-3.5" />
+                              ) : (
+                                <QrCode className="w-3.5 h-3.5" />
+                              )}
+                              {coded ? '打印' : '生码打印'}
                             </button>
 
                             <button
