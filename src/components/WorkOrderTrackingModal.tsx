@@ -136,6 +136,111 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
   const [isSyncingWoToCaoliao, setIsSyncingWoToCaoliao] = React.useState(false);
   const [isScanPreviewOpen, setIsScanPreviewOpen] = React.useState(false);
 
+  // 备件库联动领料出库状态
+  const [showPartPicker, setShowPartPicker] = React.useState(false);
+  const [availableParts, setAvailableParts] = React.useState<any[]>([]);
+  const [loadingParts, setLoadingParts] = React.useState(false);
+  const [selectedPartId, setSelectedPartId] = React.useState('');
+  const [issueQty, setIssueQty] = React.useState('1');
+  const [issueRemark, setIssueRemark] = React.useState('');
+  const [issuingPart, setIssuingPart] = React.useState(false);
+  const [partFeedback, setPartFeedback] = React.useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
+  const [localPartsOverride, setLocalPartsOverride] = React.useState<any[] | null>(null);
+  const [localTotalCostOverride, setLocalTotalCostOverride] = React.useState<number | null>(null);
+
+  // 维保服务合同自动判保状态
+  const [activeMaintContracts, setActiveMaintContracts] = React.useState<
+    Array<{
+      id: string;
+      contractNo: string;
+      title: string;
+      vendorName: string;
+      coverageType: string;
+      endDate: string;
+      responseSlaHours: number;
+    }>
+  >([]);
+
+  React.useEffect(() => {
+    setLocalPartsOverride(null);
+    setLocalTotalCostOverride(null);
+    setPartFeedback(null);
+    setShowPartPicker(false);
+    setActiveMaintContracts([]);
+
+    if (!isOpen || !workOrder?.equipmentId) return;
+    let cancelled = false;
+    fetch(`/api/enterprise/maintenance-contracts/coverage/${encodeURIComponent(workOrder.equipmentId)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        if (!cancelled && json?.success && json.covered && Array.isArray(json.contracts)) {
+          setActiveMaintContracts(json.contracts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, workOrder?.id, workOrder?.equipmentId]);
+
+  const loadAvailableSpareParts = React.useCallback(async () => {
+    setLoadingParts(true);
+    try {
+      const res = await fetch('/api/spare-parts');
+      const json = await res.json();
+      if (res.ok && json?.success && Array.isArray(json.data?.parts)) {
+        setAvailableParts(json.data.parts);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingParts(false);
+    }
+  }, []);
+
+  const handleIssueSparePart = async () => {
+    if (!workOrder || !selectedPartId) return;
+    setIssuingPart(true);
+    setPartFeedback(null);
+    try {
+      const res = await fetch(`/api/work-orders/${encodeURIComponent(workOrder.id)}/issue-parts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          partId: selectedPartId,
+          quantity: Number(issueQty) || 1,
+          remarks: issueRemark.trim() || undefined
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || '领料出库失败');
+      }
+      if (json.workOrder?.partsReplaced) {
+        setLocalPartsOverride(json.workOrder.partsReplaced);
+      }
+      if (typeof json.workOrder?.totalRepairCost === 'number') {
+        setLocalTotalCostOverride(json.workOrder.totalRepairCost);
+      }
+      setIssueQty('1');
+      setIssueRemark('');
+      await loadAvailableSpareParts();
+      window.dispatchEvent(new CustomEvent('work_orders_updated'));
+      window.dispatchEvent(new CustomEvent('medical_equipment_updated'));
+      window.dispatchEvent(new CustomEvent('medtech:spare-parts-updated'));
+      setPartFeedback({
+        type: json.lowStockAlert ? 'warning' : 'success',
+        text: json.lowStockAlert
+          ? `已出库【${json.part?.name}】×${json.transaction?.quantity}（单号 ${json.transaction?.id}，计入成本 ¥${Number(json.transaction?.totalAmount || 0).toFixed(2)}）。注意：当前剩余库存 ${json.part?.currentStock}${json.part?.unit}，已低于安全库存水位！`
+          : `已出库【${json.part?.name}】×${json.transaction?.quantity}（单号 ${json.transaction?.id}），已自动扣减库存并计入维修成本 ¥${Number(json.transaction?.totalAmount || 0).toFixed(2)}`
+      });
+    } catch (err: any) {
+      setPartFeedback({ type: 'error', text: err?.message || '备件领料出库失败' });
+    } finally {
+      setIssuingPart(false);
+    }
+  };
+
   const manualMergeCandidates = React.useMemo(() => {
     if (!workOrder || !allWorkOrders.length) return [];
     return allWorkOrders
@@ -488,6 +593,44 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
 
           {/* 工单与设备处置明细内容区 */}
           <div className="p-5 space-y-4">
+            {/* 维保服务合同自动判保横幅（防在保设备重复单次付费） */}
+            {activeMaintContracts.length > 0 && (
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 px-4 py-3 text-xs space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-emerald-900">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>自动判保命中：该设备处于有效维保合同保障期内（请勿重复发起单次付费外修）</span>
+                  </div>
+                  <span className="font-mono text-[11px] text-emerald-800">
+                    共命中 {activeMaintContracts.length} 份在保协议
+                  </span>
+                </div>
+                {activeMaintContracts.map(mc => {
+                  const covLabel =
+                    mc.coverageType === 'tube_included'
+                      ? '顶级全保(含球管/探测器)'
+                      : mc.coverageType === 'full_warranty'
+                      ? '全保(含人工+常规备件)'
+                      : mc.coverageType === 'tech_support'
+                      ? '技术保(人工+PM)'
+                      : '人工保';
+                  return (
+                    <div
+                      key={mc.id}
+                      className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-emerald-200/70 text-emerald-900"
+                    >
+                      <span>
+                        <strong className="font-mono">{mc.contractNo}</strong> · {mc.title}（{mc.vendorName}）
+                      </span>
+                      <span className="font-mono tabular-nums text-[11px] text-emerald-800">
+                        {covLabel} · 响应 ≤ {mc.responseSlaHours}h · 有效期至 {mc.endDate}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Equipment & Fault Summary Card */}
             <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -1145,18 +1288,116 @@ export const WorkOrderTrackingModal: React.FC<WorkOrderTrackingModalProps> = ({
                   </div>
                 )}
 
-                {workOrder.partsReplaced && workOrder.partsReplaced.length > 0 && (
-                  <div className="pt-2 border-t border-slate-100">
-                    <span className="text-slate-400 block mb-1">消耗备品备件清单：</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {workOrder.partsReplaced.map((part, pIdx) => (
-                        <span key={pIdx} className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-2xs font-mono">
-                          {part.partName} × {part.quantity} (￥{part.totalPrice})
+                {(() => {
+                  const displayedParts = localPartsOverride ?? workOrder.partsReplaced ?? [];
+                  const displayedCost = localTotalCostOverride ?? workOrder.totalRepairCost ?? 0;
+                  return (
+                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 text-xs font-medium">
+                          消耗备品备件清单（累计维修成本：
+                          <span className="font-mono font-semibold text-slate-900">
+                            ¥{Number(displayedCost).toFixed(2)}
+                          </span>
+                          ）
                         </span>
-                      ))}
+                        {canFieldOp && !isClosed && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = !showPartPicker;
+                              setShowPartPicker(next);
+                              if (next && availableParts.length === 0) {
+                                void loadAvailableSpareParts();
+                              }
+                            }}
+                            className="px-2.5 py-1 text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded hover:bg-blue-100 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            {showPartPicker ? '收起领料面板' : '+ 院内备件库领料出库'}
+                          </button>
+                        )}
+                      </div>
+
+                      {displayedParts.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {displayedParts.map((part: any, pIdx: number) => (
+                            <span key={pIdx} className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-2xs font-mono">
+                              {part.partName} × {part.quantity} (¥{Number(part.totalPrice || 0).toFixed(2)}
+                              {part.requisitionId ? ` · ${part.requisitionId}` : ''})
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-400">暂无领用备品备件记录</div>
+                      )}
+
+                      {partFeedback && (
+                        <div
+                          className={`px-2.5 py-1.5 rounded text-[11px] border ${
+                            partFeedback.type === 'error'
+                              ? 'bg-rose-50 border-rose-200 text-rose-700'
+                              : partFeedback.type === 'warning'
+                                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          }`}
+                        >
+                          {partFeedback.text}
+                        </div>
+                      )}
+
+                      {showPartPicker && canFieldOp && !isClosed && (
+                        <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                          <div className="text-[11px] font-semibold text-slate-700">
+                            从院内备品备件库实时领料（提交后自动扣减库存、写入出库流水并计入设备维修成本）
+                          </div>
+                          {loadingParts ? (
+                            <div className="text-[11px] text-slate-500">正在加载实时备件库存…</div>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                              <select
+                                value={selectedPartId}
+                                onChange={e => setSelectedPartId(e.target.value)}
+                                className="sm:col-span-6 h-8 px-2 text-xs border border-slate-300 rounded bg-white text-slate-800"
+                              >
+                                <option value="">请选择在库备件…</option>
+                                {availableParts.map((sp: any) => (
+                                  <option key={sp.id} value={sp.id} disabled={Number(sp.currentStock) <= 0}>
+                                    [{sp.partNo}] {sp.name} ({sp.spec}) — 余{sp.currentStock}{sp.unit} · ¥{sp.unitCost}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="number"
+                                min={1}
+                                value={issueQty}
+                                onChange={e => setIssueQty(e.target.value)}
+                                placeholder="数量"
+                                className="sm:col-span-2 h-8 px-2 text-xs border border-slate-300 rounded bg-white tabular-nums"
+                              />
+                              <input
+                                type="text"
+                                value={issueRemark}
+                                onChange={e => setIssueRemark(e.target.value)}
+                                placeholder="领料备注(选填)"
+                                className="sm:col-span-4 h-8 px-2 text-xs border border-slate-300 rounded bg-white"
+                              />
+                              <div className="sm:col-span-12 flex justify-end">
+                                <button
+                                  type="button"
+                                  disabled={!selectedPartId || issuingPart}
+                                  onClick={() => void handleIssueSparePart()}
+                                  className="h-7 px-3 text-xs font-medium bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {issuingPart ? '正在扣库出库…' : '确认领料出库并计入成本'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             </div>
 

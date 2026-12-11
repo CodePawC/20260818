@@ -40,6 +40,7 @@ import {
   saveVendorCollaborationOrders
 } from '../utils/vendorCollaborationData';
 import { loadStoredWorkOrders, saveStoredWorkOrders } from '../utils/dispatchData';
+import { isVendorOrderForEquipment } from '../utils/equipmentMatchUtils';
 import { RepairTrackingTimeline, calculateRepairTimelineStage } from './RepairTrackingTimeline';
 
 interface VendorCollaborationRepairTrackerProps {
@@ -71,13 +72,11 @@ export const VendorCollaborationRepairTracker: React.FC<VendorCollaborationRepai
   const [newMessage, setNewMessage] = useState('');
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'info'; text: string } | null>(null);
 
-  // 匹配本设备的全部外协协同工单
+  // 严格匹配本设备的全部外协协同工单
   const matchedVendorOrders = useMemo(() => {
+    const woIds = new Set<string>((propWorkOrders || []).map(w => w.id));
     const list = allVendorOrders.filter(order =>
-      (order.equipmentId && order.equipmentId === equipment.id) ||
-      (equipment.sn && order.equipmentSerialNo === equipment.sn) ||
-      (equipment.name && order.equipmentName && order.equipmentName.includes(equipment.name)) ||
-      (equipment.internalNo && order.workOrderId && order.workOrderId.includes(equipment.internalNo))
+      isVendorOrderForEquipment(order, equipment, woIds)
     );
 
     // 如果当前设备处于故障待修状态，但没有现成的外协单，自动动态构建一个真实的委外协同单供查看与核验

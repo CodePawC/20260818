@@ -19,7 +19,7 @@ export interface MetrologyCatalogueItem {
   notes?: string;
 }
 
-export type ActiveTab = 'welcome' | 'department_timeline' | 'ledger' | 'non_medical_ledger' | 'terminal_management' | 'special_equipment' | 'hyperbaric_chamber' | 'radiation_safety' | 'project_ledger' | 'contract_invoice' | 'budget_management' | 'usage_training' | 'dashboard' | 'maintenance' | 'laminar_health' | 'repairs' | 'form_records_center' | 'dispatch' | 'duty_roster' | 'parts_inventory' | 'adverse_events' | 'emergency_reserve' | 'tracking' | 'analytics' | 'roi' | 'drg_cost_audit' | 'ai' | 'partners' | 'master_data' | 'approvals' | 'mobile_inspection' | 'vendor_collaboration' | 'factory_repair_workflow' | 'repair_closed_loop' | 'regulations' | 'project_concluding' | 'ai_config' | 'database_backup' | 'system_update' | 'system_ops' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'mobile_collaboration' | 'accreditation_quality' | 'scrap_workflow' | 'smart_management' | 'digital_twin_sandbox' | 'user_manual' | 'regulatory_platforms' | 'personal_settings';
+export type ActiveTab = 'welcome' | 'department_timeline' | 'ledger' | 'equipment_intake' | 'print_center' | 'fixed_asset_ledger' | 'visual_recognition' | 'non_medical_ledger' | 'terminal_management' | 'special_equipment' | 'hyperbaric_chamber' | 'radiation_safety' | 'project_ledger' | 'contract_invoice' | 'budget_management' | 'usage_training' | 'training_center' | 'dashboard' | 'maintenance' | 'laminar_health' | 'repairs' | 'form_records_center' | 'dispatch' | 'duty_roster' | 'parts_inventory' | 'adverse_events' | 'emergency_reserve' | 'tracking' | 'analytics' | 'roi' | 'drg_cost_audit' | 'ai' | 'partners' | 'master_data' | 'approvals' | 'mobile_inspection' | 'vendor_collaboration' | 'factory_repair_workflow' | 'repair_closed_loop' | 'regulations' | 'project_concluding' | 'ai_config' | 'database_backup' | 'system_update' | 'system_ops' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'mobile_collaboration' | 'accreditation_quality' | 'scrap_workflow' | 'smart_management' | 'digital_twin_sandbox' | 'user_manual' | 'regulatory_platforms' | 'personal_settings';
 
 // ==================== 草料二维码接口对接与分类映射规则配置 ====================
 export interface CaoliaoCategoryMappingRule {
@@ -48,7 +48,8 @@ export interface CaoliaoSyncConfig {
   enableAutoPullRepairs: boolean; // 自动拉取现场扫码报修
   enableAutoPushStatus: boolean; // 自动将院内维保状态回写草料活码
   enableAutoCreateQr: boolean; // 自动为新设备建码
-  defaultDirectory: string; // 默认草料目录
+  defaultDirectory: string; // 默认草料目录（如：医疗设备）
+  defaultCategoryId?: number; // 默认草料目录 ID（如：27368038 对应「医疗设备」根目录）
   defaultTemplateId: string; // 默认草料模板 ID
   categoryMappings: CaoliaoCategoryMappingRule[]; // 分类映射规则
   lastSyncTime?: string; // 最近同步时间
@@ -252,11 +253,16 @@ export type PartnerType =
   | 'third_party_repair'   // 第三方维保与维修公司
   | 'supplier';            // 备件与特约供货商
 
+export type RadiationPartnerServiceTag =
+  | 'personal_dosimetry'      // 个人剂量检测单位
+  | 'site_radiation_testing'; // 辐射场所检测单位
+
 export interface PartnerOrganization {
   id: string;
   name: string;
   shortName: string;
   type: PartnerType;
+  radiationServiceTags?: RadiationPartnerServiceTag[];
   level?: string; // 如：省级法定计量院、原厂核心制造商、ISO9001第三方维保机构等
   contactPerson: string;
   contactTitle: string;
@@ -283,6 +289,13 @@ export interface PartnerOrganization {
   cooperationRating: number; // 4.5 ~ 5.0
   notes?: string;
   createdAt?: string;
+  // 外协服务商平台手动登录授权控制（默认未授权，需院方手动开通）
+  portalAuthorized?: boolean;
+  portalAuthorizedAt?: string;
+  portalAuthorizedBy?: string;
+  portalRevokedAt?: string;
+  portalRevokedBy?: string;
+  portalAuthNote?: string;
 }
 
 export type EquipmentStatus = '正常运行' | '维护保养中' | '故障待修' | '停用/报废';
@@ -567,6 +580,8 @@ export interface MedicalEquipment {
   level1Category?: string; // 一级类别
   level2No?: string; // 二级序号
   level2Category?: string; // 二级类别
+  riskClass?: string; // 医疗器械管理类别 (I类/II类/III类)
+  depreciationYears?: number; // 财务折旧年限 (年)
   name: string; // 设备名称
   model: string; // 规格型号
   enableDate: string; // 投用时间 YYYY/M/D 或 YYYY-MM-DD
@@ -600,6 +615,7 @@ export interface MedicalEquipment {
   commissioningStatus?: import('./types/lifecycleLoopTypes').CommissioningGateStatus;
   commissioningGate?: import('./types/lifecycleLoopTypes').EquipmentCommissioningGate;
   /** 关联标准固定资产入库单号与财务/国资回写信息 */
+  intakeBatchNo?: string;
   fixedAssetInboundVoucherNo?: string;
   fixedAssetDecision?: import('./types/fixedAssetInboundTypes').AssetAccountingDecision;
   financeAssetCardNo?: string;

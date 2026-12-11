@@ -1,11 +1,14 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
+  AuthUser,
   PartnerOrganization, 
   PartnerType, 
   MedicalEquipment 
 } from '../types';
 import { getPartnersWithStats, PartnerAggregatedStats } from '../utils/partnerData';
+import { canManageMasterDataByPolicy } from '../utils/rbacPolicy';
 import { Pagination } from './Pagination';
+import { PartnerPortalAccessModal } from './PartnerPortalAccessModal';
 import { 
   Building2, 
   Search, 
@@ -32,17 +35,21 @@ import {
   ArrowUpRight,
   Edit2,
   Trash2,
-  Landmark
+  Landmark,
+  KeyRound
 } from 'lucide-react';
 import { MonthlyFinanceReportModal } from './MonthlyFinanceReportModal';
 
 interface PartnerManagementViewProps {
   partners: PartnerOrganization[];
   equipmentList: MedicalEquipment[];
+  currentUser?: AuthUser;
   onOpenPartnerDetail: (partner: PartnerOrganization) => void;
   onOpenAddPartnerModal: () => void;
   onEditPartner: (partner: PartnerOrganization) => void;
   onDeletePartner: (partnerId: string) => void;
+  onPartnerUpdated?: (partner: PartnerOrganization) => void;
+  onShowToast?: (message: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
   onNavigateToEquipmentLedger: (partnerName: string) => void;
   onOpenRepairModalForPartner?: (partner: PartnerOrganization) => void;
 }
@@ -50,10 +57,13 @@ interface PartnerManagementViewProps {
 export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
   partners,
   equipmentList,
+  currentUser,
   onOpenPartnerDetail,
   onOpenAddPartnerModal,
   onEditPartner,
   onDeletePartner,
+  onPartnerUpdated,
+  onShowToast,
   onNavigateToEquipmentLedger,
   onOpenRepairModalForPartner
 }) => {
@@ -63,6 +73,8 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isFinanceModalOpen, setIsFinanceModalOpen] = useState(false);
+  const [portalAccessTarget, setPortalAccessTarget] = useState<PartnerOrganization | null>(null);
+  const canManagePortalAuth = canManageMasterDataByPolicy(currentUser);
 
   // 分页状态
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -83,6 +95,8 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
     let manufacturerCount = 0;
     let thirdPartyCount = 0;
     let supplierCount = 0;
+    let radiationTestingCount = 0;
+    let portalAuthorizedCount = 0;
     let totalManagedAssets = 0;
     let totalAnnualSpend = 0;
 
@@ -91,6 +105,13 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
       else if (p.partner.type === 'manufacturer') manufacturerCount++;
       else if (p.partner.type === 'third_party_repair') thirdPartyCount++;
       else if (p.partner.type === 'supplier') supplierCount++;
+
+      if (p.partner.radiationServiceTags && p.partner.radiationServiceTags.length > 0) {
+        radiationTestingCount++;
+      }
+      if (p.partner.portalAuthorized) {
+        portalAuthorizedCount++;
+      }
 
       totalManagedAssets += p.managedEquipmentCount;
       totalAnnualSpend += p.totalRepairCost;
@@ -102,6 +123,8 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
       manufacturerCount,
       thirdPartyCount,
       supplierCount,
+      radiationTestingCount,
+      portalAuthorizedCount,
       totalManagedAssets,
       totalAnnualSpend
     };
@@ -111,7 +134,15 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
   const filteredPartnersWithStats = useMemo(() => {
     return partnersWithStats.filter(({ partner }) => {
       // Type filter
-      if (selectedType !== 'all' && partner.type !== selectedType) {
+      if (selectedType === 'radiation_testing') {
+        if (!partner.radiationServiceTags || partner.radiationServiceTags.length === 0) {
+          return false;
+        }
+      } else if (selectedType === 'portal_authorized') {
+        if (!partner.portalAuthorized) {
+          return false;
+        }
+      } else if (selectedType !== 'all' && partner.type !== selectedType) {
         return false;
       }
 
@@ -357,6 +388,30 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
             <FileText className="w-3.5 h-3.5 text-emerald-500" />
             <span>备件与供货商 ({summaryKpis.supplierCount})</span>
           </button>
+
+          <button
+            onClick={() => setSelectedType('radiation_testing')}
+            className={`px-3 py-1.5 rounded-md text-xs font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              selectedType === 'radiation_testing'
+                ? 'bg-white text-sky-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
+            <span>辐射检测单位 ({summaryKpis.radiationTestingCount})</span>
+          </button>
+
+          <button
+            onClick={() => setSelectedType('portal_authorized')}
+            className={`px-3 py-1.5 rounded-md text-xs font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              selectedType === 'portal_authorized'
+                ? 'bg-white text-emerald-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
+            <span>已授权登录 ({summaryKpis.portalAuthorizedCount})</span>
+          </button>
         </div>
 
         {/* Right: Search, Status Filter, View Mode & Action */}
@@ -506,6 +561,41 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
                       <span>•</span>
                       <span className="truncate">协议: {partner.contractNo}</span>
                     </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+                      <span
+                        className={`inline-flex items-center gap-1 font-medium ${
+                          partner.portalAuthorized ? 'text-emerald-700' : 'text-slate-400'
+                        }`}
+                      >
+                        <KeyRound className="w-3 h-3 shrink-0" />
+                        <span>{partner.portalAuthorized ? '已授权外协登录' : '未授权登录'}</span>
+                      </span>
+                      {canManagePortalAuth && (
+                        <button
+                          type="button"
+                          onClick={() => setPortalAccessTarget(partner)}
+                          className={`text-[11px] font-medium hover:underline cursor-pointer whitespace-nowrap shrink-0 ${
+                            partner.portalAuthorized ? 'text-slate-600 hover:text-slate-900' : 'text-blue-600 hover:text-blue-800'
+                          }`}
+                        >
+                          {partner.portalAuthorized ? '管理授权' : '手动授权'}
+                        </button>
+                      )}
+                    </div>
+                    {partner.radiationServiceTags && partner.radiationServiceTags.length > 0 && (
+                      <div className="mt-1 text-[11px] font-medium text-sky-700 flex flex-wrap items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {[
+                            partner.radiationServiceTags.includes('personal_dosimetry') && '个人剂量检测单位',
+                            partner.radiationServiceTags.includes('site_radiation_testing') && '辐射场所检测单位'
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                        <span className="text-slate-400">· 支持上传合同/发票/报告</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Card Middle: Contact & Qualifications */}
@@ -600,6 +690,7 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
                   <th className="py-2.5 px-3">单位类别</th>
                   <th className="py-2.5 px-3">对接团队与热线</th>
                   <th className="py-2.5 px-3">履约合同 / 状态</th>
+                  <th className="py-2.5 px-3">平台登录授权</th>
                   <th className="py-2.5 px-3 text-center">在管设备数</th>
                   <th className="py-2.5 px-3 text-right">年度往来结算</th>
                   <th className="py-2.5 px-3 text-right">操作</th>
@@ -630,6 +721,16 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
                         <span className={`px-2 py-0.5 rounded text-[11px] font-bold inline-block ${meta.color}`}>
                           {meta.label}
                         </span>
+                        {partner.radiationServiceTags && partner.radiationServiceTags.length > 0 && (
+                          <div className="text-[11px] font-medium text-sky-700 mt-1">
+                            {[
+                              partner.radiationServiceTags.includes('personal_dosimetry') && '个人剂量检测',
+                              partner.radiationServiceTags.includes('site_radiation_testing') && '辐射场所检测'
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-2.5 px-3 text-[11px]">
@@ -642,9 +743,28 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
 
                       <td className="py-2.5 px-3 text-[11px]">
                         <div className="font-mono font-semibold text-slate-800">{partner.contractNo}</div>
-                        <span className="px-2 py-0.2 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 inline-block mt-0.5">
+                        <span className="text-[11px] font-medium text-emerald-700 inline-block mt-0.5">
                           {partner.contractStatus}
                         </span>
+                      </td>
+
+                      <td className="py-2.5 px-3 text-[11px]">
+                        <div
+                          className={`font-medium ${
+                            partner.portalAuthorized ? 'text-emerald-700' : 'text-slate-400'
+                          }`}
+                        >
+                          {partner.portalAuthorized ? '已授权登录' : '未授权登录'}
+                        </div>
+                        {canManagePortalAuth && (
+                          <button
+                            type="button"
+                            onClick={() => setPortalAccessTarget(partner)}
+                            className="mt-0.5 text-[11px] font-medium text-blue-600 hover:underline cursor-pointer whitespace-nowrap"
+                          >
+                            {partner.portalAuthorized ? '管理 / 撤销' : '手动授权'}
+                          </button>
+                        )}
                       </td>
 
                       <td className="py-2.5 px-3 text-center font-bold">
@@ -719,6 +839,17 @@ export const PartnerManagementView: React.FC<PartnerManagementViewProps> = ({
           partnersList={partners}
         />
       )}
+
+      {/* Manual Portal Access Authorization Modal */}
+      <PartnerPortalAccessModal
+        isOpen={Boolean(portalAccessTarget)}
+        partner={portalAccessTarget}
+        onClose={() => setPortalAccessTarget(null)}
+        onSuccess={(updated, message) => {
+          onPartnerUpdated?.(updated);
+          onShowToast?.(message, 'success');
+        }}
+      />
 
     </div>
   );

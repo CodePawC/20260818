@@ -2,8 +2,10 @@ import type express from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import type { StaffPersonMaster } from '../src/types';
+import type { PartnerOrganization, StaffPersonMaster } from '../src/types';
+import type { VendorUserAccount } from '../src/types/vendorCollaborationTypes';
 import { VENDOR_ACCOUNTS } from '../src/utils/vendorCollaborationData';
+import { canManageMasterDataByPolicy } from '../src/utils/rbacPolicy';
 import {
   type AuthSessionEngine,
   type VerifiedSessionUser,
@@ -34,6 +36,13 @@ export interface AuthRouterDeps {
   dataDir: string;
   atomicWriteJsonFile: (filePath: string, data: unknown) => void;
   getStaff: () => StaffPersonMaster[];
+  getPartners: () => PartnerOrganization[];
+  updatePartnerPortalAccess: (params: {
+    partnerId: string;
+    portalAuthorized: boolean;
+    operatorName: string;
+    note?: string;
+  }) => PartnerOrganization | null;
   sessionEngine: AuthSessionEngine;
 }
 
@@ -92,9 +101,108 @@ function buildStaffSessionUser(staff: StaffPersonMaster): VerifiedSessionUser {
   };
 }
 
+function mapPartnerTypeToCategory(partner: PartnerOrganization): string {
+  if (partner.radiationServiceTags && partner.radiationServiceTags.length > 0) {
+    return '放射卫生检测机构';
+  }
+  switch (partner.type) {
+    case 'calibration_agency':
+      return '计量检测机构';
+    case 'manufacturer':
+      return '设备生产厂家';
+    case 'third_party_repair':
+      return '第三方维保商';
+    case 'supplier':
+      return '备件与供货商';
+    default:
+      return '合作服务单位';
+  }
+}
+
+function buildVendorAccountFromPartner(partner: PartnerOrganization): VendorUserAccount {
+  const officialName = partner.name.trim();
+  const enrich = VENDOR_ACCOUNTS.find(
+    (v) => v.vendorId === partner.id || v.vendorName.trim() === officialName
+  );
+  const primaryPhone = String(partner.contactPhone || '')
+    .split('/')[0]
+    .trim();
+  return {
+    vendorId: partner.id,
+    vendorName: officialName,
+    accountUsername: officialName,
+    contactPerson: partner.contactPerson || enrich?.contactPerson || '单位联系人',
+    phone: primaryPhone || enrich?.phone || '',
+    category: enrich?.category || mapPartnerTypeToCategory(partner),
+    creditCode: partner.bankAccount?.taxNo || enrich?.creditCode || '',
+    contractNo: partner.contractNo || enrich?.contractNo || '',
+    bankName: partner.bankAccount?.bankName || enrich?.bankName || '',
+    bankAccount: partner.bankAccount?.accountNo || enrich?.bankAccount || '',
+    frameworkScope:
+      (partner.serviceScope && partner.serviceScope.length > 0
+        ? partner.serviceScope.join('；')
+        : '') ||
+      enrich?.frameworkScope ||
+      partner.contractName ||
+      '',
+    radiationServiceTags:
+      partner.radiationServiceTags && partner.radiationServiceTags.length > 0
+        ? partner.radiationServiceTags
+        : undefined
+  };
+}
+
 export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
-  const { dataDir, atomicWriteJsonFile, getStaff, sessionEngine } = deps;
+  const {
+    dataDir,
+    atomicWriteJsonFile,
+    getStaff,
+    getPartners,
+    updatePartnerPortalAccess,
+    sessionEngine
+  } = deps;
   const credentialsFile = path.join(dataDir, 'auth_credentials.json');
+  const radiationStoreFile = path.join(dataDir, 'radiation_safety_store.json');
+
+  const findRadiationWorkerAsStaff = (
+    rawAccount: string,
+    normalized: string
+  ): StaffPersonMaster | null => {
+    try {
+      if (!fs.existsSync(radiationStoreFile)) return null;
+      const parsed = JSON.parse(fs.readFileSync(radiationStoreFile, 'utf8'));
+      const workers = Array.isArray(parsed?.workers) ? parsed.workers : [];
+      const matched = workers.find(
+        (w: any) =>
+          String(w?.employeeNo || '').toLowerCase() === normalized ||
+          String(w?.staffName || '').toLowerCase() === normalized ||
+          (w?.phone && String(w.phone).trim() === rawAccount)
+      );
+      if (!matched) return null;
+      return {
+        id: `RAD-STAFF-${matched.id || matched.employeeNo}`,
+        employeeNo: String(matched.employeeNo || ''),
+        name: String(matched.staffName || ''),
+        gender: matched.gender === '女' ? '女' : '男',
+        stakeholderCategory: 'hospital_clinical',
+        organization: '五莲县人民医院',
+        departmentId: 'RAD',
+        departmentName: String(matched.department || '医学影像科'),
+        role: String(matched.roleTitle || '放射技师'),
+        roles: ['放射工作人员', String(matched.roleTitle || '放射技师')],
+        phone: String(matched.phone || ''),
+        workplace: String(matched.primaryRoomName || ''),
+        isEquipmentAdmin: false,
+        isAdverseEventAdmin: false,
+        isRadiationWorker: true,
+        title: String(matched.roleTitle || '放射工作人员'),
+        isPrimaryContact: false,
+        status: matched.status === 'resigned' ? 'inactive' : 'active'
+      };
+    } catch {
+      return null;
+    }
+  };
 
   const loadCredentials = (): AuthCredentialsFile => {
     try {
@@ -163,16 +271,12 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
       const ip = getClientIp(req);
       const deviceSummary = summarizeUserAgent(req.headers['user-agent']);
 
-      // 通道 A：外协服务商门户登录
+      // 通道 A：外协服务商门户登录（严格校验公司正式全称 + 院方手动授权门禁）
       if (portalType === 'vendor') {
-        const matchedVendor = VENDOR_ACCOUNTS.find(
-          (v) =>
-            v.accountUsername.toLowerCase() === normalized ||
-            v.vendorId.toLowerCase() === normalized ||
-            v.phone.trim() === rawAccount
-        );
+        const partners = getPartners();
+        const matchedPartner = partners.find((p) => p.name.trim() === rawAccount);
 
-        if (!matchedVendor) {
+        if (!matchedPartner) {
           sessionEngine.recordAuditLog({
             action: 'login_failed',
             outcome: 'failure',
@@ -180,15 +284,35 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
             portalType: 'vendor',
             ip,
             deviceSummary,
-            detail: '服务商账号不存在'
+            detail: '未匹配到已备案的公司正式全称'
           });
           return res.status(401).json({
             success: false,
-            code: 'INVALID_CREDENTIALS',
-            error: '服务商账号或密码错误，请核对签约单位账号或联系人手机号'
+            code: 'PARTNER_NOT_FOUND',
+            error: '未匹配到已备案的公司正式名称，请核对公司全称是否与医院登记完全一致'
           });
         }
 
+        if (!matchedPartner.portalAuthorized) {
+          sessionEngine.recordAuditLog({
+            action: 'login_failed',
+            outcome: 'failure',
+            accountKey: `vendor:${matchedPartner.id}`,
+            employeeNo: matchedPartner.name.trim(),
+            userName: matchedPartner.name.trim(),
+            portalType: 'vendor',
+            ip,
+            deviceSummary,
+            detail: '未获得外协服务商平台手动登录授权的往来单位尝试登录被拦截'
+          });
+          return res.status(403).json({
+            success: false,
+            code: 'PARTNER_NOT_AUTHORIZED',
+            error: '该单位尚未获得外协服务商平台登录授权，请联系医院医学装备科在「往来单位」中手动开通'
+          });
+        }
+
+        const matchedVendor = buildVendorAccountFromPartner(matchedPartner);
         const accountKey = `vendor:${matchedVendor.vendorId}`;
         const record = ensureCredentialRecord(store, accountKey);
 
@@ -374,13 +498,14 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
       }
 
       const staffList = getStaff();
-      const matchedStaff = staffList.find(
-        (s) =>
-          s.employeeNo.toLowerCase() === normalized ||
-          s.name.toLowerCase() === normalized ||
-          (s.phone && s.phone.trim() === rawAccount) ||
-          s.id.toLowerCase() === normalized
-      );
+      const matchedStaff =
+        staffList.find(
+          (s) =>
+            s.employeeNo.toLowerCase() === normalized ||
+            s.name.toLowerCase() === normalized ||
+            (s.phone && s.phone.trim() === rawAccount) ||
+            s.id.toLowerCase() === normalized
+        ) || findRadiationWorkerAsStaff(rawAccount, normalized);
 
       if (!matchedStaff) {
         sessionEngine.recordAuditLog({
@@ -524,12 +649,18 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
     const record = store.records[session.accountKey];
 
     if (session.portalType === 'vendor') {
-      const matchedVendor = VENDOR_ACCOUNTS.find((v) => v.vendorId === session.vendorId);
-      if (!matchedVendor) {
+      const matchedPartner = getPartners().find((p) => p.id === session.vendorId);
+      if (!matchedPartner || !matchedPartner.portalAuthorized) {
         sessionEngine.revokeSessionById(session.sid);
         clearSessionCookie(req, res);
-        return res.status(401).json({ success: false, authenticated: false, error: '服务商账号已失效' });
+        return res.status(401).json({
+          success: false,
+          authenticated: false,
+          code: 'PARTNER_NOT_AUTHORIZED',
+          error: '该单位的外协服务商平台登录授权已被撤销或档案已失效，请联系医院医学装备科'
+        });
       }
+      const matchedVendor = buildVendorAccountFromPartner(matchedPartner);
       return res.json({
         success: true,
         authenticated: true,
@@ -550,7 +681,12 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
     const staffList = getStaff();
     const matchedStaff = session.user.isAdmin
       ? null
-      : staffList.find((s) => s.employeeNo === session.user.employeeNo) || null;
+      : staffList.find((s) => s.employeeNo === session.user.employeeNo) ||
+        findRadiationWorkerAsStaff(
+          session.user.employeeNo,
+          session.user.employeeNo.toLowerCase()
+        ) ||
+        null;
 
     return res.json({
       success: true,
@@ -644,9 +780,14 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
       nextUser = SUPER_ADMIN_SESSION_USER;
     } else {
       const staffList = getStaff();
-      const matched = staffList.find(
-        (s) => s.employeeNo.toLowerCase() === targetEmployeeNo.toLowerCase()
-      );
+      const matched =
+        staffList.find(
+          (s) => s.employeeNo.toLowerCase() === targetEmployeeNo.toLowerCase()
+        ) ||
+        findRadiationWorkerAsStaff(
+          targetEmployeeNo,
+          targetEmployeeNo.toLowerCase()
+        );
       if (matched) {
         targetStaff = matched;
         nextUser = buildStaffSessionUser(matched);
@@ -936,15 +1077,19 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
     const now = Date.now();
 
     const staffByEmpNo = new Map(staffList.map((s) => [s.employeeNo, s]));
+    const partnersList = getPartners();
+    const partnerById = new Map(partnersList.map((p) => [p.id, p]));
     const vendorById = new Map(VENDOR_ACCOUNTS.map((v) => [v.vendorId, v]));
 
-    // Build account security view covering all recorded credentials + key staff/vendors
+    // Build account security view covering all recorded credentials + key staff + authorized partners
     const accountKeys = new Set<string>(['staff:ADMIN-001', ...Object.keys(store.records)]);
     for (const s of staffList.slice(0, 40)) {
       if (s.employeeNo) accountKeys.add(`staff:${s.employeeNo}`);
     }
-    for (const v of VENDOR_ACCOUNTS) {
-      accountKeys.add(`vendor:${v.vendorId}`);
+    for (const p of partnersList) {
+      if (p.portalAuthorized) {
+        accountKeys.add(`vendor:${p.id}`);
+      }
     }
 
     const accounts = Array.from(accountKeys).map((accountKey) => {
@@ -962,12 +1107,20 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
         role = '系统管理员';
         displayCode = 'ADMIN-001';
       } else if (isVendor) {
-        const v = vendorById.get(rawKey);
-        if (v) {
-          name = v.vendorName;
-          dept = v.contactPerson;
-          role = v.category;
-          displayCode = v.accountUsername;
+        const p = partnerById.get(rawKey);
+        if (p) {
+          name = p.name;
+          dept = p.contactPerson || '单位联系人';
+          role = p.portalAuthorized ? `${mapPartnerTypeToCategory(p)} · 已授权` : `${mapPartnerTypeToCategory(p)} · 未授权`;
+          displayCode = p.name;
+        } else {
+          const v = vendorById.get(rawKey);
+          if (v) {
+            name = v.vendorName;
+            dept = v.contactPerson;
+            role = v.category;
+            displayCode = v.vendorName;
+          }
         }
       } else {
         const s = staffByEmpNo.get(rawKey);
@@ -1102,5 +1255,126 @@ export function registerAuthRoutes(app: express.Express, deps: AuthRouterDeps) {
         ? '已设置新临时密码并强制原会话下线'
         : '已重置为默认初始密码并强制原会话下线'
     });
+  });
+
+  // PATCH /api/partners/:id/portal-access — 手动授予/撤销往来单位的外协服务商平台登录权限（强审计+即时吊销会话）
+  app.patch('/api/partners/:id/portal-access', (req, res) => {
+    try {
+      const verified = sessionEngine.verifySessionFromRequest(req);
+      if (!verified || verified.session.portalType !== 'staff') {
+        return res.status(401).json({ success: false, error: '请先使用院内账号登录系统' });
+      }
+      if (!canManageMasterDataByPolicy(verified.session.user)) {
+        return res.status(403).json({
+          success: false,
+          error: '权限不足：仅系统管理员或医学装备科主管可管理外协服务商登录授权'
+        });
+      }
+
+      const partnerId = String(req.params.id || '').trim();
+      if (!partnerId) {
+        return res.status(400).json({ success: false, error: '缺少往来单位标识' });
+      }
+      if (typeof req.body?.portalAuthorized !== 'boolean') {
+        return res.status(400).json({ success: false, error: '请明确指定授权状态（开启或撤销）' });
+      }
+
+      const portalAuthorized: boolean = req.body.portalAuthorized;
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 240) : undefined;
+      const initialPassword =
+        typeof req.body?.initialPassword === 'string' ? req.body.initialPassword.trim() : '';
+
+      if (initialPassword && (initialPassword.length < 6 || initialPassword.length > 64)) {
+        return res.status(400).json({ success: false, error: '初始登录密码长度须为 6 至 64 位字符' });
+      }
+
+      const updated = updatePartnerPortalAccess({
+        partnerId,
+        portalAuthorized,
+        operatorName: verified.session.user.name,
+        note
+      });
+
+      if (!updated) {
+        return res.status(404).json({ success: false, error: '未找到指定往来单位档案' });
+      }
+
+      const accountKey = `vendor:${updated.id}`;
+      const ip = getClientIp(req);
+      const deviceSummary = summarizeUserAgent(req.headers['user-agent']);
+
+      if (portalAuthorized) {
+        const store = loadCredentials();
+        const record = ensureCredentialRecord(store, accountKey);
+        if (initialPassword) {
+          const nextSalt = crypto.randomBytes(16).toString('hex');
+          record.passwordSalt = nextSalt;
+          record.passwordHash = hashPassword(initialPassword, nextSalt);
+          record.isDefaultPassword = true;
+          record.passwordUpdatedAt = new Date().toISOString();
+          record.failedAttempts = 0;
+          record.lockedUntil = undefined;
+        }
+        saveCredentials(store);
+
+        // 若同时重置了初始密码，则顺带让该服务商旧会话失效以便使用新密码重新登录
+        const revokedForPwd = initialPassword
+          ? sessionEngine.revokeSessionsForAccount(accountKey)
+          : 0;
+
+        sessionEngine.recordAuditLog({
+          action: 'partner_portal_authorized',
+          outcome: 'success',
+          accountKey,
+          employeeNo: updated.name,
+          userName: updated.name,
+          actorEmpNo: verified.session.user.employeeNo,
+          actorName: verified.session.user.name,
+          portalType: 'vendor',
+          ip,
+          deviceSummary,
+          detail: initialPassword
+            ? `手动授权「${updated.name}」登录外协服务商平台，并设定专用初始密码${note ? `（备注：${note}）` : ''}`
+            : `手动授权「${updated.name}」登录外协服务商平台${note ? `（备注：${note}）` : ''}`
+        });
+
+        return res.json({
+          success: true,
+          data: updated,
+          revokedSessions: revokedForPwd,
+          message: initialPassword
+            ? `已授权「${updated.name}」登录外协平台，并已启用新初始密码`
+            : `已授权「${updated.name}」使用公司正式全称登录外协平台`
+        });
+      }
+
+      const revokedSessions = sessionEngine.revokeSessionsForAccount(accountKey);
+      sessionEngine.recordAuditLog({
+        action: 'partner_portal_revoked',
+        outcome: 'success',
+        accountKey,
+        employeeNo: updated.name,
+        userName: updated.name,
+        actorEmpNo: verified.session.user.employeeNo,
+        actorName: verified.session.user.name,
+        portalType: 'vendor',
+        ip,
+        deviceSummary,
+        detail: `手动撤销「${updated.name}」外协服务商平台登录授权，并立即吊销在线会话 ${revokedSessions} 个${note ? `（原因：${note}）` : ''}`
+      });
+
+      return res.json({
+        success: true,
+        data: updated,
+        revokedSessions,
+        message:
+          revokedSessions > 0
+            ? `已撤销「${updated.name}」的平台登录授权，并已强制下线 ${revokedSessions} 个在线会话`
+            : `已撤销「${updated.name}」的外协服务商平台登录授权`
+      });
+    } catch (err: any) {
+      console.error('[Partner Portal Access Error]', err);
+      return res.status(500).json({ success: false, error: err?.message || '更新外协平台登录授权失败' });
+    }
   });
 }

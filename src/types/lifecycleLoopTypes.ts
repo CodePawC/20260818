@@ -99,10 +99,12 @@ export interface EquipmentCommissioningGate {
 }
 
 export type TrainingSessionType =
-  | 'new_equipment_onboarding' // 新机装机岗前培训
-  | 'refresher_training'       // 投用后周期复训
-  | 'new_staff_onboarding'     // 新入职医护操作准入培训
-  | 'special_cert_assessment'; // 大型/高风险设备持证考核
+  | 'annual_training'          // 年度计划培训（全院/科室年度常规复训）
+  | 'new_equipment_onboarding' // 使用前培训（新机装机及投入临床使用前岗前培训）
+  | 'new_staff_onboarding'     // 新入职/转科人员准入培训
+  | 'special_cert_assessment'  // 大型/高风险设备持证考核
+  | 'refresher_training'       // 周期复训与规范巩固
+  | 'emergency_drill';         // 故障复盘与应急演练
 
 export interface TrainingAttendeeRecord {
   id: string;
@@ -215,3 +217,155 @@ export interface LifecycleLoopOverviewPayload {
     avgPreUsePassRate: number;
   };
 }
+
+export type DossierStageState = 'completed' | 'in_progress' | 'pending' | 'warning' | 'not_applicable';
+
+export interface EquipmentLifecycleDossierStage {
+  stepNo: number;
+  key:
+    | 'budget'
+    | 'approval'
+    | 'contract_invoice'
+    | 'acceptance_gate'
+    | 'fixed_asset_inbound'
+    | 'training_auth'
+    | 'clinical_usage'
+    | 'pm_metrology'
+    | 'repair_tco'
+    | 'scrap_loopback';
+  label: string;
+  state: DossierStageState;
+  stateLabel: string;
+  headline: string;
+  summary: string;
+  docRef?: string;
+  dateLabel?: string;
+  metrics?: Array<{ label: string; value: string }>;
+}
+
+export interface EquipmentLifecycleDossierPayload {
+  equipmentId: string;
+  equipmentName: string;
+  assetNo: string;
+  department: string;
+  purchasePrice: number;
+  status: string;
+  generatedAt: string;
+  completedStageCount: number;
+  totalStageCount: number;
+  closureScorePct: number;
+  currentPhaseLabel: string;
+  nextRecommendations: Array<{
+    id: string;
+    priority: 'high' | 'medium' | 'normal';
+    title: string;
+    detail: string;
+    actionType:
+      | 'open_acceptance'
+      | 'create_inbound_voucher'
+      | 'create_replacement_demand'
+      | 'open_repair'
+      | 'info';
+  }>;
+  stages: EquipmentLifecycleDossierStage[];
+  linkedRecords: {
+    budgetPool?: {
+      id: string;
+      fiscalYear: number;
+      name: string;
+      allocatedAmount: number;
+      remainingAmount: number;
+      executionRate: number;
+    } | null;
+    approval?: {
+      id: string;
+      title: string;
+      status: string;
+      applicantName: string;
+      createdAt: string;
+      estimatedBudget?: number;
+    } | null;
+    contract?: {
+      id: string;
+      contractNo: string;
+      contractName: string;
+      vendorName: string;
+      totalAmount: number;
+      invoiceCount: number;
+      invoicedAmount: number;
+    } | null;
+    invoices: Array<{
+      id: string;
+      invoiceNumber: string;
+      invoiceDate: string;
+      totalAmount: number;
+      paymentStatus: string;
+      paymentVoucherNo?: string;
+    }>;
+    commissioningGate?: EquipmentCommissioningGate | null;
+    acceptanceNo?: string | null;
+    fixedAssetVoucher?: {
+      id: string;
+      voucherNo: string;
+      decision: string;
+      decisionLabel: string;
+      shouldCreateFixedAssetCard: boolean;
+      gbCategoryCode: string;
+      gbCategoryName: string;
+      depreciationYears: number;
+      inboundStatus: string;
+      financeAssetCardNo?: string;
+      accountingVoucherNo?: string;
+      accountedAt?: string;
+    } | null;
+    training: {
+      sessionCount: number;
+      totalTrainedCount: number;
+      passCount: number;
+      passRate: number;
+      authorizedStaff: Array<{ name: string; department: string; certNo?: string; certValidUntil?: string }>;
+      latestSessionDate?: string;
+    };
+    usage: {
+      logCount: number;
+      totalRunHours: number;
+      totalExamCount: number;
+      totalRevenue: number;
+      preUsePassRate: number;
+      lastUsedDate?: string;
+      recentLogs: Array<{
+        id: string;
+        logDate: string;
+        shift: string;
+        operatorName: string;
+        runHours: number;
+        examCount: number;
+        preUseCheckPassed: boolean;
+      }>;
+    };
+    repairTco: {
+      workOrderCount: number;
+      recordCount: number;
+      totalRepairCost: number;
+      repairToPriceRatioPct: number;
+      isHighRepairWarning: boolean;
+      isScrapThresholdExceeded: boolean;
+    };
+    scrapOrder?: {
+      id: string;
+      status: string;
+      reason: string;
+      createdAt: string;
+      salvageValue?: number;
+    } | null;
+    replacementDemand?: {
+      id: string;
+      targetFiscalYear: number;
+      status: string;
+      estimatedBudget: number;
+      linkedBudgetPoolName?: string;
+      linkedApprovalId?: string;
+    } | null;
+  };
+}
+

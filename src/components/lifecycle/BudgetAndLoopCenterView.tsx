@@ -27,6 +27,8 @@ import type {
 } from '../../types/lifecycleLoopTypes';
 import { canApproveFinanceOrAuditByPolicy, canManageMasterDataByPolicy } from '../../utils/rbacPolicy';
 import { FixedAssetInboundPanel } from './FixedAssetInboundPanel';
+import { RiskTodoCenterPanel } from './RiskTodoCenterPanel';
+import { DepartmentBudgetCollectionPanel } from './DepartmentBudgetCollectionPanel';
 
 interface BudgetAndLoopCenterViewProps {
   equipmentList?: MedicalEquipment[];
@@ -82,7 +84,9 @@ export const BudgetAndLoopCenterView: React.FC<BudgetAndLoopCenterViewProps> = (
   const [overview, setOverview] = useState<LifecycleLoopOverviewPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'pools' | 'demands' | 'fixed_asset_inbound'>('pools');
+  const [activeSubTab, setActiveSubTab] = useState<
+    'pools' | 'dept_collection' | 'demands' | 'fixed_asset_inbound' | 'risk_todos'
+  >('pools');
 
   // 预算池筛选
   const [yearFilter, setYearFilter] = useState<string>('all');
@@ -558,6 +562,17 @@ export const BudgetAndLoopCenterView: React.FC<BudgetAndLoopCenterViewProps> = (
           </button>
           <button
             type="button"
+            onClick={() => setActiveSubTab('dept_collection')}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeSubTab === 'dept_collection'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
+            }`}
+          >
+            科室年度预算收集与批复
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveSubTab('demands')}
             className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeSubTab === 'demands'
@@ -577,6 +592,18 @@ export const BudgetAndLoopCenterView: React.FC<BudgetAndLoopCenterViewProps> = (
             }`}
           >
             固定资产入库与财务接口
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('risk_todos')}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+              activeSubTab === 'risk_todos'
+                ? 'bg-slate-900 text-white'
+                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+            全院风险与到期预警中心
           </button>
         </div>
 
@@ -987,6 +1014,17 @@ export const BudgetAndLoopCenterView: React.FC<BudgetAndLoopCenterViewProps> = (
         </div>
       )}
 
+      {/* 子视图 A2：各科室年度预算收集与汇总批复 */}
+      {activeSubTab === 'dept_collection' && (
+        <DepartmentBudgetCollectionPanel
+          currentUser={currentUser}
+          departments={Array.from(new Set(equipmentList.map(e => e.department).filter(Boolean)))}
+          onBudgetMerged={() => void fetchOverview()}
+          onLaunchProcurementApproval={onLaunchProcurementApproval}
+          showToast={showToast}
+        />
+      )}
+
       {/* 子视图 C：固定资产入库判定、单据台账与财务 ERP 对接接口 */}
       {activeSubTab === 'fixed_asset_inbound' && (
         <FixedAssetInboundPanel
@@ -994,6 +1032,11 @@ export const BudgetAndLoopCenterView: React.FC<BudgetAndLoopCenterViewProps> = (
           currentUser={currentUser}
           showToast={showToast}
         />
+      )}
+
+      {/* 子视图 D：全院风险与到期预警聚合中心 */}
+      {activeSubTab === 'risk_todos' && (
+        <RiskTodoCenterPanel onNavigateTab={onNavigateTab} />
       )}
 
       {/* 弹窗 1：新建年度预算池 */}

@@ -155,22 +155,15 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
 
   const cols = columnVisibility || DEFAULT_COLUMN_VISIBILITY;
 
-  const handleRowClick = (e: React.MouseEvent, item: MedicalEquipment) => {
+  const handleRowDoubleClick = (e: React.MouseEvent, item: MedicalEquipment) => {
     const target = e.target as HTMLElement;
     // 过滤选择框、按钮、链接或标记阻止穿透的元素
     if (target.closest('input, button, a, [data-prevent-row-click="true"]')) {
       return;
     }
-    // 报修跟踪逻辑：当设备处于故障待修/维保状态，或存在报修记录时，行点击直接穿透科室报修跟踪与外协协同视图
+    // 报修跟踪逻辑：当设备处于故障待修/维保状态，或存在报修记录时，双击行直接穿透科室报修跟踪与外协协同视图
     const hasRepairContext = item.status === '故障待修' || item.status === '维护保养中' || (item.repairRecords && item.repairRecords.length > 0);
     onViewDetails(item, hasRepairContext ? 'repairs' : undefined);
-  };
-
-  const handleRowDoubleClick = (e: React.MouseEvent, item: MedicalEquipment) => {
-    e.preventDefault();
-    const x = Math.min(e.clientX, Math.max(10, window.innerWidth - 220));
-    const y = Math.min(e.clientY, Math.max(10, window.innerHeight - 280));
-    setContextMenu({ x, y, item });
   };
 
   const handleRowContextMenu = (e: React.MouseEvent, item: MedicalEquipment) => {
@@ -772,10 +765,9 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
               return (
                 <tr
                   key={item.id}
-                  onClick={(e) => handleRowClick(e, item)}
                   onDoubleClick={(e) => handleRowDoubleClick(e, item)}
                   onContextMenu={(e) => handleRowContextMenu(e, item)}
-                  title="单击行查看设备详情与科室报修跟踪（右键或双击展开快捷菜单）"
+                  title="双击行进入设备档案详情（右键展开快捷菜单）"
                   className={`group transition-colors cursor-pointer select-none ${
                     isSelected
                       ? 'bg-[var(--app-accent-soft)]'
@@ -931,9 +923,8 @@ export const EquipmentTable: React.FC<EquipmentTableProps> = ({
                       <div className="flex flex-col gap-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span
-                            onClick={() => onViewDetails(item)}
-                            className="font-semibold text-[var(--app-text)] text-[0.86rem] tracking-[-0.01em] hover:text-[var(--app-accent)] transition-colors cursor-pointer leading-snug"
-                            title="点击查看详情"
+                            className="font-semibold text-[var(--app-text)] text-[0.86rem] tracking-[-0.01em] group-hover:text-[var(--app-accent)] transition-colors leading-snug"
+                            title="双击行进入设备详情"
                           >
                             {item.name}
                           </span>

@@ -49,6 +49,8 @@ import {
 import { getEquipmentValidityInfo } from '../utils/validityUtils';
 import { getEquipmentCalibrationInfo } from '../utils/calibrationUtils';
 import { getEquipmentHealthScore } from '../utils/equipmentUtils';
+import type { EquipmentLifecycleDossierPayload } from '../types/lifecycleLoopTypes';
+import { EquipmentLifecycleDossierPanel } from './lifecycle/EquipmentLifecycleDossierPanel';
 
 export type LifecycleEventType =
   | 'purchase'        // 采购立项与入库
@@ -109,31 +111,45 @@ export const EquipmentLifecycleTimeline: React.FC<EquipmentLifecycleTimelineProp
   const [isLoadingCaoliao, setIsLoadingCaoliao] = useState<boolean>(false);
   const [activeVideoUrl, setActiveVideoUrl] = useState<string | null>(null);
   const [activePhotoUrl, setActivePhotoUrl] = useState<string | null>(null);
+  const [dossierData, setDossierData] = useState<EquipmentLifecycleDossierPayload | null>(null);
 
-  // 实时直连草料 RDS 数据库获取最新报修与状态流转
-  const fetchLiveCaoliaoData = async () => {
-    const lookupKey = equipment.codeId || equipment.id;
-    if (!lookupKey) return;
+  // 实时直连草料 RDS 数据库获取最新报修与状态流转（仅在设备已绑定草料 codeId 时查询）
+  const fetchLiveCaoliaoData = async (signal?: AbortSignal) => {
+    const abortSignal = signal instanceof AbortSignal ? signal : undefined;
+    const codeId = String(equipment.codeId || '').trim();
+    if (!codeId) {
+      setCaoliaoLiveRepairs([]);
+      setCaoliaoStateLogs([]);
+      setCaoliaoCodeInfo(null);
+      return;
+    }
     setIsLoadingCaoliao(true);
     try {
-      const res = await fetch(`/api/caoliao/equipment-repairs/${lookupKey}`);
+      const res = await fetch(`/api/caoliao/equipment-repairs/${encodeURIComponent(codeId)}`, { signal: abortSignal });
       const json = await res.json();
-      if (json.success) {
+      if (!abortSignal?.aborted && json.success) {
         setCaoliaoLiveRepairs(json.repairs || []);
         setCaoliaoStateLogs(json.stateLogs || []);
-        if (json.codeInfo) {
-          setCaoliaoCodeInfo(json.codeInfo);
-        }
+        setCaoliaoCodeInfo(json.codeInfo || null);
       }
-    } catch (err) {
-      console.warn('Failed to fetch live caoliao data:', err);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.warn('Failed to fetch live caoliao data:', err);
+      }
     } finally {
-      setIsLoadingCaoliao(false);
+      if (!abortSignal?.aborted) {
+        setIsLoadingCaoliao(false);
+      }
     }
   };
 
   useEffect(() => {
-    fetchLiveCaoliaoData();
+    setCaoliaoLiveRepairs([]);
+    setCaoliaoStateLogs([]);
+    setCaoliaoCodeInfo(null);
+    const controller = new AbortController();
+    fetchLiveCaoliaoData(controller.signal);
+    return () => controller.abort();
   }, [equipment.id, equipment.codeId]);
 
   const validityInfo = getEquipmentValidityInfo(equipment);
@@ -501,13 +517,104 @@ export const EquipmentLifecycleTimeline: React.FC<EquipmentLifecycleTimelineProp
       });
     }
 
+    // 1.9 服务端十环闭环联动事件（固定资产入库与财务建卡 / 临床培训授权 / 开机使用汇总 / 预算更新回流）
+    if (dossierData?.linkedRecords) {
+      const { fixedAssetVoucher, training, usage, replacementDemand } = dossierData.linkedRecords;
+
+      if (fixedAssetVoucher) {
+        events.push({
+          id: `evt-fa-voucher-${fixedAssetVoucher.id}`,
+          type: 'commissioning',
+          date: (fixedAssetVoucher.accountedAt || equipment.enableDate || equipment.purchaseDate || new Date().toISOString().slice(0, 10)).replace(/\//g, '-'),
+          title: `固定资产入库判定与财务建卡 (${fixedAssetVoucher.voucherNo})`,
+          categoryLabel: '固资入账',
+          badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          icon: <FileCheck2 className="w-4 h-4 text-emerald-600" />,
+          summary: `系统判定为「${fixedAssetVoucher.decisionLabel}」（国标 ${fixedAssetVoucher.gbCategoryCode} · ${fixedAssetVoucher.gbCategoryName}，折旧 ${fixedAssetVoucher.depreciationYears} 年）。${
+            fixedAssetVoucher.financeAssetCardNo
+              ? `财务已回写正式国资卡片号【${fixedAssetVoucher.financeAssetCardNo}】及会计凭证【${fixedAssetVoucher.accountingVoucherNo || '-'}】。`
+              : '当前处于待财务 ERP 建卡回写阶段。'
+          }`,
+          details: [
+            { label: '入库单号', value: fixedAssetVoucher.voucherNo, isMono: true },
+            { label: '国标分类', value: `${fixedAssetVoucher.gbCategoryCode} ${fixedAssetVoucher.gbCategoryName}` },
+            { label: '财务卡片号', value: fixedAssetVoucher.financeAssetCardNo || '待回写', isMono: true, isHighlight: Boolean(fixedAssetVoucher.financeAssetCardNo) },
+            { label: '会计凭证号', value: fixedAssetVoucher.accountingVoucherNo || '待回写', isMono: true }
+          ],
+          department: equipment.department,
+          operator: '财务资产核算中心'
+        });
+      }
+
+      if (training.sessionCount > 0) {
+        events.push({
+          id: `evt-training-summary-${equipment.id}`,
+          type: 'commissioning',
+          date: (training.latestSessionDate || equipment.enableDate || new Date().toISOString().slice(0, 10)).replace(/\//g, '-'),
+          title: `临床应用操作培训与持证授权（${training.sessionCount} 场）`,
+          categoryLabel: '培训授权',
+          badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+          icon: <Award className="w-4 h-4 text-blue-600" />,
+          summary: `累计开展 ${training.sessionCount} 场临床操作考核，参训 ${training.totalTrainedCount} 人次，考核合格率 ${training.passRate}%，已授权 ${training.authorizedStaff.length} 名临床医护持证上岗。`,
+          details: [
+            { label: '考核场次', value: `${training.sessionCount} 场` },
+            { label: '持证上岗人数', value: `${training.authorizedStaff.length} 人`, isHighlight: true },
+            { label: '考核合格率', value: `${training.passRate}%`, isMono: true }
+          ],
+          department: equipment.department,
+          operator: '医学装备科 / 临床科室'
+        });
+      }
+
+      if (usage.logCount > 0) {
+        events.push({
+          id: `evt-usage-summary-${equipment.id}`,
+          type: 'maintenance',
+          date: (usage.lastUsedDate || new Date().toISOString().slice(0, 10)).replace(/\//g, '-'),
+          title: `临床开机运行与自检汇总（共 ${usage.logCount} 次登记）`,
+          categoryLabel: '临床使用',
+          badgeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200',
+          icon: <Activity className="w-4 h-4 text-cyan-600" />,
+          summary: `累计开机运行 ${usage.totalRunHours} 小时，服务患者 ${usage.totalExamCount} 人次，开机前安全自检合格率 ${usage.preUsePassRate}%。`,
+          details: [
+            { label: '累计开机', value: `${usage.totalRunHours} 小时`, isMono: true },
+            { label: '服务人次', value: `${usage.totalExamCount} 人次`, isMono: true },
+            { label: '自检合格率', value: `${usage.preUsePassRate}%`, isHighlight: true }
+          ],
+          department: equipment.department,
+          operator: '临床使用科室'
+        });
+      }
+
+      if (replacementDemand) {
+        events.push({
+          id: `evt-replacement-loop-${replacementDemand.id}`,
+          type: 'aging_scrap',
+          date: (equipment.purchaseDate ? new Date().toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)),
+          title: `更新替代需求回流下期年度预算 (${replacementDemand.id})`,
+          categoryLabel: '预算回流',
+          badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+          icon: <Sparkles className="w-4 h-4 text-amber-600" />,
+          summary: `已生成 ${replacementDemand.targetFiscalYear} 年度设备更新需求，预估替换预算 ￥${replacementDemand.estimatedBudget.toLocaleString()}，实现「报废/高耗 → 预算 → 再申购」闭环。`,
+          details: [
+            { label: '需求单号', value: replacementDemand.id, isMono: true },
+            { label: '目标年度', value: `${replacementDemand.targetFiscalYear} 年` },
+            { label: '归口预算池', value: replacementDemand.linkedBudgetPoolName || '待挂接' },
+            { label: '新申购审批', value: replacementDemand.linkedApprovalId || '待发起', isMono: true }
+          ],
+          department: equipment.department,
+          operator: '年度预算闭环中心'
+        });
+      }
+    }
+
     // 排序：基于安全解析的时间戳进行正序或倒序排列，彻底避免无效日期导致的排序异常
     return events.sort((a, b) => {
       const timeA = parseEventDate(a.date);
       const timeB = parseEventDate(b.date);
       return sortOrder === 'desc' ? timeB - timeA : timeA - timeB;
     });
-  }, [equipment, calibrationInfo, validityInfo, sortOrder, serviceYears, caoliaoLiveRepairs, caoliaoStateLogs]);
+  }, [equipment, calibrationInfo, validityInfo, sortOrder, serviceYears, caoliaoLiveRepairs, caoliaoStateLogs, dossierData]);
 
   // 统计草料专属报修与流转事件数
   const caoliaoRepairCount = useMemo(() => {
@@ -562,7 +669,14 @@ export const EquipmentLifecycleTimeline: React.FC<EquipmentLifecycleTimelineProp
 
   return (
     <div className="space-y-5" id="equipment-lifecycle-timeline-container">
-      
+      {/* 0. 单机全生命周期十环全景档案矩阵（预算 -> 申购 -> 合同发票 -> 验收 -> 固资入账 -> 培训 -> 使用 -> 计量 -> 维保 -> 报废回流） */}
+      <EquipmentLifecycleDossierPanel
+        equipment={equipment}
+        onOpenAcceptance={onPrintAcceptanceDossier ? () => onPrintAcceptanceDossier(equipment) : undefined}
+        onOpenRepair={onOpenRepair ? () => onOpenRepair(equipment) : undefined}
+        onDossierLoaded={setDossierData}
+      />
+
       {/* 顶部草料二维码官方 RDS 数据库直连专区（当设备关联 code_id 时高亮显示） */}
       {equipment.codeId && (
         <div className="bg-linear-to-r from-emerald-950/90 via-slate-900 to-teal-950 text-white p-4 sm:p-5 rounded-2xl border border-emerald-500/30 shadow-md">
@@ -610,7 +724,7 @@ export const EquipmentLifecycleTimeline: React.FC<EquipmentLifecycleTimelineProp
               </div>
               <button
                 type="button"
-                onClick={fetchLiveCaoliaoData}
+                onClick={() => fetchLiveCaoliaoData()}
                 disabled={isLoadingCaoliao}
                 className="px-3 py-1.5 bg-emerald-600/80 hover:bg-emerald-600 text-white rounded-lg text-xs font-bold border border-emerald-400/30 flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                 title="重新向阿里云 RDS 查询最新报修及流转数据"

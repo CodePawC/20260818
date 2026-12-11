@@ -41,6 +41,7 @@ import {
   extractContractFiscalYear,
   resolveContractProgressBucket
 } from './ComplianceVerificationOverviewChart';
+import { MaintenanceContractsPanel } from './MaintenanceContractsPanel';
 
 interface OverviewStats {
   contractCount: number;
@@ -79,7 +80,9 @@ export const ContractInvoiceManagementView: React.FC<ContractInvoiceManagementVi
   const canView = !deptRestricted && hasMasterDataRole && canViewProjectLedger(currentUser);
   const canOperate = !deptRestricted && hasMasterDataRole && canOperateProjectLedger(currentUser);
 
-  const [activeTab, setActiveTab] = useState<'closure' | 'project_drilldown' | 'contracts' | 'invoices'>('closure');
+  const [activeTab, setActiveTab] = useState<
+    'closure' | 'project_drilldown' | 'contracts' | 'invoices' | 'maintenance_contracts'
+  >('closure');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -481,6 +484,17 @@ export const ContractInvoiceManagementView: React.FC<ContractInvoiceManagementVi
             }`}
           >
             电子发票核验池 ({filteredInvoices.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('maintenance_contracts')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'maintenance_contracts'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            维保服务合同台账
           </button>
         </div>
 
@@ -1074,6 +1088,10 @@ export const ContractInvoiceManagementView: React.FC<ContractInvoiceManagementVi
                   </table>
                 )}
               </div>
+            )}
+
+            {activeTab === 'maintenance_contracts' && (
+              <MaintenanceContractsPanel currentUser={currentUser} showToast={showToast} />
             )}
           </>
         )}

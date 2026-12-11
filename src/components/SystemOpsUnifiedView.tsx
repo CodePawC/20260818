@@ -27,11 +27,14 @@ import { CaoliaoIntegrationView } from './CaoliaoIntegrationView';
 import { CaoliaoSyncSettingsView } from './CaoliaoSyncSettingsView';
 import { CaoliaoWebhookLogsView } from './CaoliaoWebhookLogsView';
 import { SystemDiagnosticsView } from './SystemDiagnosticsView';
+import { SystemApiKeysOverviewView } from './SystemApiKeysOverviewView';
+import { SystemBusinessAuditPanel } from './SystemBusinessAuditPanel';
 import { WallboardConfigView } from './wallboard/WallboardConfigView';
-import { ActiveTab } from '../types';
+import { ActiveTab, AuthUser } from '../types';
 
 interface SystemOpsUnifiedViewProps {
-  initialSubTab?: 'ai_config' | 'database_backup' | 'database_architecture' | 'system_update' | 'wallboard_config' | 'caoliao_hub' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'diagnostics';
+  currentUser?: AuthUser;
+  initialSubTab?: 'ai_config' | 'api_keys_overview' | 'business_audit' | 'database_backup' | 'database_architecture' | 'system_update' | 'wallboard_config' | 'caoliao_hub' | 'caoliao_integration' | 'caoliao_sync_settings' | 'caoliao_webhook_logs' | 'diagnostics';
   onNavigateTab?: (tab: ActiveTab) => void;
   onOpenWallboard?: () => void;
   onViewEquipmentDetails?: (item: any, initialTab?: string) => void;
@@ -42,6 +45,7 @@ interface SystemOpsUnifiedViewProps {
 }
 
 export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
+  currentUser,
   initialSubTab = 'diagnostics',
   onNavigateTab,
   onOpenWallboard,
@@ -52,7 +56,7 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
   equipmentList = []
 }) => {
   // 顶层运维支柱 Tab
-  const [activeSubTab, setActiveSubTab] = useState<'diagnostics' | 'ai_config' | 'database_backup' | 'database_architecture' | 'system_update' | 'wallboard_config' | 'caoliao_hub'>(() => {
+  const [activeSubTab, setActiveSubTab] = useState<'diagnostics' | 'api_keys_overview' | 'business_audit' | 'ai_config' | 'database_backup' | 'database_architecture' | 'system_update' | 'wallboard_config' | 'caoliao_hub'>(() => {
     if (initialSubTab === 'caoliao_integration' || initialSubTab === 'caoliao_sync_settings' || initialSubTab === 'caoliao_hub' || initialSubTab === 'caoliao_webhook_logs') {
       return 'caoliao_hub';
     }
@@ -91,6 +95,22 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
       icon: ShieldCheck,
       desc: '全流程业务闭环测试、跨表数据一致性审计、长列表检索压力测速与一键自愈修复',
       activeColor: 'border-emerald-600 text-emerald-700 bg-emerald-50/50'
+    },
+    {
+      id: 'api_keys_overview' as const,
+      name: '接口与密钥状态总览',
+      badge: '4 项 API Key · 状态核查 · 随机密钥',
+      icon: KeyRound,
+      desc: '集中查看全院对外 API Key 与服务端安全变量的配置状态、适用接口与本地随机密钥生成辅助',
+      activeColor: 'border-amber-600 text-amber-800 bg-amber-50/50'
+    },
+    {
+      id: 'business_audit' as const,
+      name: '业务变更审计追踪',
+      badge: '不可篡改流水 · 前后快照 · 飞检溯源',
+      icon: ShieldCheck,
+      desc: '持久记录预算批复、维保合同、固定资产变动单、PM完工与效益录入的全量变更前后快照',
+      activeColor: 'border-slate-800 text-slate-900 bg-slate-100/70'
     },
     {
       id: 'ai_config' as const,
@@ -214,6 +234,22 @@ export const SystemOpsUnifiedView: React.FC<SystemOpsUnifiedViewProps> = ({
               onUpdateEquipment={onUpdateEquipment}
               onNavigateTab={onNavigateTab}
             />
+          </div>
+        )}
+
+        {activeSubTab === 'api_keys_overview' && (
+          <div className="animate-in fade-in duration-150 w-full">
+            <SystemApiKeysOverviewView
+              currentUser={currentUser}
+              onNavigateTab={onNavigateTab}
+              onSwitchOpsSubTab={(sub) => setActiveSubTab(sub)}
+            />
+          </div>
+        )}
+
+        {activeSubTab === 'business_audit' && (
+          <div className="animate-in fade-in duration-150 w-full">
+            <SystemBusinessAuditPanel />
           </div>
         )}
 

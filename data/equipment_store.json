@@ -5,8 +5,8 @@
     "specialTag": "非医特殊设备 · 层流新风机组(MAU)",
     "assetNo": "FM-LAM-2024-001",
     "assetOwnership": "医院自有",
-    "codeId": "CL-MAU-01",
-    "caoliaoCodeName": "麻醉手术科-1# 洁净新风机组 MAU-01（东区供风）",
+    "codeId": "470625370",
+    "caoliaoCodeName": "麻醉手术科-1# 洁净新风机组 MAU-01（东区供风）(801号)",
     "internalNo": "801",
     "usageLocation": "1号楼 5F 洁净空调东区机房 (新风机组1#)",
     "categoryNo": "99",
@@ -150,7 +150,13 @@
         "operator": "系统初始化",
         "timestamp": "2024-03-15 09:00:00"
       }
-    ]
+    ],
+    "caoliaoUrl": "https://qr71.cn/oTiEcM/q7lkjAZ",
+    "caoliaoProductName": "1# 洁净新风机组 MAU-01（东区供风）",
+    "caoliaoCategory": "99 非医特殊设备",
+    "caoliaoDirectory": "医疗设备",
+    "caoliaoTemplateName": "医疗设备",
+    "caoliaoStatus": "正常"
   },
   {
     "id": "NMS-MAU-02",
@@ -61076,8 +61082,31 @@
     "status": "故障待修",
     "manager": "孙志强",
     "purchasePrice": 50000,
-    "repairCount": 1,
+    "repairCount": 2,
     "repairRecords": [
+      {
+        "id": "REP-CL-90298786",
+        "equipmentId": "10144",
+        "equipmentName": "彩色多普勒超声诊断仪",
+        "equipmentSn": "E84115",
+        "faultDate": "2026-12-08 09:19:33",
+        "repairType": "草料二维码扫码报修",
+        "faultDescription": "【草料单号 L12329】报错发生意外状况，错误码0×107F (填报人: 林涛 电话: 18463385806)",
+        "technician": "林涛 (手机: 18463385806)",
+        "cost": 0,
+        "partsReplaced": "待检",
+        "resolution": "草料二维码实时同步建单 (工单号: WO-CL-L12329)，等待医工派工响应。",
+        "status": "处理中",
+        "department": "超声科",
+        "reporterName": "林涛",
+        "reporterPhone": "18463385806",
+        "codeId": "133382840",
+        "recordNo": "L12329",
+        "photoUrl": "https://ncstatic.clewm.net/rsrc/2026/1208/09/d0472d1980ee4089a6a10c177357f538.jpg",
+        "source": "caoliao",
+        "workOrderId": "WO-CL-L12329",
+        "downtimeHours": 0.1
+      },
       {
         "id": "REP-CL-73484118",
         "equipmentId": "10144",
@@ -61111,7 +61140,7 @@
     "usageLocation": "1号楼 综合楼 3F 超声科在用区",
     "caoliaoUrl": "http://qr71.cn/oTiEcM/qNqRxtS",
     "caoliaoCodeName": "超声科-超声诊断仪",
-    "lastFaultReason": "使用过程中突然提示电源异常",
+    "lastFaultReason": "报错发生意外状况，错误码0×107F",
     "caoliaoProductName": "超声诊断仪",
     "caoliaoCategory": "医用成像器械",
     "caoliaoDirectory": "医疗设备",

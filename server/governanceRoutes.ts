@@ -177,7 +177,7 @@ export function registerGovernanceRoutes(
   });
 
   // ==================== 2. 全院分级消息通知与管理统一下发专区 ====================
-  app.get('/api/notices', (_req, res) => {
+  app.get('/api/notices', requireRbac(u => Boolean(u), '读取院级消息通知列表'), (_req, res) => {
     try {
       const sorted = [...getNotices()].sort((a, b) =>
         (b.createdAt || '').localeCompare(a.createdAt || '')
@@ -1223,7 +1223,7 @@ export function registerGovernanceRoutes(
   );
 
   // ==================== 5. 招标项目持久化与中标结果联动台账 ====================
-  app.get('/api/bidding-projects', (_req, res) => {
+  app.get('/api/bidding-projects', requireRbac(u => Boolean(u), '读取招标采购项目台账'), (_req, res) => {
     res.json({ success: true, data: getBiddingProjects() });
   });
 
@@ -1472,7 +1472,7 @@ export function registerGovernanceRoutes(
     }
   );
 
-  app.get('/api/vendor-collaboration/orders', (_req, res) => {
+  app.get('/api/vendor-collaboration/orders', requireRbac(u => Boolean(u), '读取外协维保协同派工单'), (_req, res) => {
     res.json({
       success: true,
       data: getVendorCollabOrders()

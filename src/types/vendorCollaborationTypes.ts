@@ -310,6 +310,7 @@ export interface VendorUserAccount {
   bankName?: string;        // 结算开户银行
   bankAccount?: string;     // 结算银行账号
   frameworkScope?: string;  // 维保驻场范围
+  radiationServiceTags?: ('personal_dosimetry' | 'site_radiation_testing')[];
 }
 
 // ==================== 竞价中心 (Bidding Project) 类型定义 ====================
@@ -525,5 +526,6 @@ export type VendorPortalTabExtended =
   | 'PART_WARRANTY'       // 配件质保台账 [新增]
   | 'ENGINEERS_SLA'       // 驻场团队时效
   | 'VENDOR_SCORECARD'    // 供应商绩效榜 [新增]
-  | 'FINANCE_ANALYTICS';  // 资金经营对账
+  | 'FINANCE_ANALYTICS'   // 资金经营对账
+  | 'RADIATION_DOCS';     // 辐射检测合同/发票/报告上传
 

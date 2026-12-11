@@ -58,6 +58,7 @@ import { Pagination } from './Pagination';
 import { getEquipmentValidityInfo } from '../utils/validityUtils';
 import { getEquipmentHealthScore } from '../utils/equipmentUtils';
 import { getEquipmentCalibrationInfo } from '../utils/calibrationUtils';
+import { AssetStocktakeCampaignPanel } from './lifecycle/AssetStocktakeCampaignPanel';
 
 interface MobileInspectionViewProps {
   equipmentList: MedicalEquipment[];
@@ -132,7 +133,7 @@ export const MobileInspectionView: React.FC<MobileInspectionViewProps> = ({
   onOpenCertificateModal
 }) => {
   // 视图显示模式: 'handheld' (手持PDA手机模式) 或 'console' (全景工作台模式)
-  const [viewMode, setViewMode] = useState<'handheld' | 'console'>('handheld');
+  const [viewMode, setViewMode] = useState<'handheld' | 'console' | 'annual_campaign'>('handheld');
 
   // 音频提示开关
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
@@ -1086,7 +1087,7 @@ export const MobileInspectionView: React.FC<MobileInspectionViewProps> = ({
             </button>
             <button
               onClick={() => setViewMode('console')}
-              className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                 viewMode === 'console'
                   ? 'bg-white text-indigo-700 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1095,13 +1096,28 @@ export const MobileInspectionView: React.FC<MobileInspectionViewProps> = ({
               <Monitor className="w-3.5 h-3.5" />
               <span>全景盘点台</span>
             </button>
+            <button
+              onClick={() => setViewMode('annual_campaign')}
+              className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                viewMode === 'annual_campaign'
+                  ? 'bg-white text-indigo-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" />
+              <span>年度清查批次</span>
+            </button>
           </div>
         </div>
       </div>
 
       {/* 主体视窗区域 */}
       <div className="flex-1 p-2 md:p-3.5 overflow-hidden flex min-h-0">
-        {viewMode === 'handheld' ? (
+        {viewMode === 'annual_campaign' ? (
+          <div className="w-full h-full overflow-y-auto pr-0.5 select-text">
+            <AssetStocktakeCampaignPanel currentUser={currentUser} departments={departments} equipmentList={equipmentList} />
+          </div>
+        ) : viewMode === 'handheld' ? (
           /* =========================================================================
              1. 手机手持移动终端模式 (Mobile Handheld PDA Terminal Simulation)
              ========================================================================= */

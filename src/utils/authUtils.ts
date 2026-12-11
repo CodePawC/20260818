@@ -713,10 +713,23 @@ export const PRESET_ROLE_PERSONAS: QuickRolePreset[] = [
     departmentName: '医学影像科',
     organization: '五莲县人民医院',
     stakeholderCategory: 'hospital_clinical',
-    description: '仅限本科室台账查阅 · 立项论证审批 · 本科室单机ROI效益评估',
+    description: '本科室台账与放射工作人员概况 · 发起新进放射人员入职申请',
     badge: '临床科主任',
     badgeColor: 'emerald',
     archetype: 'clinical_director'
+  },
+  {
+    id: 'ROLE_PERSONA_RAD_WORKER',
+    name: '周明远',
+    employeeNo: 'WL-FS-101',
+    role: '主管放射技师',
+    departmentName: '医学影像科',
+    organization: '五莲县人民医院',
+    stakeholderCategory: 'hospital_clinical',
+    description: '放射工作人员个人自查 · 查阅本人剂量记录、职业健康体检与培训证照',
+    badge: '放射工作人员',
+    badgeColor: 'cyan',
+    archetype: 'clinical_nurse'
   },
   {
     id: 'ROLE_PERSONA_FINANCE',

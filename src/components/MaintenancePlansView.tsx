@@ -35,6 +35,7 @@ import { LaminarAirflowHealthDashboard } from './LaminarAirflowHealthDashboard';
 import { MetrologyCertificateViewModal } from './metrology/MetrologyCertificateViewModal';
 import { MetrologyRegistrationModal } from './metrology/MetrologyRegistrationModal';
 import { MetrologyBatchDispatchModal } from './metrology/MetrologyBatchDispatchModal';
+import { PmChecklistExecutionPanel } from './metrology/PmChecklistExecutionPanel';
 
 interface MaintenancePlansViewProps {
   equipmentList: MedicalEquipment[];
@@ -62,8 +63,10 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
   const userDept = getUserDepartment(currentUser);
   const isNurse = isHeadNurse(currentUser) || isClinicalStaff(currentUser);
 
-  // 顶层子视图切换: 'metrology' (计量强检与校准台账) | 'pm_plans' (预防性维护PM排程) | 'laminar_health' (手术室层流健康) | 'agencies' (送检机构资质)
-  const [activeSubTab, setActiveSubTab] = useState<'metrology' | 'pm_plans' | 'laminar_health' | 'agencies'>('metrology');
+  // 顶层子视图切换: 'metrology' | 'pm_plans' | 'pm_checklists' | 'laminar_health' | 'agencies'
+  const [activeSubTab, setActiveSubTab] = useState<
+    'metrology' | 'pm_plans' | 'pm_checklists' | 'laminar_health' | 'agencies'
+  >('metrology');
 
   // 计量台账筛选状态
   const [deptFilter, setDeptFilter] = useState<string>(() => (isNurse && userDept ? userDept : ''));
@@ -309,7 +312,7 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
 
           <button
             onClick={() => setActiveSubTab('pm_plans')}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
               activeSubTab === 'pm_plans'
                 ? 'bg-white text-indigo-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -317,6 +320,18 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
           >
             <Calendar className="w-3.5 h-3.5 text-blue-600" />
             <span>预防性维保(PM)排程</span>
+          </button>
+
+          <button
+            onClick={() => setActiveSubTab('pm_checklists')}
+            className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'pm_checklists'
+                ? 'bg-white text-blue-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <FileCheck className="w-3.5 h-3.5 text-blue-600" />
+            <span>标准 PM 模板与派单闭环</span>
           </button>
 
           <button
@@ -346,8 +361,8 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
         </div>
       </div>
 
-      {/* KPI Alert Strip (hidden on Laminar Health sub-tab which renders its own KPI cards) */}
-      {activeSubTab !== 'laminar_health' && (
+      {/* KPI Alert Strip (hidden on Laminar Health & PM Checklists sub-tabs) */}
+      {activeSubTab !== 'laminar_health' && activeSubTab !== 'pm_checklists' && (
       <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 p-3 bg-slate-50/80 border-b border-slate-200 text-xs shrink-0">
         <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-2xs">
           <div className="text-slate-500 text-[11px] font-medium flex items-center gap-1">
@@ -414,7 +429,7 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
       )}
 
       {/* Filter and Action Bar */}
-      {activeSubTab !== 'laminar_health' && (
+      {activeSubTab !== 'laminar_health' && activeSubTab !== 'pm_checklists' && (
       <div className="p-3 border-b border-slate-200 bg-white flex flex-col md:flex-row md:items-center justify-between gap-2.5 shrink-0 text-xs">
         <div className="flex flex-wrap items-center gap-2 flex-1">
           {/* Department Filter */}
@@ -631,6 +646,10 @@ export const MaintenancePlansView: React.FC<MaintenancePlansViewProps> = ({
               )}
             </tbody>
           </table>
+        )}
+
+        {activeSubTab === 'pm_checklists' && (
+          <PmChecklistExecutionPanel currentUser={currentUser} onShowToast={showToast} />
         )}
 
         {activeSubTab === 'pm_plans' && (

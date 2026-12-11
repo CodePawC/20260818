@@ -286,6 +286,133 @@ export function registerTerminalRoutes(
     }
   });
 
+  // 17.11.35 同型号批量/单台终端入库建档（计算机 / 手持终端PDA / 工作站 / 服务器）
+  app.post(
+    '/api/terminals/batch-intake',
+    requireRbac(canAddEquipmentByPolicy, '批量新增终端建档'),
+    (req, res) => {
+      try {
+        const rawItems = req.body?.items;
+        const todayCompact = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const batchNo =
+          String(req.body?.intakeBatchNo || '').trim() ||
+          `ZD-${todayCompact}-${Date.now().toString().slice(-3)}`;
+
+        if (!Array.isArray(rawItems) || rawItems.length === 0) {
+          return res.status(400).json({ success: false, error: '请至少提交 1 台待入库终端明细' });
+        }
+        if (rawItems.length > 200) {
+          return res.status(400).json({ success: false, error: '单次批量入库最多支持 200 台终端' });
+        }
+
+        const nowStamp = Date.now();
+        const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const allowedTypes: TerminalDeviceType[] = [
+          'desktop_pc',
+          'handheld_pda',
+          'workstation',
+          'server',
+          'mobile_cart',
+          'kiosk_other'
+        ];
+        const allowedStatuses: TerminalStatus[] = [
+          '在用正常',
+          '借用中',
+          '备用库房',
+          '故障待修',
+          '停用/待报废'
+        ];
+        const operatorName = safeDecodeHeader(req.headers['x-user-name']) || '医工科';
+        const existingIds = new Set(terminalsStore.map((t) => String(t.id)));
+
+        const createdItems: TerminalAssetRecord[] = rawItems.map((b: any, idx: number) => {
+          const name = String(b?.name || '').trim() || '院内信息终端';
+          const terminalType: TerminalDeviceType = allowedTypes.includes(b?.terminalType)
+            ? b.terminalType
+            : inferTerminalDeviceType(name, b?.model);
+          const status: TerminalStatus = allowedStatuses.includes(b?.status)
+            ? b.status
+            : '在用正常';
+          const deptVal = String(b?.department || '').trim() || '信息科';
+          const locVal = String(b?.location || '').trim() || undefined;
+          const seqPad = String(idx + 1).padStart(2, '0');
+          let candidateId = `TERM-${String(nowStamp).slice(-5)}${seqPad}-${Math.floor(100 + Math.random() * 900)}`;
+          while (existingIds.has(candidateId)) {
+            candidateId = `TERM-${String(nowStamp).slice(-4)}${seqPad}-${Math.floor(1000 + Math.random() * 9000)}`;
+          }
+          existingIds.add(candidateId);
+
+          const createLog: TerminalCirculationLog = {
+            id: `TCL-${nowStamp}-${idx + 1}-${Math.floor(100 + Math.random() * 900)}`,
+            voucherNo: generateTerminalVoucherNo('JDJ'),
+            action: 'create',
+            timestamp: nowStr,
+            operatorName,
+            toDepartment: deptVal,
+            toLocation: locVal,
+            toCustodian: String(b?.custodian || '').trim() || undefined,
+            toIp: String(b?.ipAddress || '').trim() || undefined,
+            reason:
+              rawItems.length > 1
+                ? `同型号批量终端入库建档（批次 ${batchNo}，第 ${idx + 1}/${rawItems.length} 台）`
+                : `终端入库工作台建档（批次 ${batchNo}）`
+          };
+
+          const rawSn = String(b?.sn || '').trim();
+          return {
+            id: candidateId,
+            name,
+            terminalType,
+            model: String(b?.model || '').trim() || '-',
+            sn: rawSn || `TMP-ZD-${todayCompact}-${String(idx + 1).padStart(3, '0')}`,
+            department: deptVal,
+            serialFlowNo: String(b?.serialFlowNo || '').trim(),
+            enableDate: String(b?.enableDate || todayIso).trim(),
+            ipAddress: String(b?.ipAddress || '').trim() || undefined,
+            hostLevel: String(b?.hostLevel || '').trim() || undefined,
+            displayInterface: String(b?.displayInterface || '').trim() || undefined,
+            cpuSpec: String(b?.cpuSpec || '').trim() || undefined,
+            hostname: String(b?.hostname || '').trim() || undefined,
+            location: locVal,
+            manufacturer:
+              String(b?.manufacturer || '').trim() ||
+              inferTerminalManufacturer(name, b?.model) ||
+              undefined,
+            custodian: String(b?.custodian || '').trim() || undefined,
+            networkZone: String(b?.networkZone || '').trim() || undefined,
+            osVersion: String(b?.osVersion || '').trim() || undefined,
+            status,
+            notes:
+              String(b?.notes || '').trim() ||
+              (rawItems.length > 1 ? `入库批次：${batchNo}` : undefined),
+            activeLoan: null,
+            circulationLogs: [createLog],
+            caoliaoTemplateId: TERMINAL_CAOLIAO_TEMPLATE_ID,
+            caoliaoTemplateName: TERMINAL_CAOLIAO_TEMPLATE_NAME,
+            caoliaoDirectory: TERMINAL_CAOLIAO_TEMPLATE_NAME,
+            source: 'local_created',
+            createdAt: nowStr,
+            updatedAt: nowStr
+          };
+        });
+
+        terminalsStore = [...createdItems, ...terminalsStore];
+        savePersistentTerminals(terminalsStore);
+
+        res.json({
+          success: true,
+          count: createdItems.length,
+          intakeBatchNo: batchNo,
+          createdItems,
+          stats: buildTerminalStats(terminalsStore)
+        });
+      } catch (err: any) {
+        res.status(400).json({ success: false, error: err?.message || '批量终端入库建档失败' });
+      }
+    }
+  );
+
   // 17.11.4 编辑更新终端台账
   app.put('/api/terminals/:id', requireRbac(canEditEquipmentByPolicy, '编辑终端台账'), (req, res) => {
     try {

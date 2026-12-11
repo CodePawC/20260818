@@ -38,6 +38,7 @@ interface NonMedicalLedgerViewProps {
   onSelectDeviceDetail: (device: MedicalEquipment) => void;
   onOpenRepairModal: (device: MedicalEquipment) => void;
   onOpenPrintLabels?: (devices: MedicalEquipment[]) => void;
+  onOpenBatchIntake?: () => void;
   onNavigateToTab: (tab: ActiveTab) => void;
   onShowToast?: (message: string, type?: 'success' | 'warning' | 'error' | 'info') => void;
 }
@@ -59,6 +60,7 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
   onSelectDeviceDetail,
   onOpenRepairModal,
   onOpenPrintLabels,
+  onOpenBatchIntake,
   onNavigateToTab,
   onShowToast
 }) => {
@@ -385,11 +387,11 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setIsAddModalOpen(true)}
+              onClick={() => (onOpenBatchIntake ? onOpenBatchIntake() : setIsAddModalOpen(true))}
               className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--app-accent-solid)] hover:opacity-92 rounded-lg transition cursor-pointer whitespace-nowrap flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>登记非医设备</span>
+              <span>新增非医设备入库</span>
             </button>
           </div>
         </div>
@@ -589,7 +591,13 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
                   return (
                     <tr
                       key={eq.id}
-                      className={`hover:bg-[var(--app-surface-subtle)]/70 transition-colors ${
+                      onDoubleClick={(e) => {
+                        const target = e.target as HTMLElement;
+                        if (target.closest('input, button, a')) return;
+                        onSelectDeviceDetail(eq);
+                      }}
+                      title="双击行进入非医设备档案详情"
+                      className={`group cursor-pointer select-none hover:bg-[var(--app-surface-subtle)]/70 transition-colors ${
                         isChecked ? 'bg-[var(--app-surface-subtle)]/60' : ''
                       }`}
                     >
@@ -603,14 +611,12 @@ export const NonMedicalLedgerView: React.FC<NonMedicalLedgerViewProps> = ({
                         />
                       </td>
                       <td className="py-3 px-3 max-w-[280px]">
-                        <button
-                          type="button"
-                          onClick={() => onSelectDeviceDetail(eq)}
-                          className="text-left font-medium text-[var(--app-text)] hover:text-[var(--app-accent)] transition cursor-pointer line-clamp-1"
-                          title={eq.name}
+                        <div
+                          className="text-left font-medium text-[var(--app-text)] group-hover:text-[var(--app-accent)] transition line-clamp-1"
+                          title={`${eq.name}（双击行查看详情）`}
                         >
                           {eq.name}
-                        </button>
+                        </div>
                         <div className="text-[11px] text-[var(--app-text-muted)] font-mono tabular-nums mt-0.5 truncate">
                           {eq.assetNo || eq.id} · {eq.manufacturer}
                         </div>

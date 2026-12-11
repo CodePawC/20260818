@@ -29,6 +29,8 @@ import {
   type UserIdentityLike
 } from '../src/utils/rbacPolicy';
 
+import type { BusinessAuditEngine } from './businessAuditEngine';
+
 export interface FixedAssetInboundRoutesDeps {
   dataDir: string;
   requireRbac: (
@@ -38,6 +40,7 @@ export interface FixedAssetInboundRoutesDeps {
   extractRequestUser: (req: express.Request) => UserIdentityLike | null;
   getEquipment: () => MedicalEquipment[];
   setEquipment: (next: MedicalEquipment[]) => void;
+  audit?: BusinessAuditEngine;
 }
 
 interface FixedAssetInboundStorePayload {
@@ -353,7 +356,7 @@ export function registerFixedAssetInboundRoutes(
   app: express.Express,
   deps: FixedAssetInboundRoutesDeps
 ) {
-  const { dataDir, requireRbac, extractRequestUser, getEquipment, setEquipment } = deps;
+  const { dataDir, requireRbac, extractRequestUser, getEquipment, setEquipment, audit } = deps;
   const STORE_FILE = path.join(dataDir, 'fixed_asset_inbound_store.json');
   const CONTRACTS_FILE = path.join(dataDir, 'procurement_contracts_store.json');
   const INVOICES_FILE = path.join(dataDir, 'procurement_invoices_store.json');
@@ -1120,9 +1123,256 @@ export function registerFixedAssetInboundRoutes(
           setEquipment(eqList);
         }
 
+        audit?.record({
+          module: 'fixed_asset_inbound',
+          action: statusRaw === 'accounted' ? 'ERP_ACCOUNTED_CALLBACK' : 'ERP_REJECTED_CALLBACK',
+          entityType: 'FixedAssetInboundVoucher',
+          entityId: updated.voucherNo,
+          entityName: `${updated.equipmentName} (${updated.department})`,
+          operatorName,
+          operatorRole: '财务ERP回写',
+          summary:
+            statusRaw === 'accounted'
+              ? `财务固定资产正式入账：国资卡片号 ${financeAssetCardNo}，会计凭证号 ${accountingVoucherNo}`
+              : `财务ERP退回入库单：${updated.erpRejectionReason || '需补正单据'}`,
+          beforeSnapshot: {
+            inboundStatus: prev.inboundStatus,
+            financeAssetCardNo: prev.financeAssetCardNo || ''
+          },
+          afterSnapshot: {
+            inboundStatus: updated.inboundStatus,
+            financeAssetCardNo: updated.financeAssetCardNo || '',
+            accountingVoucherNo: updated.accountingVoucherNo || ''
+          }
+        });
+
         res.json({ success: true, data: updated, updatedEquipment: updatedEq });
       } catch (err: any) {
         res.status(500).json({ success: false, error: err?.message || '处理财务回写失败' });
+      }
+    }
+  );
+
+  // 8. 固定资产月度折旧计提台账与财务卡片号对账（政府会计制度年限平均法）
+  app.get(
+    '/api/fixed-asset-inbound/depreciation-ledger',
+    requireRbac(canReadFixedAssetInbound, '查询固定资产月度折旧计提与财务对账台账'),
+    (req, res) => {
+      try {
+        const rawMonth = String(req.query.month || '').trim();
+        const targetMonth = /^\d{4}-\d{2}$/.test(rawMonth)
+          ? rawMonth
+          : new Date().toISOString().slice(0, 7);
+        const [targetYear, targetMon] = targetMonth.split('-').map(Number);
+
+        const voucherByEq = new Map<string, FixedAssetInboundVoucher>();
+        for (const v of store.vouchers) {
+          if (v.equipmentId) voucherByEq.set(v.equipmentId, v);
+        }
+
+        const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+        const items: any[] = [];
+        const deptMap = new Map<
+          string,
+          {
+            department: string;
+            assetCount: number;
+            reconciledCount: number;
+            originalValue: number;
+            monthlyDepreciation: number;
+            accumulatedDepreciation: number;
+            netBookValue: number;
+          }
+        >();
+        const fundingMap = new Map<
+          string,
+          {
+            fundingSource: string;
+            assetCount: number;
+            originalValue: number;
+            monthlyDepreciation: number;
+            netBookValue: number;
+          }
+        >();
+
+        let totalOriginal = 0;
+        let totalMonthly = 0;
+        let totalAccumulated = 0;
+        let totalNetBook = 0;
+        let reconciledCount = 0;
+        let fullyDepreciatedCount = 0;
+
+        for (const eq of getEquipment()) {
+          if (eq.status === '停用/报废') continue;
+          const voucher = voucherByEq.get(eq.id);
+
+          // 判断是否属于固定资产核算范围
+          let isFixedAsset = false;
+          let gbCategoryCode = 'A023200';
+          let gbCategoryName = '医疗设备';
+          let depreciationYears = 6;
+          let fundingSource = '医院自筹';
+
+          if (voucher) {
+            isFixedAsset = Boolean(voucher.shouldCreateFixedAssetCard);
+            gbCategoryCode = voucher.gbCategoryCode || gbCategoryCode;
+            gbCategoryName = voucher.gbCategoryName || gbCategoryName;
+            depreciationYears = Math.max(1, Number(voucher.depreciationYears) || 6);
+            fundingSource = voucher.fundingSource || fundingSource;
+          } else {
+            const evalRes = evaluateFixedAssetCapitalization({
+              equipmentName: eq.name,
+              category: eq.category,
+              unitPrice: Number(eq.purchasePrice) || 0,
+              quantity: 1,
+              expectedLifespanYears: Number(eq.productValidity) || 6,
+              assetOwnership: eq.assetOwnership || '医院自有'
+            });
+            isFixedAsset = evalRes.shouldCreateFixedAssetCard;
+            gbCategoryCode = evalRes.gbCategoryCode;
+            gbCategoryName = evalRes.gbCategoryName;
+            depreciationYears = Math.max(1, Number(evalRes.defaultDepreciationYears) || 6);
+          }
+
+          if (!isFixedAsset) continue;
+
+          const originalValue = round2(Number(voucher?.totalAmount ?? eq.purchasePrice) || 0);
+          if (originalValue <= 0) continue;
+
+          const enableDate = String(voucher?.enableDate || eq.enableDate || eq.purchaseDate || `${targetMonth}-01`).slice(0, 10);
+          const enableMatch = /^(\d{4})-(\d{2})/.exec(enableDate);
+          const startYear = enableMatch ? Number(enableMatch[1]) : targetYear;
+          const startMon = enableMatch ? Number(enableMatch[2]) : targetMon;
+
+          const totalMonths = depreciationYears * 12;
+          // 政府会计制度：当月增加的固定资产当月开始计提折旧
+          const rawMonthsDiff = (targetYear - startYear) * 12 + (targetMon - startMon) + 1;
+          const elapsedMonths = Math.max(0, Math.min(totalMonths, rawMonthsDiff));
+
+          const rawMonthly = round2(originalValue / totalMonths);
+          const isActiveMonth = rawMonthsDiff >= 1 && rawMonthsDiff <= totalMonths;
+          let monthlyDepreciation = 0;
+          let accumulatedDepreciation = 0;
+
+          const isSealed = Boolean((eq as any).sealedForDepreciation);
+          if (elapsedMonths <= 0) {
+            monthlyDepreciation = 0;
+            accumulatedDepreciation = 0;
+          } else if (elapsedMonths >= totalMonths) {
+            // 最后一个折旧月调平尾差，保证累计折旧恰好等于原值
+            accumulatedDepreciation = originalValue;
+            monthlyDepreciation =
+              rawMonthsDiff === totalMonths
+                ? round2(Math.max(0, originalValue - rawMonthly * (totalMonths - 1)))
+                : 0;
+          } else {
+            monthlyDepreciation = isActiveMonth ? rawMonthly : 0;
+            accumulatedDepreciation = round2(Math.min(originalValue, rawMonthly * elapsedMonths));
+          }
+          if (isSealed) {
+            monthlyDepreciation = 0;
+          }
+
+          const netBookValue = round2(Math.max(0, originalValue - accumulatedDepreciation));
+          const isFullyDepreciated = elapsedMonths >= totalMonths;
+          if (isFullyDepreciated) fullyDepreciatedCount++;
+
+          const financeAssetCardNo = String(voucher?.financeAssetCardNo || eq.financeAssetCardNo || '').trim();
+          const financeVoucherNo = String(voucher?.accountingVoucherNo || eq.financeVoucherNo || '').trim();
+          const financeCardReconciled = Boolean(financeAssetCardNo) || voucher?.inboundStatus === 'accounted';
+          if (financeCardReconciled) reconciledCount++;
+
+          const dept = eq.department || voucher?.department || '未分配科室';
+
+          totalOriginal = round2(totalOriginal + originalValue);
+          totalMonthly = round2(totalMonthly + monthlyDepreciation);
+          totalAccumulated = round2(totalAccumulated + accumulatedDepreciation);
+          totalNetBook = round2(totalNetBook + netBookValue);
+
+          const deptAgg = deptMap.get(dept) || {
+            department: dept,
+            assetCount: 0,
+            reconciledCount: 0,
+            originalValue: 0,
+            monthlyDepreciation: 0,
+            accumulatedDepreciation: 0,
+            netBookValue: 0
+          };
+          deptAgg.assetCount++;
+          if (financeCardReconciled) deptAgg.reconciledCount++;
+          deptAgg.originalValue = round2(deptAgg.originalValue + originalValue);
+          deptAgg.monthlyDepreciation = round2(deptAgg.monthlyDepreciation + monthlyDepreciation);
+          deptAgg.accumulatedDepreciation = round2(deptAgg.accumulatedDepreciation + accumulatedDepreciation);
+          deptAgg.netBookValue = round2(deptAgg.netBookValue + netBookValue);
+          deptMap.set(dept, deptAgg);
+
+          const fundAgg = fundingMap.get(fundingSource) || {
+            fundingSource,
+            assetCount: 0,
+            originalValue: 0,
+            monthlyDepreciation: 0,
+            netBookValue: 0
+          };
+          fundAgg.assetCount++;
+          fundAgg.originalValue = round2(fundAgg.originalValue + originalValue);
+          fundAgg.monthlyDepreciation = round2(fundAgg.monthlyDepreciation + monthlyDepreciation);
+          fundAgg.netBookValue = round2(fundAgg.netBookValue + netBookValue);
+          fundingMap.set(fundingSource, fundAgg);
+
+          items.push({
+            equipmentId: eq.id,
+            assetNo: eq.assetNo || eq.id,
+            equipmentName: eq.name,
+            model: eq.model || '-',
+            department: dept,
+            gbCategoryCode,
+            gbCategoryName,
+            fundingSource,
+            enableDate,
+            originalValue,
+            depreciationYears,
+            totalMonths,
+            elapsedMonths,
+            monthlyDepreciation,
+            accumulatedDepreciation,
+            netBookValue,
+            isFullyDepreciated,
+            isSealed,
+            voucherNo: voucher?.voucherNo || '',
+            inboundStatus: voucher?.inboundStatus || 'pending_commissioning',
+            financeAssetCardNo,
+            financeVoucherNo,
+            financeCardReconciled
+          });
+        }
+
+        const assetCount = items.length;
+        const reconciledRatePct =
+          assetCount > 0 ? Math.round((reconciledCount / assetCount) * 1000) / 10 : 100;
+
+        res.json({
+          success: true,
+          data: {
+            month: targetMonth,
+            totals: {
+              assetCount,
+              reconciledCount,
+              unreconciledCount: assetCount - reconciledCount,
+              reconciledRatePct,
+              fullyDepreciatedCount,
+              originalValue: totalOriginal,
+              monthlyDepreciation: totalMonthly,
+              accumulatedDepreciation: totalAccumulated,
+              netBookValue: totalNetBook
+            },
+            byDepartment: Array.from(deptMap.values()).sort((a, b) => b.originalValue - a.originalValue),
+            byFundingSource: Array.from(fundingMap.values()).sort((a, b) => b.originalValue - a.originalValue),
+            items: items.sort((a, b) => b.originalValue - a.originalValue)
+          }
+        });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err?.message || '计算固定资产月度折旧台账失败' });
       }
     }
   );

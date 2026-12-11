@@ -2218,6 +2218,7 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
                 codeId={previewBadgeItem.codeId}
                 caoliaoUrl={previewBadgeItem.url}
                 caoliaoCodeName={previewBadgeItem.codeName}
+                caoliaoDirectory={previewBadgeItem.directory}
                 productName={previewBadgeItem.productName || previewBadgeItem.codeName}
                 model={previewBadgeItem.model}
                 sn={previewBadgeItem.sn}
@@ -2225,6 +2226,23 @@ export const CaoliaoIntegrationView: React.FC<CaoliaoIntegrationViewProps> = ({
                 department={previewBadgeItem.department || previewBadgeItem.directory}
                 category={previewBadgeItem.category || previewBadgeItem.templateName}
                 labelImageUrl={previewBadgeItem.labelImageUrl}
+                onEquipmentBound={(updated) => {
+                  setPreviewBadgeItem((prev: any) =>
+                    prev
+                      ? {
+                          ...prev,
+                          codeId: updated.codeId || '',
+                          url: updated.caoliaoUrl || '',
+                          codeName: updated.caoliaoCodeName || prev.codeName,
+                          directory: updated.caoliaoDirectory || '医疗设备'
+                        }
+                      : prev
+                  );
+                  fetchLinkedEquipment(ledgerKeyword, ledgerPage);
+                  if (activeSubSection === 'all_codes') {
+                    fetchAllCaoliaoCodes(allCodesKeyword, allCodesTemplate, allCodesPage);
+                  }
+                }}
                 onSaveLabelImage={
                   previewBadgeItem.linkedEquipmentId
                     ? async (dataUrl, decodedQrText) => {

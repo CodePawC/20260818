@@ -15,7 +15,7 @@ import type {
 import type { SparePartItem, StockTransactionRecord } from '../src/types/sparePartsTypes';
 import type { EquipmentScrapOrder } from '../src/types/scrapTypes';
 import type { MonthlyFrameworkBatch } from '../src/types/vendorCollaborationTypes';
-import { DEFAULT_PARTNERS } from '../src/utils/partnerData';
+import { DEFAULT_PARTNERS, DEFAULT_PORTAL_AUTHORIZED_PARTNER_IDS } from '../src/utils/partnerData';
 import {
   DEFAULT_CAMPUSES,
   DEFAULT_BUILDINGS,
@@ -32,6 +32,7 @@ import {
   enrichBatchFinancials,
   recalculateBatchTotals
 } from '../src/utils/monthlyFrameworkData';
+import { cloneDefaultB32PersistentConfig } from '../src/utils/defaultBadgePrintConfig';
 import {
   canManageMasterDataByPolicy,
   canManageSparePartsByPolicy,
@@ -129,12 +130,55 @@ export function registerCorePersistenceRoutes(
   const BADGE_PRINT_CONFIG_FILE = path.join(dataDir, 'badge_print_config_store.json');
 
   // 1. 往来合作单位/供应商档案 (Partners)
+  const DEFAULT_AUTH_SET = new Set<string>(DEFAULT_PORTAL_AUTHORIZED_PARTNER_IDS);
   let partnersStore: PartnerOrganization[] = (() => {
     const loaded = readJsonSafe<PartnerOrganization[] | null>(PARTNERS_FILE, null);
-    if (Array.isArray(loaded) && loaded.length > 0) return loaded;
+    if (Array.isArray(loaded) && loaded.length > 0) {
+      let next = loaded;
+      let changed = false;
+      const radSeed = DEFAULT_PARTNERS.find((p) => p.id === 'CAL-RAD-001');
+      if (radSeed && !next.some((p) => p.id === 'CAL-RAD-001')) {
+        next = [radSeed, ...next];
+        changed = true;
+      }
+      // 首次升级迁移：如果现有存档中尚无任何显式 portalAuthorized 标记，则为 3 家预置核心合作单位补齐授权标记，其余默认未授权
+      const hasAnyAuthFlag = next.some((p) => typeof p.portalAuthorized === 'boolean');
+      if (!hasAnyAuthFlag) {
+        next = next.map((p) => {
+          if (DEFAULT_AUTH_SET.has(p.id)) {
+            return {
+              ...p,
+              portalAuthorized: true,
+              portalAuthorizedAt: p.portalAuthorizedAt || '2026-01-01 09:00',
+              portalAuthorizedBy: p.portalAuthorizedBy || '系统预置授权',
+              portalAuthNote: p.portalAuthNote || '预置合作服务商，已授权登录外协服务商平台。'
+            };
+          }
+          return { ...p, portalAuthorized: false };
+        });
+        changed = true;
+      }
+      if (changed) {
+        atomicWriteJson(PARTNERS_FILE, next);
+      }
+      return next;
+    }
     atomicWriteJson(PARTNERS_FILE, DEFAULT_PARTNERS);
     return DEFAULT_PARTNERS;
   })();
+
+  const preserveServerPortalAuth = (
+    incoming: PartnerOrganization,
+    existing?: PartnerOrganization
+  ): PartnerOrganization => ({
+    ...incoming,
+    portalAuthorized: existing ? Boolean(existing.portalAuthorized) : false,
+    portalAuthorizedAt: existing?.portalAuthorizedAt,
+    portalAuthorizedBy: existing?.portalAuthorizedBy,
+    portalRevokedAt: existing?.portalRevokedAt,
+    portalRevokedBy: existing?.portalRevokedBy,
+    portalAuthNote: existing?.portalAuthNote
+  });
 
   // 2. 值班排班、定期维保规则与交接班日志 (Duty Roster)
   let dutyRosterStore: DutyRosterPayload = (() => {
@@ -238,7 +282,8 @@ export function registerCorePersistenceRoutes(
     if (
       loaded &&
       Array.isArray(loaded.savedTemplates) &&
-      Array.isArray(loaded.customPaperPresets)
+      Array.isArray(loaded.customPaperPresets) &&
+      (loaded.savedTemplates.length > 0 || loaded.customPaperPresets.length > 0)
     ) {
       return {
         savedTemplates: loaded.savedTemplates,
@@ -249,16 +294,13 @@ export function registerCorePersistenceRoutes(
         updatedAt: loaded.updatedAt
       };
     }
-    return {
-      savedTemplates: [],
-      customPaperPresets: [],
-      activeTemplateBySize: {},
-      updatedAt: new Date().toISOString()
-    };
+    const seeded = cloneDefaultB32PersistentConfig() as unknown as BadgePrintConfigPayload;
+    atomicWriteJson(BADGE_PRINT_CONFIG_FILE, seeded);
+    return seeded;
   })();
 
   // ==================== /api/partners ====================
-  app.get('/api/partners', (_req, res) => {
+  app.get('/api/partners', requireRbac(u => Boolean(u), '读取往来合作单位档案'), (_req, res) => {
     res.json({ success: true, data: partnersStore });
   });
 
@@ -270,7 +312,8 @@ export function registerCorePersistenceRoutes(
       if (!cleaned) {
         return res.status(400).json({ success: false, error: '合作单位数据格式无效' });
       }
-      partnersStore = cleaned;
+      const existingMap = new Map(partnersStore.map((p) => [p.id, p]));
+      partnersStore = cleaned.map((item) => preserveServerPortalAuth(item, existingMap.get(item.id)));
       atomicWriteJson(PARTNERS_FILE, partnersStore);
       res.json({ success: true, count: partnersStore.length, data: partnersStore });
     }
@@ -285,8 +328,12 @@ export function registerCorePersistenceRoutes(
       }
       const partner = req.body as unknown as PartnerOrganization;
       const partnerId = partner.id && String(partner.id).trim() ? String(partner.id).trim() : `PARTNER-${Date.now()}`;
-      const normalized: PartnerOrganization = { ...partner, id: partnerId };
       const idx = partnersStore.findIndex(p => p.id === partnerId);
+      const existing = idx >= 0 ? partnersStore[idx] : undefined;
+      const normalized: PartnerOrganization = preserveServerPortalAuth(
+        { ...partner, id: partnerId, name: partner.name.trim() },
+        existing
+      );
       if (idx >= 0) {
         partnersStore[idx] = normalized;
       } else {
@@ -313,7 +360,7 @@ export function registerCorePersistenceRoutes(
   );
 
   // ==================== /api/duty-roster ====================
-  app.get('/api/duty-roster', (_req, res) => {
+  app.get('/api/duty-roster', requireRbac(u => Boolean(u), '读取医工值班排班记录'), (_req, res) => {
     res.json({
       success: true,
       data: dutyRosterStore,
@@ -359,7 +406,7 @@ export function registerCorePersistenceRoutes(
   );
 
   // ==================== /api/spare-parts ====================
-  app.get('/api/spare-parts', (_req, res) => {
+  app.get('/api/spare-parts', requireRbac(u => Boolean(u), '读取备品备件库存目录'), (_req, res) => {
     res.json({ success: true, data: sparePartsStore });
   });
 
@@ -392,7 +439,7 @@ export function registerCorePersistenceRoutes(
   );
 
   // ==================== /api/master-data ====================
-  app.get('/api/master-data', (_req, res) => {
+  app.get('/api/master-data', requireRbac(u => Boolean(u), '读取院区与科室空间主数据'), (_req, res) => {
     res.json({ success: true, data: masterDataStore });
   });
 
@@ -440,7 +487,7 @@ export function registerCorePersistenceRoutes(
   const canOperateScrapOrder = (user: UserIdentityLike | null): boolean =>
     canDeleteOrScrapEquipmentByPolicy(user) || canApproveFinanceOrAuditByPolicy(user);
 
-  app.get('/api/scrap-orders', (_req, res) => {
+  app.get('/api/scrap-orders', requireRbac(u => Boolean(u), '读取设备报废处置工单'), (_req, res) => {
     res.json({ success: true, data: scrapOrdersStore });
   });
 
@@ -462,7 +509,7 @@ export function registerCorePersistenceRoutes(
   const canOperateMobileInspection = (user: UserIdentityLike | null): boolean =>
     canAccessTabByPolicy(user, 'mobile_inspection');
 
-  app.get('/api/inspections', (_req, res) => {
+  app.get('/api/inspections', requireRbac(u => Boolean(u), '读取移动扫码巡检记录'), (_req, res) => {
     res.json({ success: true, count: mobileInspectionsStore.length, data: mobileInspectionsStore });
   });
 
@@ -488,7 +535,7 @@ export function registerCorePersistenceRoutes(
       canAccessTabByPolicy(user, 'repairs') ||
       canApproveFinanceOrAuditByPolicy(user));
 
-  app.get('/api/monthly-framework-batches', (_req, res) => {
+  app.get('/api/monthly-framework-batches', requireRbac(u => Boolean(u), '读取月度框架维保结算批次'), (_req, res) => {
     res.json({
       success: true,
       count: monthlyFrameworkBatchesStore.length,
@@ -601,7 +648,124 @@ export function registerCorePersistenceRoutes(
   );
 
   return {
+    getPartners: () => partnersStore,
+    updatePartnerPortalAccess: (params: {
+      partnerId: string;
+      portalAuthorized: boolean;
+      operatorName: string;
+      note?: string;
+    }): PartnerOrganization | null => {
+      const idx = partnersStore.findIndex((p) => p.id === params.partnerId);
+      if (idx < 0) return null;
+      const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+      const existing = partnersStore[idx];
+      const next: PartnerOrganization = params.portalAuthorized
+        ? {
+            ...existing,
+            portalAuthorized: true,
+            portalAuthorizedAt: nowStr,
+            portalAuthorizedBy: params.operatorName,
+            portalAuthNote: params.note !== undefined ? params.note.trim() : existing.portalAuthNote
+          }
+        : {
+            ...existing,
+            portalAuthorized: false,
+            portalRevokedAt: nowStr,
+            portalRevokedBy: params.operatorName,
+            portalAuthNote: params.note !== undefined ? params.note.trim() : existing.portalAuthNote
+          };
+      partnersStore[idx] = next;
+      atomicWriteJson(PARTNERS_FILE, partnersStore);
+      return next;
+    },
     getScrapOrders: () => scrapOrdersStore,
+    getSpareParts: () => sparePartsStore,
+    issueSparePartForWorkOrder: (params: {
+      partId: string;
+      quantity: number;
+      workOrderId: string;
+      equipmentId?: string;
+      equipmentName?: string;
+      equipmentSn?: string;
+      department?: string;
+      operatorId: string;
+      operatorName: string;
+      remarks?: string;
+    }):
+      | {
+          ok: true;
+          part: SparePartItem;
+          transaction: StockTransactionRecord;
+          lowStockAlert: boolean;
+        }
+      | { ok: false; error: string; statusCode?: number } => {
+      const qty = Math.floor(Number(params.quantity) || 0);
+      if (!params.partId || qty <= 0) {
+        return { ok: false, error: '请选择有效备件且领用数量必须为正整数', statusCode: 400 };
+      }
+      const partIdx = sparePartsStore.parts.findIndex(p => p.id === params.partId);
+      if (partIdx < 0) {
+        return { ok: false, error: '未在备品备件库中找到该备件', statusCode: 404 };
+      }
+      const target = sparePartsStore.parts[partIdx];
+      const currentStock = Number(target.currentStock) || 0;
+      if (currentStock < qty) {
+        return {
+          ok: false,
+          error: `备件【${target.name}】当前库存仅剩 ${currentStock} ${target.unit}，不足本次领用 ${qty} ${target.unit}`,
+          statusCode: 400
+        };
+      }
+      const stockAfter = currentStock - qty;
+      const unitCost = Math.round((Number(target.unitCost) || 0) * 100) / 100;
+      const totalAmount = Math.round(unitCost * qty * 100) / 100;
+      const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 16);
+
+      const updatedPart: SparePartItem = {
+        ...target,
+        currentStock: stockAfter,
+        totalOutCount: (Number(target.totalOutCount) || 0) + qty
+      };
+      const tx: StockTransactionRecord = {
+        id: `REQ-${Date.now().toString().slice(-8)}`,
+        partId: target.id,
+        partNo: target.partNo,
+        partName: target.name,
+        spec: target.spec,
+        type: 'wo_requisition',
+        typeLabel: '维修工单领料出库',
+        quantity: qty,
+        unitCost,
+        totalAmount,
+        stockBefore: currentStock,
+        stockAfter,
+        workOrderId: params.workOrderId,
+        equipmentId: params.equipmentId,
+        equipmentName: params.equipmentName,
+        equipmentSn: params.equipmentSn,
+        department: params.department,
+        operatorId: params.operatorId,
+        operatorName: params.operatorName,
+        timestamp: nowStr,
+        remarks: params.remarks?.trim() || `工单 ${params.workOrderId} 维修领用出库`
+      };
+
+      const nextParts = [...sparePartsStore.parts];
+      nextParts[partIdx] = updatedPart;
+      sparePartsStore = {
+        parts: nextParts,
+        transactions: [tx, ...sparePartsStore.transactions],
+        updatedAt: new Date().toISOString()
+      };
+      atomicWriteJson(SPARE_PARTS_FILE, sparePartsStore);
+
+      return {
+        ok: true,
+        part: updatedPart,
+        transaction: tx,
+        lowStockAlert: stockAfter <= (Number(updatedPart.minSafeStock) || 0)
+      };
+    },
     upsertScrapOrder: (order: EquipmentScrapOrder) => {
       const idx = scrapOrdersStore.findIndex(o => o.id === order.id || (order.linkedApprovalId && o.linkedApprovalId === order.linkedApprovalId));
       if (idx >= 0) {

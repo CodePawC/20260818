@@ -39,6 +39,7 @@ export interface CaoliaoRdsRouterDeps {
     port: number;
     database: string;
   };
+  hasCaoliaoDbConfig?: () => boolean;
   getCaoliaoDbPool: (custom?: any) => any;
   getRdsPool: () => mysql.Pool;
   getEquipment: () => MedicalEquipment[];
@@ -72,6 +73,7 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
   const {
     isDemoMode,
     defaultCaoliaoDbConfig,
+    hasCaoliaoDbConfig,
     getCaoliaoDbPool,
     getRdsPool,
     getEquipment,
@@ -283,11 +285,28 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
       }
 
       const equipmentList = getEquipment();
-      // 允许传入 code_id 或 院内设备ID
+      // 允许传入 code_id 或 院内设备ID；若对应设备未绑定草料活码则直接返回空履历，绝不用本地 EQ-ID 误查 RDS
       let codeId = codeIdParam;
       const matchedEquip = equipmentList.find(e => e.codeId === codeIdParam || e.id === codeIdParam);
-      if (matchedEquip && matchedEquip.codeId) {
-        codeId = matchedEquip.codeId;
+      if (matchedEquip) {
+        if (!matchedEquip.codeId || !String(matchedEquip.codeId).trim()) {
+          return res.json({
+            success: true,
+            codeId: '',
+            repairs: [],
+            stateLogs: [],
+            codeInfo: null
+          });
+        }
+        codeId = String(matchedEquip.codeId).trim();
+      } else if (/^EQ-/i.test(codeIdParam)) {
+        return res.json({
+          success: true,
+          codeId: '',
+          repairs: [],
+          stateLogs: [],
+          codeInfo: null
+        });
       }
 
       const pool = getCaoliaoDbPool();
@@ -659,21 +678,55 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
     }
   });
 
-  // 17.6 将官方草料 RDS 数据库中的真实活码 code_id 与全院设备技术台账进行精准关联绑定（含注册证号/照片/说明书）
+  // 17.6 将官方草料 RDS 数据库「医疗设备」根目录下的全部真实活码 code_id 与全院设备技术台账进行精准关联绑定（含医疗设备与射线装置模板、注册证号/照片/说明书）
   app.post('/api/caoliao/sync-equipment-codes', requireRbac(canOperateCaoliaoOps, '全院设备台账与草料活码双向对账'), async (_req, res) => {
     try {
       const pool = getCaoliaoDbPool();
       const [rdsRows]: any = await pool.query(
-        'SELECT t.code_id, t.商品名称_2647281 as name, t.规格型号_2647282 as model, t.出厂编号_2647283 as sn, t.科室名称_2647288 as dept, t.科内编号_2907705 as kn, t.10425_3013307 as zc, t.类别_2665649 as cat, t.生产企业名称_2647292 as mfr, t.注册证编号_2647293 as regNo, t.图片_2651798 as img, t.外观展示_2729422 as appImg, t.使用手册_2907249 as manualUrl, t.视频示教_2907250 as videoUrl, b.url, b.码名称 as codeName, b.目录 as dirName, b.模板名称 as tplName, b.状态 as qrStatus FROM template_codeinfo_131886095 t LEFT JOIN base_codeinfo b ON t.code_id = b.code_id'
+        `SELECT b.code_id,
+                COALESCE(NULLIF(t.商品名称_2647281, ''), NULLIF(r.设备名称_2643376, ''), b.码名称) as name,
+                COALESCE(NULLIF(t.规格型号_2647282, ''), NULLIF(r.设备型号_2643378, '')) as model,
+                COALESCE(NULLIF(t.出厂编号_2647283, ''), NULLIF(r.设备编号_2643379, '')) as sn,
+                COALESCE(NULLIF(t.科室名称_2647288, ''), NULLIF(r.所在场所_2643382, '')) as dept,
+                t.科内编号_2907705 as kn,
+                t.10425_3013307 as zc,
+                COALESCE(NULLIF(t.类别_2665649, ''), NULLIF(r.类别_2643608, ''), b.模板名称) as cat,
+                COALESCE(NULLIF(t.生产企业名称_2647292, ''), NULLIF(r.生产厂家_2643377, '')) as mfr,
+                t.注册证编号_2647293 as regNo,
+                t.图片_2651798 as img,
+                t.外观展示_2729422 as appImg,
+                t.使用手册_2907249 as manualUrl,
+                t.视频示教_2907250 as videoUrl,
+                b.url,
+                b.码名称 as codeName,
+                b.目录 as dirName,
+                b.模板名称 as tplName,
+                b.状态 as qrStatus,
+                b.category_id as categoryId
+         FROM base_codeinfo b
+         LEFT JOIN template_codeinfo_131886095 t ON b.code_id = t.code_id
+         LEFT JOIN template_codeinfo_131833878 r ON b.code_id = r.code_id
+         WHERE b.目录 = '医疗设备' OR t.code_id IS NOT NULL`
       );
 
       const byCodeId = new Map<string, any>();
       const byZc = new Map<string, any>();
       const bySn = new Map<string, any>();
+      const byModelCount = new Map<string, any[]>();
       rdsRows.forEach((r: any) => {
         if (r.code_id) byCodeId.set(String(r.code_id).trim(), r);
         if (r.zc) byZc.set(String(r.zc).trim(), r);
-        if (r.sn) bySn.set(String(r.sn).trim().toLowerCase(), r);
+        const cleanSn = String(r.sn || '').trim().toLowerCase();
+        if (cleanSn && cleanSn !== '-' && cleanSn !== '无' && cleanSn.length >= 4) {
+          bySn.set(cleanSn, r);
+        }
+        const nameKey = String(r.name || '').trim().toLowerCase();
+        const modelKey = String(r.model || '').trim().toLowerCase();
+        if (nameKey && modelKey && modelKey !== '-') {
+          const composite = `${nameKey}||${modelKey}`;
+          if (!byModelCount.has(composite)) byModelCount.set(composite, []);
+          byModelCount.get(composite)!.push(r);
+        }
       });
 
       // Also query all real repairs from table_d233
@@ -687,10 +740,32 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
 
       let matchedCount = 0;
       let repairSyncedCount = 0;
-      const updatedList = getEquipment().map(equip => {
-        const match = (equip.codeId && byCodeId.get(String(equip.codeId).trim())) ||
-                      (equip.id && byZc.get(String(equip.id).trim())) ||
-                      (equip.sn && bySn.get(String(equip.sn).trim().toLowerCase()));
+      const usedCodeIds = new Set<string>();
+      const currentList = getEquipment();
+      currentList.forEach(eq => {
+        if (eq.codeId && /^\d{5,20}$/.test(String(eq.codeId).trim())) {
+          usedCodeIds.add(String(eq.codeId).trim());
+        }
+      });
+
+      const updatedList = currentList.map(equip => {
+        let match =
+          (equip.codeId && byCodeId.get(String(equip.codeId).trim())) ||
+          (equip.id && byZc.get(String(equip.id).trim())) ||
+          (equip.assetNo && byZc.get(String(equip.assetNo).trim())) ||
+          (equip.sn && bySn.get(String(equip.sn).trim().toLowerCase()));
+
+        // 若仍未命中且草料「医疗设备」根目录中存在唯一同名称+同型号且未被占用的活码，则安全自动关联
+        if (!match && equip.name && equip.model && equip.model !== '-') {
+          const composite = `${String(equip.name).trim().toLowerCase()}||${String(equip.model).trim().toLowerCase()}`;
+          const candidates = (byModelCount.get(composite) || []).filter(
+            (r: any) => !usedCodeIds.has(String(r.code_id).trim())
+          );
+          if (candidates.length === 1) {
+            match = candidates[0];
+            usedCodeIds.add(String(match.code_id).trim());
+          }
+        }
 
         let updated = equip;
         if (match) {
@@ -708,7 +783,7 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
             caoliaoCodeName: match.codeName || match.name || equip.caoliaoCodeName,
             caoliaoProductName: String(match.name || '').trim() || equip.caoliaoProductName,
             caoliaoCategory: String(match.cat || '').trim() || equip.caoliaoCategory,
-            caoliaoDirectory: String(match.dirName || '').trim() || equip.caoliaoDirectory,
+            caoliaoDirectory: String(match.dirName || '医疗设备').trim() || '医疗设备',
             caoliaoTemplateName: String(match.tplName || '').trim() || equip.caoliaoTemplateName,
             caoliaoStatus: String(match.qrStatus || '').trim() || equip.caoliaoStatus,
             registrationNo: regNoStr || equip.registrationNo,
@@ -787,7 +862,8 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
         matchedCount,
         repairSyncedCount,
         matchRate: `${((matchedCount / Math.max(1, updatedList.length)) * 100).toFixed(1)}%`,
-        message: `成功与设备技术台账完成关联！已将官方草料 RDS 数据库中的 ${matchedCount} 台设备 code_id 与台账双向绑定，并同步导入 ${repairSyncedCount} 条真实报修履历。`
+        directory: '医疗设备',
+        message: `已完成「医疗设备」根目录活码对账（共扫描 ${rdsRows.length} 个活码）：成功绑定 ${matchedCount} 台在册设备，同步导入 ${repairSyncedCount} 条真实报修履历。`
       });
     } catch (err: any) {
       console.error('[Caoliao Sync Codes Error]', err);
@@ -864,8 +940,10 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
     try {
       const keyword = String(req.query.keyword || '').trim().toLowerCase();
       const templateFilter = String(req.query.template || '').trim();
+      const directoryFilter = String(req.query.directory || '').trim();
+      const unlinkedOnly = req.query.unlinkedOnly === '1' || req.query.unlinkedOnly === 'true';
       const page = Math.max(1, parseInt(req.query.page as string) || 1);
-      const pageSize = Math.min(50, Math.max(5, parseInt(req.query.pageSize as string) || 15));
+      const pageSize = Math.min(80, Math.max(5, parseInt(req.query.pageSize as string) || 15));
 
       const equipmentList = getEquipment();
       const equipByCodeId = new Map<string, any>();
@@ -880,7 +958,7 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
             codeId: e.codeId || `COD-${e.id}`,
             codeName: e.caoliaoCodeName || `${e.department}-${e.name}`,
             templateName: e.caoliaoTemplateName || '医疗设备',
-            directory: e.caoliaoDirectory || e.department,
+            directory: e.caoliaoDirectory || '医疗设备',
             url: e.caoliaoUrl || '',
             status: e.caoliaoStatus || '正常',
             productName: e.caoliaoProductName || e.name,
@@ -893,10 +971,18 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
             manuals: e.caoliaoManualUrls || [],
             videos: e.caoliaoVideoUrls || [],
             linkedEquipmentId: e.id,
+            linkedEquipmentName: e.name,
+            isLinked: true,
             labelImageUrl: e.caoliaoLabelImageUrl || ''
           }));
+        if (directoryFilter && directoryFilter !== 'all') {
+          localRows = localRows.filter(r => r.directory === directoryFilter);
+        }
         if (templateFilter && templateFilter !== 'all') {
           localRows = localRows.filter(r => r.templateName === templateFilter);
+        }
+        if (unlinkedOnly) {
+          localRows = localRows.filter(r => !r.linkedEquipmentId);
         }
         if (keyword) {
           localRows = localRows.filter(r =>
@@ -919,36 +1005,47 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
       const pool = getCaoliaoDbPool();
       const whereClauses: string[] = [];
       const params: any[] = [];
+      if (directoryFilter && directoryFilter !== 'all') {
+        whereClauses.push('b.目录 = ?');
+        params.push(directoryFilter);
+      }
       if (templateFilter && templateFilter !== 'all') {
         whereClauses.push('b.模板名称 = ?');
         params.push(templateFilter);
       }
       if (keyword) {
         const kw = `%${keyword}%`;
-        whereClauses.push('(CAST(b.code_id AS CHAR) LIKE ? OR b.码名称 LIKE ? OR b.目录 LIKE ? OR b.url LIKE ? OR t.商品名称_2647281 LIKE ? OR t.规格型号_2647282 LIKE ? OR t.出厂编号_2647283 LIKE ? OR t.注册证编号_2647293 LIKE ? OR t.科室名称_2647288 LIKE ?)');
-        params.push(kw, kw, kw, kw, kw, kw, kw, kw, kw);
+        whereClauses.push('(CAST(b.code_id AS CHAR) LIKE ? OR b.码名称 LIKE ? OR b.目录 LIKE ? OR b.url LIKE ? OR t.商品名称_2647281 LIKE ? OR t.规格型号_2647282 LIKE ? OR t.出厂编号_2647283 LIKE ? OR t.注册证编号_2647293 LIKE ? OR t.科室名称_2647288 LIKE ? OR r.设备名称_2643376 LIKE ? OR r.设备型号_2643378 LIKE ? OR r.设备编号_2643379 LIKE ?)');
+        params.push(kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw);
       }
       const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
       const offset = (page - 1) * pageSize;
 
-      const [[rows], [countRows], [tplStats]]: any = await Promise.all([
-        pool.query(
-          `SELECT b.code_id, b.码名称 as codeName, b.模板名称 as templateName, b.目录 as directory, b.url, b.状态 as qrStatus,
-                  t.商品名称_2647281 as productName, t.规格型号_2647282 as model, t.出厂编号_2647283 as sn,
-                  t.科室名称_2647288 as dept, t.类别_2665649 as category, t.注册证编号_2647293 as regNo,
-                  t.生产企业名称_2647292 as manufacturer, t.10425_3013307 as zc, t.科内编号_2907705 as internalNo,
+      const baseSelectSql = `SELECT b.code_id, b.码名称 as codeName, b.模板名称 as templateName, b.目录 as directory, b.url, b.状态 as qrStatus,
+                  COALESCE(NULLIF(t.商品名称_2647281, ''), NULLIF(r.设备名称_2643376, '')) as productName,
+                  COALESCE(NULLIF(t.规格型号_2647282, ''), NULLIF(r.设备型号_2643378, '')) as model,
+                  COALESCE(NULLIF(t.出厂编号_2647283, ''), NULLIF(r.设备编号_2643379, '')) as sn,
+                  COALESCE(NULLIF(t.科室名称_2647288, ''), NULLIF(r.所在场所_2643382, '')) as dept,
+                  COALESCE(NULLIF(t.类别_2665649, ''), NULLIF(r.类别_2643608, '')) as category,
+                  t.注册证编号_2647293 as regNo,
+                  COALESCE(NULLIF(t.生产企业名称_2647292, ''), NULLIF(r.生产厂家_2643377, '')) as manufacturer,
+                  t.10425_3013307 as zc, t.科内编号_2907705 as internalNo,
                   t.图片_2651798 as img, t.外观展示_2729422 as appImg, t.使用手册_2907249 as manualUrl, t.视频示教_2907250 as videoUrl
            FROM base_codeinfo b
            LEFT JOIN template_codeinfo_131886095 t ON b.code_id = t.code_id
+           LEFT JOIN template_codeinfo_131833878 r ON b.code_id = r.code_id
            ${whereSql}
-           ORDER BY b.code_id DESC
-           LIMIT ? OFFSET ?`,
-          [...params, pageSize, offset]
-        ),
+           ORDER BY b.code_id DESC`;
+
+      const [[rows], [countRows], [tplStats]]: any = await Promise.all([
+        unlinkedOnly
+          ? pool.query(`${baseSelectSql} LIMIT 2000`, params)
+          : pool.query(`${baseSelectSql} LIMIT ? OFFSET ?`, [...params, pageSize, offset]),
         pool.query(
           `SELECT COUNT(*) as total
            FROM base_codeinfo b
            LEFT JOIN template_codeinfo_131886095 t ON b.code_id = t.code_id
+           LEFT JOIN template_codeinfo_131833878 r ON b.code_id = r.code_id
            ${whereSql}`,
           params
         ),
@@ -957,8 +1054,7 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
         )
       ]);
 
-      const total = Number(countRows[0]?.total || 0);
-      const formatted = (rows || []).map((r: any) => {
+      const formattedAll = (rows || []).map((r: any) => {
         const cId = String(r.code_id);
         const linked = equipByCodeId.get(cId) || (r.zc ? equipmentList.find(e => e.id === String(r.zc).trim()) : undefined);
         const photos = parseCaoliaoMediaUrls(r.img, r.appImg);
@@ -983,9 +1079,15 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
           manuals: manuals.length > 0 ? manuals : (linked?.caoliaoManualUrls || []),
           videos: videos.length > 0 ? videos : (linked?.caoliaoVideoUrls || []),
           linkedEquipmentId: linked?.id || null,
+          linkedEquipmentName: linked?.name || '',
+          isLinked: Boolean(linked),
           labelImageUrl: linked?.caoliaoLabelImageUrl || ''
         };
       });
+
+      const filteredRows = unlinkedOnly ? formattedAll.filter((it: any) => !it.linkedEquipmentId) : formattedAll;
+      const total = unlinkedOnly ? filteredRows.length : Number(countRows[0]?.total || 0);
+      const formatted = unlinkedOnly ? filteredRows.slice(offset, offset + pageSize) : filteredRows;
 
       res.json({
         success: true,
@@ -1032,6 +1134,132 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // 17.7.3 单台设备主动绑定/解绑草料活码（支持从「医疗设备」根目录检索绑定，或直接粘贴 code_id / 活码直链绑定并自动回填云端属性）
+  app.post('/api/caoliao/equipment/:id/bind-code', requireRbac(canOperateCaoliaoOps, '手动绑定或解绑设备草料活码'), async (req, res) => {
+    try {
+      const equipId = String(req.params.id || '').trim();
+      const {
+        action = 'bind',
+        codeId: rawCodeId,
+        caoliaoUrl: rawUrl,
+        caoliaoCodeName,
+        caoliaoTemplateName,
+        caoliaoDirectory,
+        forceReassign = false
+      } = req.body || {};
+
+      const equipmentList = [...getEquipment()];
+      const idx = equipmentList.findIndex(e => e.id === equipId);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: `未找到设备台账 [${equipId}]` });
+      }
+      const current = equipmentList[idx];
+
+      if (action === 'unbind') {
+        const updated: MedicalEquipment = {
+          ...current,
+          codeId: undefined,
+          caoliaoUrl: undefined,
+          caoliaoCodeName: undefined,
+          caoliaoStatus: undefined
+        };
+        equipmentList[idx] = updated;
+        setEquipment(equipmentList);
+        return res.json({
+          success: true,
+          data: updated,
+          message: `已解除设备【${current.name}】与原草料活码的绑定关系`
+        });
+      }
+
+      let codeIdStr = String(rawCodeId || '').trim();
+      let urlStr = String(rawUrl || '').trim();
+
+      if (!codeIdStr && !urlStr) {
+        return res.status(400).json({ success: false, error: '请填写草料活码编号 (code_id) 或草料活码链接，或在列表中选择要绑定的活码' });
+      }
+
+      // 若在草料 RDS 可连通模式下，自动反查该 code_id 或 url 对应的真实云端元数据
+      let rdsMatch: any = null;
+      if (!isDemoMode && defaultCaoliaoDbConfig.host) {
+        try {
+          const pool = getCaoliaoDbPool();
+          const wherePart = codeIdStr && /^\d{5,20}$/.test(codeIdStr)
+            ? 'b.code_id = ?'
+            : 'b.url = ? OR b.url LIKE ?';
+          const qParams = codeIdStr && /^\d{5,20}$/.test(codeIdStr)
+            ? [codeIdStr]
+            : [urlStr, `%${urlStr.replace(/^https?:\/\//i, '')}%`];
+          const [rows]: any = await pool.query(
+            `SELECT b.code_id, b.码名称 as codeName, b.目录 as dirName, b.模板名称 as tplName, b.url, b.状态 as qrStatus,
+                    COALESCE(NULLIF(t.商品名称_2647281, ''), NULLIF(r.设备名称_2643376, '')) as productName,
+                    COALESCE(NULLIF(t.类别_2665649, ''), NULLIF(r.类别_2643608, '')) as cat,
+                    t.注册证编号_2647293 as regNo,
+                    t.图片_2651798 as img, t.外观展示_2729422 as appImg, t.使用手册_2907249 as manualUrl, t.视频示教_2907250 as videoUrl
+             FROM base_codeinfo b
+             LEFT JOIN template_codeinfo_131886095 t ON b.code_id = t.code_id
+             LEFT JOIN template_codeinfo_131833878 r ON b.code_id = r.code_id
+             WHERE ${wherePart}
+             LIMIT 1`,
+            qParams
+          );
+          if (Array.isArray(rows) && rows.length > 0) {
+            rdsMatch = rows[0];
+          }
+        } catch {
+          // RDS 查询失败不阻塞手动链接绑定
+        }
+      }
+
+      const finalCodeId = rdsMatch?.code_id ? String(rdsMatch.code_id).trim() : (codeIdStr || current.codeId);
+      const finalUrl = rdsMatch?.url ? String(rdsMatch.url).trim() : (urlStr || (finalCodeId && /^\d{5,20}$/.test(finalCodeId) ? `https://cli.im/code/${finalCodeId}` : current.caoliaoUrl));
+
+      // 防止同一个数字 code_id 被重复绑定到两台不同设备
+      if (finalCodeId && /^\d{5,20}$/.test(finalCodeId) && !forceReassign) {
+        const conflict = equipmentList.find(e => e.id !== equipId && String(e.codeId || '').trim() === finalCodeId);
+        if (conflict) {
+          return res.status(409).json({
+            success: false,
+            code: 'CODE_ID_CONFLICT',
+            conflictEquipment: { id: conflict.id, name: conflict.name, department: conflict.department },
+            error: `草料活码 #${finalCodeId} 当前已绑定至【${conflict.department} - ${conflict.name} (${conflict.id})】，请确认是否更换或先解绑原设备。`
+          });
+        }
+      }
+
+      const photos = rdsMatch ? parseCaoliaoMediaUrls(rdsMatch.img, rdsMatch.appImg) : [];
+      const manuals = rdsMatch ? parseCaoliaoMediaUrls(rdsMatch.manualUrl) : [];
+      const videos = rdsMatch ? parseCaoliaoMediaUrls(rdsMatch.videoUrl) : [];
+
+      const updated: MedicalEquipment = {
+        ...current,
+        codeId: finalCodeId,
+        caoliaoUrl: finalUrl,
+        caoliaoCodeName: String(rdsMatch?.codeName || caoliaoCodeName || current.caoliaoCodeName || `${current.department}-${current.name}`).trim(),
+        caoliaoProductName: String(rdsMatch?.productName || current.caoliaoProductName || current.name).trim(),
+        caoliaoDirectory: String(rdsMatch?.dirName || caoliaoDirectory || '医疗设备').trim() || '医疗设备',
+        caoliaoTemplateName: String(rdsMatch?.tplName || caoliaoTemplateName || current.caoliaoTemplateName || '医疗设备').trim(),
+        caoliaoCategory: String(rdsMatch?.cat || current.caoliaoCategory || '').trim() || current.caoliaoCategory,
+        caoliaoStatus: String(rdsMatch?.qrStatus || '正常').trim(),
+        registrationNo: String(rdsMatch?.regNo || '').trim() || current.registrationNo,
+        caoliaoPhotos: photos.length > 0 ? photos : current.caoliaoPhotos,
+        caoliaoManualUrls: manuals.length > 0 ? manuals : current.caoliaoManualUrls,
+        caoliaoVideoUrls: videos.length > 0 ? videos : current.caoliaoVideoUrls
+      };
+
+      equipmentList[idx] = updated;
+      setEquipment(equipmentList);
+
+      res.json({
+        success: true,
+        data: updated,
+        message: `已将设备【${updated.name}】成功绑定至草料活码 #${updated.codeId || '直链'}（目录：${updated.caoliaoDirectory}）`
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '绑定草料活码失败' });
     }
   });
 
@@ -1085,7 +1313,8 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
   // 17.9.3 获取草料 Webhook 回调审计日志 (支持筛选与搜索，若超过5秒未对账则实时补拉 RDS)
   app.get('/api/caoliao/webhook-logs', async (req, res) => {
     try {
-      if (!isDemoMode && defaultCaoliaoDbConfig.host && Date.now() - getLastCaoliaoRdsSyncMs() > 5000) {
+      const rdsReady = hasCaoliaoDbConfig ? hasCaoliaoDbConfig() : Boolean(defaultCaoliaoDbConfig.host);
+      if (!isDemoMode && rdsReady && Date.now() - getLastCaoliaoRdsSyncMs() > 5000) {
         await Promise.race([
           syncCaoliaoRdsTables({ limitPerTable: 40, suppressAlert: false }),
           new Promise(resolve => setTimeout(resolve, 2500))
@@ -1141,7 +1370,8 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
 
   // 17.9.5 实时报修弹窗警报查询 (每次前端轮询超过5秒未对账即主动嗅探 RDS 最新扫码报修单，确保手机填报5秒内即时弹窗)
   app.get('/api/caoliao/latest-alert', async (_req, res) => {
-    if (!isDemoMode && defaultCaoliaoDbConfig.host && Date.now() - getLastCaoliaoRdsSyncMs() > 5000) {
+    const rdsReady = hasCaoliaoDbConfig ? hasCaoliaoDbConfig() : Boolean(defaultCaoliaoDbConfig.host);
+    if (!isDemoMode && rdsReady && Date.now() - getLastCaoliaoRdsSyncMs() > 5000) {
       await Promise.race([
         syncCaoliaoRdsTables({ limitPerTable: 15, suppressAlert: false }),
         new Promise(resolve => setTimeout(resolve, 1800))
@@ -1522,9 +1752,40 @@ export function registerCaoliaoRdsRoutes(app: express.Express, deps: CaoliaoRdsR
     const cfg = loadCaoliaoSyncConfig();
     res.json({
       success: true,
-      message: `已完成全院 22 大类设备与草料活码目录分类对账，共匹配在册设备 ${getEquipment().length} 台！`,
+      message: `已完成全院 22 大类设备与草料「${cfg.defaultDirectory || '医疗设备'}」根目录分类对账，共覆盖在册设备 ${getEquipment().length} 台！`,
       matchedRulesCount: cfg.categoryMappings.length,
+      defaultDirectory: cfg.defaultDirectory || '医疗设备',
+      defaultCategoryId: cfg.defaultCategoryId || 27368038,
       timestamp: new Date().toISOString()
     });
+  });
+
+  // 17.9.10 一键将全部 22 大类医疗器械映射规则统一归口至草料「医疗设备」根目录 (category_id=27368038)
+  app.post('/api/caoliao/sync-settings/unify-medical-root', requireRbac(canOperateCaoliaoOps, '统一草料医疗设备根目录映射'), (_req, res) => {
+    try {
+      const current = loadCaoliaoSyncConfig();
+      const unifiedRules = (current.categoryMappings || []).map(rule => ({
+        ...rule,
+        targetCaoliaoDirectory: '医疗设备',
+        targetTemplateId: '131886095',
+        targetTemplateName: '医疗设备标准码（医疗设备根目录）'
+      }));
+      const nextCfg: CaoliaoSyncConfig = {
+        ...current,
+        defaultDirectory: '医疗设备',
+        defaultCategoryId: 27368038,
+        defaultTemplateId: '131886095',
+        categoryMappings: unifiedRules,
+        lastSyncTime: new Date().toISOString().replace('T', ' ').slice(0, 19)
+      };
+      saveCaoliaoSyncConfig(nextCfg);
+      res.json({
+        success: true,
+        message: `已将默认目录调整为「医疗设备」根目录 (#27368038)，并同步归口全部 ${unifiedRules.length} 条医疗器械分类规则。`,
+        data: nextCfg
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || '统一目录归口失败' });
+    }
   });
 }

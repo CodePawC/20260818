@@ -74,6 +74,20 @@ export const VENDOR_ACCOUNTS: VendorUserAccount[] = [
     bankAccount: '6821 7291 0029 8812',
     frameworkScope: '全院各临床科室零星设备、生命支持耗品配件与应急维修全包保障',
   },
+  {
+    vendorId: 'CAL-RAD-001',
+    vendorName: '山东省职业卫生与放射防护检测中心',
+    accountUsername: 'vendor_rad_lab',
+    contactPerson: '周正阳',
+    phone: '13853196688',
+    category: '个人剂量与辐射场所检测机构',
+    creditCode: '12370000495572186E',
+    contractNo: 'SD-RAD-2026-DOS01',
+    bankName: '中国建设银行济南历下支行',
+    bankAccount: '37001616208050129988',
+    frameworkScope: '放射工作人员个人剂量季度监测与放射诊疗场所年度防护屏蔽检测',
+    radiationServiceTags: ['personal_dosimetry', 'site_radiation_testing'],
+  },
 ];
 
 export const initialVendorCollaborationOrders: VendorCollaborationOrder[] = [

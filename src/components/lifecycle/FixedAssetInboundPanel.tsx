@@ -37,6 +37,8 @@ import {
   canManageMasterDataByPolicy,
   resolveRoleArchetype
 } from '../../utils/rbacPolicy';
+import { FixedAssetDepreciationPanel } from './FixedAssetDepreciationPanel';
+import { AssetChangeOrdersPanel } from './AssetChangeOrdersPanel';
 
 interface FixedAssetInboundPanelProps {
   equipmentList: MedicalEquipment[];
@@ -73,7 +75,9 @@ export const FixedAssetInboundPanel: React.FC<FixedAssetInboundPanelProps> = ({
     return arch === 'admin' || arch === 'financial';
   }, [currentUser]);
 
-  const [sectionView, setSectionView] = useState<'vouchers' | 'evaluator' | 'api_config'>('vouchers');
+  const [sectionView, setSectionView] = useState<
+    'vouchers' | 'depreciation' | 'change_orders' | 'evaluator' | 'api_config'
+  >('vouchers');
   const [vouchers, setVouchers] = useState<FixedAssetInboundVoucher[]>([]);
   const [config, setConfig] = useState<FixedAssetErpIntegrationConfig | null>(null);
   const [envStatus, setEnvStatus] = useState<{ erpApiKeyConfigured: boolean; webhookSecretConfigured: boolean }>({
@@ -538,6 +542,30 @@ export const FixedAssetInboundPanel: React.FC<FixedAssetInboundPanelProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setSectionView('depreciation')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+              sectionView === 'depreciation'
+                ? 'bg-blue-600 text-white'
+                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            月度折旧与财务对账
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionView('change_orders')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+              sectionView === 'change_orders'
+                ? 'bg-blue-600 text-white'
+                : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            资产变动单(调拨/增资/封存)
+          </button>
+          <button
+            type="button"
             onClick={() => setSectionView('evaluator')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
               sectionView === 'evaluator'
@@ -597,6 +625,19 @@ export const FixedAssetInboundPanel: React.FC<FixedAssetInboundPanelProps> = ({
         <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
           {loadError}
         </div>
+      )}
+
+      {/* 分区 1.5：月度折旧计提台账与财务卡片号对账 */}
+      {sectionView === 'depreciation' && <FixedAssetDepreciationPanel />}
+
+      {/* 分区 1.8：固定资产正式变动单闭环（调拨 / 增资 / 封存停提折旧 / 产权变更） */}
+      {sectionView === 'change_orders' && (
+        <AssetChangeOrdersPanel
+          equipmentList={equipmentList}
+          currentUser={currentUser}
+          onApprovedSync={() => void fetchAll()}
+          showToast={showToast}
+        />
       )}
 
       {/* 分区 1：标准固定资产入库单台账 */}

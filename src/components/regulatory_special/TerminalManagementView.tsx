@@ -38,7 +38,7 @@ import {
 } from '../../types';
 import { DepartmentIndexedSelect } from '../common/DepartmentIndexedSelect';
 import { Pagination } from '../Pagination';
-import { QrLabelModal } from '../QrLabelModal';
+import { useOptionalPrintCenter } from '../../modules/print-center';
 import { exportRowsToCsv } from '../../utils/specialRegulatoryStore';
 import {
   TerminalCirculationModal,
@@ -49,6 +49,7 @@ import { TerminalVoucherPrintModal } from './TerminalVoucherPrintModal';
 interface TerminalManagementViewProps {
   departmentOptions: string[];
   canEdit?: boolean;
+  onOpenBatchIntake?: () => void;
   onShowToast?: (message: string, type?: 'success' | 'warning' | 'error' | 'info') => void;
 }
 
@@ -111,52 +112,6 @@ function getCirculationActionLabel(action: TerminalCirculationLog['action']): st
   }
 }
 
-function terminalToQrModalEquipment(t: TerminalAssetRecord): MedicalEquipment {
-  const mapped: MedicalEquipment & Record<string, unknown> = {
-    id: t.id,
-    name: t.name,
-    model: t.model || '-',
-    sn: t.sn || '-',
-    assetNo: t.serialFlowNo || t.id,
-    internalNo: t.serialFlowNo || undefined,
-    category: '电脑及终端',
-    categoryNo: '99',
-    department: t.department || '未分配科室',
-    manager: t.custodian || '信息科/医工科',
-    status: t.status === '故障待修' ? '故障待修' : t.status === '停用/待报废' ? '停用/报废' : '正常运行',
-    purchaseDate: t.enableDate || '',
-    enableDate: t.enableDate || '',
-    purchasePrice: 0,
-    manufacturer: t.manufacturer || TERMINAL_TYPE_META[t.terminalType]?.label || '信息终端',
-    supplier: '',
-    warrantyUntil: '',
-    lastMaintenanceDate: '',
-    nextMaintenanceDate: '',
-    location: t.location || t.department || '-',
-    usageLocation: t.location || undefined,
-    repairCount: 0,
-    repairRecords: [],
-    statusLogs: [],
-    codeId: t.codeId,
-    caoliaoUrl: t.caoliaoUrl,
-    caoliaoCodeName: t.caoliaoCodeName || t.name,
-    caoliaoTemplateName: t.caoliaoTemplateName || '电脑及终端',
-    caoliaoStatus: t.caoliaoStatus || '正常',
-    assetCategoryType: 'non_medical_special',
-    // 透传终端专属硬件与网络字段，供 B32 自定义模板任意字段插入使用
-    terminalTypeLabel: TERMINAL_TYPE_META[t.terminalType]?.label || t.terminalType,
-    serialFlowNo: t.serialFlowNo || '-',
-    ipAddress: t.ipAddress || '-',
-    hostname: t.hostname || '-',
-    cpuSpec: t.cpuSpec || '-',
-    hostLevel: t.hostLevel || '-',
-    displayInterface: t.displayInterface || '-',
-    osVersion: t.osVersion || '-',
-    notes: t.notes || ''
-  };
-  return mapped;
-}
-
 async function safeParseJson(res: Response) {
   const txt = await res.text();
   try {
@@ -169,6 +124,7 @@ async function safeParseJson(res: Response) {
 export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
   departmentOptions,
   canEdit = true,
+  onOpenBatchIntake,
   onShowToast
 }) => {
   const [terminals, setTerminals] = useState<TerminalAssetRecord[]>([]);
@@ -234,9 +190,7 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
   const [formStatus, setFormStatus] = useState<TerminalStatus>('在用正常');
   const [formNotes, setFormNotes] = useState('');
 
-  // QR label print modal
-  const [qrModalTargets, setQrModalTargets] = useState<TerminalAssetRecord[]>([]);
-  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const printCenter = useOptionalPrintCenter();
 
   const notify = (text: string, type: 'success' | 'warning' | 'error' | 'info' = 'info') => {
     setBanner({ type: type === 'warning' ? 'info' : type, text });
@@ -486,8 +440,7 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
         notify(`终端「${saved.name}」已建档，正在调用草料「电脑及终端」目录正式生码...`, 'info');
         const minted = await executeMintTerminals([saved], false);
         const finalTarget = minted[0] || saved;
-        setQrModalTargets([finalTarget]);
-        setIsQrModalOpen(true);
+        openPrintForTerminals([finalTarget]);
       } else {
         notify(isEdit ? `已更新终端「${saved.name}」档案` : `已新增终端「${saved.name}」至台账`, 'success');
       }
@@ -606,8 +559,7 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
     }
     const updated = await executeMintTerminals(targets, true);
     if (updated.length > 0) {
-      setQrModalTargets(updated);
-      setIsQrModalOpen(true);
+      openPrintForTerminals(updated);
     }
   };
 
@@ -703,8 +655,28 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
 
   const openPrintForTerminals = (items: TerminalAssetRecord[]) => {
     if (items.length === 0) return;
-    setQrModalTargets(items);
-    setIsQrModalOpen(true);
+    if (!printCenter) {
+      notify('全局标牌打印服务尚未初始化，请从左侧「标牌打印」中心操作', 'warning');
+      return;
+    }
+    printCenter.openTerminalPrint(items, (updatedItems) => {
+      const map = new Map<string, MedicalEquipment>(updatedItems.map((u) => [u.id, u]));
+      setTerminals((prev) =>
+        prev.map((t) => {
+          const u = map.get(t.id);
+          if (!u) return t;
+          return {
+            ...t,
+            codeId: u.codeId || t.codeId,
+            caoliaoUrl: u.caoliaoUrl || t.caoliaoUrl,
+            caoliaoCodeName: u.caoliaoCodeName || t.caoliaoCodeName,
+            caoliaoTemplateId: '362574628',
+            caoliaoTemplateName: '电脑及终端',
+            caoliaoStatus: '正常'
+          };
+        })
+      );
+    });
   };
 
   const handleTopBatchPrint = () => {
@@ -890,11 +862,11 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
           {canEdit && (
             <button
               type="button"
-              onClick={() => openAddModal()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              onClick={() => (onOpenBatchIntake ? onOpenBatchIntake() : openAddModal())}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              新增终端建档
+              新增终端入库
             </button>
           )}
         </div>
@@ -1270,11 +1242,11 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => openAddModal()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800"
+                    onClick={() => (onOpenBatchIntake ? onOpenBatchIntake() : openAddModal())}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    新增终端建档
+                    新增终端入库
                   </button>
                 </>
               )}
@@ -1327,7 +1299,13 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
                     return (
                       <tr
                         key={t.id}
-                        className={`hover:bg-slate-50/80 transition-colors ${
+                        onDoubleClick={(e) => {
+                          const target = e.target as HTMLElement;
+                          if (target.closest('input, button, a')) return;
+                          setDetailTerminal(t);
+                        }}
+                        title="双击行进入终端档案详情"
+                        className={`group cursor-pointer select-none hover:bg-slate-50/80 transition-colors ${
                           isChecked ? 'bg-slate-50' : ''
                         }`}
                       >
@@ -1342,11 +1320,7 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
                         </td>
 
                         <td className="py-2.5 px-3 align-middle max-w-[240px]">
-                          <button
-                            type="button"
-                            onClick={() => setDetailTerminal(t)}
-                            className="text-left group block w-full"
-                          >
+                          <div className="text-left block w-full">
                             <div className="font-semibold text-slate-900 group-hover:text-blue-700 truncate">
                               {t.name}
                             </div>
@@ -1354,7 +1328,7 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
                               {t.model && t.model !== '-' ? t.model : '型号待补录'}
                               {t.manufacturer ? ` · ${t.manufacturer}` : ''}
                             </div>
-                          </button>
+                          </div>
                         </td>
 
                         <td className="py-2.5 px-3 align-middle max-w-[200px]">
@@ -2346,33 +2320,6 @@ export const TerminalManagementView: React.FC<TerminalManagementViewProps> = ({
         </div>
       )}
 
-      {/* 复用统一草料标牌打印弹窗（绑定「电脑及终端」模板 362574628 与终端生码路由） */}
-      <QrLabelModal
-        isOpen={isQrModalOpen}
-        onClose={() => setIsQrModalOpen(false)}
-        equipmentList={qrModalTargets.map(terminalToQrModalEquipment)}
-        caoliaoTemplateId="362574628"
-        mintEndpoint="/api/terminals/mint-caoliao"
-        mintPayloadKey="terminalIds"
-        onEquipmentUpdated={(updatedItems) => {
-          const map = new Map<string, MedicalEquipment>(updatedItems.map((u) => [u.id, u]));
-          setTerminals((prev) =>
-            prev.map((t) => {
-              const u = map.get(t.id);
-              if (!u) return t;
-              return {
-                ...t,
-                codeId: u.codeId || t.codeId,
-                caoliaoUrl: u.caoliaoUrl || t.caoliaoUrl,
-                caoliaoCodeName: u.caoliaoCodeName || t.caoliaoCodeName,
-                caoliaoTemplateId: '362574628',
-                caoliaoTemplateName: '电脑及终端',
-                caoliaoStatus: '正常'
-              };
-            })
-          );
-        }}
-      />
       {/* 终端调拨 / 借用 / 归还闭环弹窗 */}
       <TerminalCirculationModal
         isOpen={circulationModal.isOpen}

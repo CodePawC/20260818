@@ -21,7 +21,7 @@ import { AuthUser, StaffPersonMaster } from '../types';
 import { VendorUserAccount } from '../types/vendorCollaborationTypes';
 import { SUPER_ADMIN_USER, createAuthUserFromStaff } from '../utils/authUtils';
 import { setAuthSessionToken } from '../utils/authFetch';
-import { VENDOR_ACCOUNTS } from '../utils/vendorCollaborationData';
+import { DEFAULT_PARTNERS } from '../utils/partnerData';
 import { MedTechLogo } from './MedTechLogo';
 
 interface LoginPageProps {
@@ -212,7 +212,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
     const trimmedAccount = account.trim();
     if (!trimmedAccount) {
-      setErrorMsg(portalType === 'vendor' ? '请输入服务商登录账号' : '请输入职工工号、姓名或手机号');
+      setErrorMsg(
+        portalType === 'vendor'
+          ? '请输入与医院备案完全一致的公司正式名称'
+          : '请输入职工工号、姓名或手机号'
+      );
       return;
     }
     if (!password) {
@@ -470,7 +474,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   htmlFor="login-account"
                   className="block text-[0.8125rem] font-medium text-[#1D1D1F] mb-1.5"
                 >
-                  {portalType === 'staff' ? '职工工号 / 姓名 / 手机号' : '服务商账号'}
+                  {portalType === 'staff' ? '职工工号 / 姓名 / 手机号' : '公司正式名称（全称）'}
                 </label>
                 <div className="relative">
                   <div className="pointer-events-none absolute inset-y-0 left-0 pl-3.5 flex items-center text-[#86868B]">
@@ -484,7 +488,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     id="login-account"
                     name="account"
                     type="text"
-                    autoComplete="username"
+                    autoComplete={portalType === 'staff' ? 'username' : 'organization'}
                     autoFocus
                     value={account}
                     onChange={(e) => {
@@ -494,11 +498,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     placeholder={
                       portalType === 'staff'
                         ? '例如 ADMIN-001、EMP-8001 或职工姓名'
-                        : '例如 vendor_ge 或 vendor_sinopharm'
+                        : '请输入与医院备案完全一致的公司正式名称'
                     }
                     className="w-full h-11 pl-10 pr-3.5 rounded-[10px] border border-[#D2D2D7] bg-white text-[0.875rem] text-[#1D1D1F] placeholder:text-[#A1A1A6] transition-colors focus:outline-none focus:border-[#0071E3] focus:ring-3 focus:ring-[#0071E3]/15"
                   />
                 </div>
+                {portalType === 'vendor' && (
+                  <p className="mt-1.5 text-[0.75rem] leading-[1.45] text-[#6E6E73]">
+                    请准确输入公司在医院「往来单位」登记的正式全称；仅院方手动授权开通的单位可登录。
+                  </p>
+                )}
               </div>
 
               {/* Password Input */}
@@ -797,35 +806,39 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </div>
               </div>
 
-              {/* Vendor Accounts Reference */}
-              {VENDOR_ACCOUNTS.length > 0 && (
+              {/* Authorized Vendor Official Names Reference */}
+              {DEFAULT_PARTNERS.some((p) => p.portalAuthorized) && (
                 <div>
-                  <div className="text-[0.75rem] font-semibold text-[#6E6E73] mb-2">
-                    外协服务商协同账号
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-[0.75rem] font-semibold text-[#6E6E73]">
+                      已预置授权的外协服务商（使用公司正式全称登录）
+                    </span>
                   </div>
                   <div className="border border-[#E8E8ED] rounded-[10px] divide-y divide-[#E8E8ED] overflow-hidden">
-                    {VENDOR_ACCOUNTS.map((vendor) => (
+                    {DEFAULT_PARTNERS.filter((p) => p.portalAuthorized).map((partner) => (
                       <button
-                        key={vendor.vendorId}
+                        key={partner.id}
                         type="button"
-                        onClick={() => fillAccountFromGuide(vendor.accountUsername, 'vendor')}
+                        onClick={() => fillAccountFromGuide(partner.name, 'vendor')}
                         className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#F5F5F7] transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-semibold text-[#0071E3] text-[0.8125rem]">
-                              {vendor.accountUsername}
-                            </span>
-                            <span className="font-medium text-[#1D1D1F] truncate">{vendor.vendorName}</span>
+                          <div className="font-medium text-[#1D1D1F] text-[0.8125rem] truncate">
+                            {partner.name}
                           </div>
                           <div className="text-[0.75rem] text-[#6E6E73] truncate mt-0.5">
-                            联系人：{vendor.contactPerson} · {vendor.category}
+                            联系人：{partner.contactPerson} · {partner.level || '签约合作单位'}
                           </div>
                         </div>
-                        <span className="text-[0.75rem] text-[#0071E3] shrink-0">填入账号</span>
+                        <span className="text-[0.75rem] text-[#0071E3] whitespace-nowrap shrink-0">
+                          填入全称
+                        </span>
                       </button>
                     ))}
                   </div>
+                  <p className="mt-2 text-[0.75rem] text-[#6E6E73] leading-[1.45]">
+                    其余往来单位默认未开通外协平台权限，需医院医学装备科在「往来单位」中手动授权后方可使用公司正式名称登录。
+                  </p>
                 </div>
               )}
             </div>

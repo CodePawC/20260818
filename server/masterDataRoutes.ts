@@ -245,7 +245,7 @@ export function registerMasterDataRoutes(
   );
 
   // ==================== 9. 人员与责任工程师主数据 API ====================
-  app.get('/api/staff', (_req, res) => {
+  app.get('/api/staff', requireRbac(u => Boolean(u), '读取全院人员与工程师主数据'), (_req, res) => {
     try {
       const store = getStaff();
       res.json({
@@ -338,7 +338,7 @@ export function registerMasterDataRoutes(
   );
 
   // ==================== 医疗器械不良事件 (MDR) 监测与直报 API ====================
-  app.get('/api/adverse-events', (_req, res) => {
+  app.get('/api/adverse-events', requireRbac(u => Boolean(u), '读取医疗器械不良事件监测台账'), (_req, res) => {
     try {
       const store = getAdverseEvents();
       res.json({ success: true, data: store, count: store.length });

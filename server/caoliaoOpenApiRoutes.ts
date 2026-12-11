@@ -13,6 +13,9 @@ import type {
   CaoliaoWritebackStatus
 } from '../src/types/caoliaoBidirectionalTypes';
 import {
+  DEFAULT_MEDICAL_CAOLIAO_CATEGORY_ID,
+  DEFAULT_MEDICAL_CAOLIAO_DIRECTORY,
+  DEFAULT_MEDICAL_TEMPLATE_ID,
   resolveCaoliaoV2ApiKey,
   isNumericCaoliaoId,
   getCaoliaoV2Status,
@@ -189,10 +192,15 @@ export function registerCaoliaoOpenApiRoutes(
         return res.status(400).json({ success: false, error: '单次最多预校验 100 台设备' });
       }
 
+      const resolvedCategoryId =
+        typeof categoryId === 'number' && categoryId > 0
+          ? categoryId
+          : Number((cfg as any).defaultCategoryId) || DEFAULT_MEDICAL_CAOLIAO_CATEGORY_ID;
+
       const result = await prevalidateEquipmentCodes({
         equipments: targets,
-        templateId: String(templateId || (cfg as any).defaultTemplateId || '131886095'),
-        categoryId: typeof categoryId === 'number' ? categoryId : undefined,
+        templateId: String(templateId || (cfg as any).defaultTemplateId || DEFAULT_MEDICAL_TEMPLATE_ID),
+        categoryId: resolvedCategoryId,
         savePlan: true,
         apiKey
       });
@@ -234,10 +242,16 @@ export function registerCaoliaoOpenApiRoutes(
         return res.status(400).json({ success: false, error: '草料单次批量生码上限为 100 台设备，请分批提交' });
       }
 
+      const resolvedCategoryId =
+        typeof categoryId === 'number' && categoryId > 0
+          ? categoryId
+          : Number((cfg as any).defaultCategoryId) || DEFAULT_MEDICAL_CAOLIAO_CATEGORY_ID;
+      const resolvedDirectory = String(cfg.defaultDirectory || DEFAULT_MEDICAL_CAOLIAO_DIRECTORY).trim() || DEFAULT_MEDICAL_CAOLIAO_DIRECTORY;
+
       const batchOut = await createEquipmentCodesBatch({
         equipments: targets,
-        templateId: String(templateId || (cfg as any).defaultTemplateId || '131886095'),
-        categoryId: typeof categoryId === 'number' ? categoryId : undefined,
+        templateId: String(templateId || (cfg as any).defaultTemplateId || DEFAULT_MEDICAL_TEMPLATE_ID),
+        categoryId: resolvedCategoryId,
         planId: typeof planId === 'string' ? planId : undefined,
         idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : undefined,
         apiKey
@@ -259,7 +273,9 @@ export function registerCaoliaoOpenApiRoutes(
               codeId: item.qrcodeId,
               caoliaoUrl: item.webUrl || existing.caoliaoUrl,
               caoliaoCodeName: item.codeName || existing.caoliaoCodeName || `${existing.department}-${existing.name}`,
-              caoliaoTemplateName: item.templateName || batchOut.templateName,
+              caoliaoProductName: existing.caoliaoProductName || existing.name,
+              caoliaoDirectory: resolvedDirectory,
+              caoliaoTemplateName: item.templateName || batchOut.templateName || DEFAULT_MEDICAL_CAOLIAO_DIRECTORY,
               caoliaoStatus: '正常',
               statusLogs: [
                 {
@@ -267,7 +283,7 @@ export function registerCaoliaoOpenApiRoutes(
                   equipmentId: existing.id,
                   oldStatus: existing.status,
                   newStatus: existing.status,
-                  reason: `通过草料 OpenAPI V2 自动生成设备活码 (code_id: ${item.qrcodeId})，待打印贴码`,
+                  reason: `通过草料 OpenAPI V2 在「${resolvedDirectory}」根目录生成设备活码 (code_id: ${item.qrcodeId})，待打印贴码`,
                   operator: operatorName || existing.manager || '医工科',
                   timestamp: nowStr
                 },

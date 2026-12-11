@@ -27,6 +27,7 @@ import {
   normalizeYuanExact
 } from '../src/utils/moneyPrecision';
 import { buildWorkOrderWritebackInput } from './caoliaoWritebackEngine';
+import type { BusinessAuditEngine } from './businessAuditEngine';
 
 export interface WorkOrderRouterDeps {
   isDemoMode: boolean;
@@ -106,6 +107,21 @@ export interface WorkOrderRouterDeps {
   getVendorCollabOrders: () => any[];
   getBiddingProjects: () => BiddingProject[];
   enqueueCaoliaoDomainWriteback: (input: any) => Promise<any>;
+  issueSparePartForWorkOrder?: (params: {
+    partId: string;
+    quantity: number;
+    workOrderId: string;
+    equipmentId?: string;
+    equipmentName?: string;
+    equipmentSn?: string;
+    department?: string;
+    operatorId: string;
+    operatorName: string;
+    remarks?: string;
+  }) =>
+    | { ok: true; part: any; transaction: any; lowStockAlert: boolean }
+    | { ok: false; error: string; statusCode?: number };
+  audit?: BusinessAuditEngine;
 }
 
 export function registerWorkOrderRoutes(
@@ -148,7 +164,9 @@ export function registerWorkOrderRoutes(
     getApprovals,
     getVendorCollabOrders,
     getBiddingProjects,
-    enqueueCaoliaoDomainWriteback
+    enqueueCaoliaoDomainWriteback,
+    issueSparePartForWorkOrder,
+    audit
   } = deps;
 
   // 跨模块闭环辅助：将工单领用的备品备件明细与维修费用自动归集至单机台账维修履历
@@ -258,7 +276,7 @@ export function registerWorkOrderRoutes(
   };
 
   // 1. 医工派工闭环核心 API (统一工单主数据源 + RDS 5秒节流保鲜 + 自愈对账 + 按最新报修时间倒序)
-  app.get('/api/work-orders', async (_req, res) => {
+  app.get('/api/work-orders', requireRbac(u => Boolean(u), '读取医工维修派工单池'), async (_req, res) => {
     if (!isDemoMode && hasCaoliaoDbHost() && Date.now() - getLastCaoliaoRdsSyncMs() > 5000) {
       await Promise.race([
         syncCaoliaoRdsTables({ limitPerTable: 30, suppressAlert: false }),
@@ -1681,6 +1699,138 @@ export function registerWorkOrderRoutes(
         });
       } catch (e: any) {
         res.status(500).json({ success: false, error: e.message });
+      }
+    }
+  );
+
+  // 维修工单领用院内备品备件：原子扣减库存 + 记录出库流水 + 自动计入工单与设备维修成本
+  app.post(
+    '/api/work-orders/:id/issue-parts',
+    requireRbac(canExecuteFieldRepairByPolicy, '维修工单领用备品备件出库'),
+    (req, res) => {
+      try {
+        if (!issueSparePartForWorkOrder) {
+          return res.status(500).json({ success: false, error: '备件库存联动服务未初始化' });
+        }
+        const reqUser = extractRequestUser(req);
+        const workOrderId = String(req.params.id || '').trim();
+        const { partId, quantity, remarks } = req.body || {};
+
+        const workOrders = [...getWorkOrders()];
+        const idx = workOrders.findIndex(o => o.id === workOrderId);
+        if (idx < 0) {
+          return res.status(404).json({ success: false, error: '未找到指定维修工单' });
+        }
+        const order = workOrders[idx];
+        if (order.status === 'closed') {
+          return res.status(400).json({ success: false, error: '该工单已归档闭环，不可继续领料出库' });
+        }
+
+        const operatorName = String(reqUser?.name || order.assignedEngineerName || '现场工程师');
+        const operatorId = String((reqUser as any)?.id || 'ENG-OP');
+
+        const issueRes = issueSparePartForWorkOrder({
+          partId: String(partId || '').trim(),
+          quantity: Number(quantity) || 0,
+          workOrderId: order.id,
+          equipmentId: order.equipmentId,
+          equipmentName: order.equipmentName,
+          equipmentSn: order.equipmentSn,
+          department: order.department,
+          operatorId,
+          operatorName,
+          remarks: remarks ? String(remarks).trim() : undefined
+        });
+
+        if (issueRes.ok === false) {
+          return res.status(issueRes.statusCode || 400).json({
+            success: false,
+            error: issueRes.error
+          });
+        }
+
+        const { part, transaction, lowStockAlert } = issueRes;
+        const issuedPartEntry = {
+          partNo: part.partNo,
+          partName: part.name,
+          spec: part.spec,
+          quantity: transaction.quantity,
+          unitPrice: transaction.unitCost,
+          totalPrice: transaction.totalAmount,
+          source: '院内备件库' as const,
+          partId: part.id,
+          requisitionId: transaction.id,
+          warehouseLocation: part.warehouseLocation,
+          requisitionTime: transaction.timestamp,
+          status: 'issued' as const
+        };
+
+        const prevParts = Array.isArray(order.partsReplaced) ? order.partsReplaced : [];
+        const nextParts = [...prevParts, issuedPartEntry];
+        const nextTotalCost = fenToYuan(
+          yuanToFen(order.totalRepairCost || 0) + yuanToFen(transaction.totalAmount)
+        );
+        const prevDiscussions = Array.isArray(order.internalDiscussions)
+          ? order.internalDiscussions
+          : [];
+        const nextDiscussions = [
+          ...prevDiscussions,
+          {
+            id: `PART-ISS-${Date.now()}`,
+            authorName: operatorName,
+            authorRole: '备件库领料联动',
+            content: `领用院内备件【${part.name} (${part.spec})】×${transaction.quantity}${part.unit}，出库单号 ${transaction.id}，计入维修成本 ¥${transaction.totalAmount.toFixed(2)}${lowStockAlert ? `（⚠ 该备件剩余库存 ${part.currentStock}${part.unit}，已触发低库存预警）` : ''}`,
+            timestamp: transaction.timestamp,
+            actionType: 'discussion'
+          }
+        ];
+
+        const updatedOrder = {
+          ...order,
+          partsReplaced: nextParts,
+          totalRepairCost: nextTotalCost,
+          hasCost: true,
+          internalDiscussions: nextDiscussions
+        };
+        workOrders[idx] = updatedOrder;
+        setWorkOrders(workOrders);
+
+        // 同步刷新设备主台账维保记录与累计维修成本 (TCO)
+        const updatedEquipment = syncWorkOrderCostToEquipment(updatedOrder, {
+          isCompleted: updatedOrder.status === 'closed',
+          operatorName
+        });
+
+        audit?.record({
+          module: 'work_order_parts',
+          action: 'ISSUE_SPARE_PART',
+          entityType: 'EngineeringWorkOrder',
+          entityId: updatedOrder.id,
+          entityName: `${updatedOrder.equipmentName || '设备维修'} · ${part.name}`,
+          operatorId,
+          operatorName,
+          operatorRole: '备件领料联动',
+          summary: `工单 ${updatedOrder.id} 领用备件【${part.name} (${part.partNo})】×${transaction.quantity}${part.unit}，金额 ¥${Number(transaction.totalAmount || 0).toFixed(2)}，累计维修成本 ¥${nextTotalCost.toFixed(2)}`,
+          beforeSnapshot: { totalRepairCost: order.totalRepairCost || 0 },
+          afterSnapshot: {
+            partNo: part.partNo,
+            quantity: transaction.quantity,
+            amount: transaction.totalAmount,
+            totalRepairCost: nextTotalCost,
+            lowStockAlert
+          }
+        });
+
+        res.json({
+          success: true,
+          workOrder: updatedOrder,
+          part,
+          transaction,
+          lowStockAlert,
+          updatedEquipment
+        });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err?.message || '工单备件领料出库失败' });
       }
     }
   );

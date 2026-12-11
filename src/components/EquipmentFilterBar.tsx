@@ -66,6 +66,7 @@ interface EquipmentFilterBarProps {
   onOpenLaminarHealth?: () => void;
   onOpenNonMedicalLedger?: () => void;
   nonMedicalSpecialCount?: number;
+  onOpenVisualSearch?: () => void;
 }
 
 export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
@@ -95,6 +96,7 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
   onOpenLaminarHealth,
   onOpenNonMedicalLedger,
   nonMedicalSpecialCount = 0,
+  onOpenVisualSearch,
 }) => {
   const [isColumnConfigOpen, setIsColumnConfigOpen] = useState(false);
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
@@ -226,6 +228,18 @@ export const EquipmentFilterBar: React.FC<EquipmentFilterBarProps> = ({
               </button>
             )}
           </div>
+
+          {onOpenVisualSearch && (
+            <button
+              type="button"
+              onClick={onOpenVisualSearch}
+              className="px-2.5 py-1.5 rounded-xl text-[0.76rem] font-medium transition border border-[var(--app-accent-border)] bg-[var(--app-accent-soft)] hover:opacity-90 text-[var(--app-accent)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              title="拍摄或上传光学视管及小器械照片进行以图识物检索"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>以图识物</span>
+            </button>
+          )}
 
           <span className="text-[0.8rem] text-[var(--app-text-muted)] font-normal whitespace-nowrap">
             共 <strong className="text-[var(--app-text)] font-semibold font-mono tabular-nums">{totalFilteredCount}</strong> 台

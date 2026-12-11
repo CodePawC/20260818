@@ -39,9 +39,11 @@ import {
   Activity,
   CheckCheck,
   Wrench,
-  HelpCircle
+  HelpCircle,
+  FolderTree
 } from 'lucide-react';
 import { CaoliaoSyncConfig, CaoliaoCategoryMappingRule } from '../types';
+import { parseApiJsonResponse } from '../utils/safeApiJson';
 import { createLaminarFilterSampleSvgPhoto } from '../utils/laminarFilterUtils';
 
 interface CaoliaoSyncSettingsViewProps {
@@ -63,6 +65,7 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isPullingRepairs, setIsPullingRepairs] = useState<boolean>(false);
+  const [isUnifyingRoot, setIsUnifyingRoot] = useState<boolean>(false);
 
   // API Key 密码显示切换与复制状态
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
@@ -363,20 +366,43 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
 
   // 5. 重置为三甲医院标准分类映射模版
   const handleResetDefaults = async () => {
-    if (!window.confirm('确认将设备分类映射规则重置为五莲县人民医院标准 22 大类模版吗？当前自定规则将被覆盖。')) {
+    if (!window.confirm('确认将设备分类映射规则重置为五莲县人民医院标准 22 大类模版（统一归口「医疗设备」根目录）吗？当前自定规则将被覆盖。')) {
       return;
     }
     try {
       const res = await fetch('/api/caoliao/reset-category-mappings', {
         method: 'POST'
       });
-      const json = await res.json();
+      const json = await parseApiJsonResponse<any>(res);
       if (json.success) {
         setConfig(json.data);
-        showToast('success', '已恢复标准分类映射规则模版！');
+        showToast('success', '已恢复标准 22 大类映射模版（已全部归口「医疗设备」根目录）！');
+      } else {
+        showToast('error', json.error || '重置失败');
       }
-    } catch (err) {
-      showToast('error', '重置失败');
+    } catch (err: any) {
+      showToast('error', err?.message || '重置失败');
+    }
+  };
+
+  // 5b. 一键将全部医疗设备规则与默认配置归口至草料「医疗设备」根目录
+  const handleUnifyMedicalRoot = async () => {
+    setIsUnifyingRoot(true);
+    try {
+      const res = await fetch('/api/caoliao/sync-settings/unify-medical-root', {
+        method: 'POST'
+      });
+      const json = await parseApiJsonResponse<any>(res);
+      if (json.success && json.data) {
+        setConfig(json.data);
+        showToast('success', json.message || '已将全部医疗设备映射与生码默认目录统一归口至「医疗设备」根目录 (#27368038)');
+      } else {
+        showToast('error', json.error || '一键归口根目录失败');
+      }
+    } catch (err: any) {
+      showToast('error', err?.message || '网络异常，归口失败');
+    } finally {
+      setIsUnifyingRoot(false);
     }
   };
 
@@ -417,9 +443,9 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
       id: `rule-${Date.now().toString().slice(-4)}`,
       sourceCategoryCode: '07',
       sourceCategoryName: '医用诊察和监护器械',
-      targetCaoliaoDirectory: '医用诊察和监护器械',
-      targetTemplateId: '131886095',
-      targetTemplateName: '医疗设备标准码',
+      targetCaoliaoDirectory: config?.defaultDirectory || '医疗设备',
+      targetTemplateId: config?.defaultTemplateId || '131886095',
+      targetTemplateName: '医疗设备标准码（医疗设备根目录）',
       qrColorTheme: 'emerald',
       labelSpec: '80x50',
       repairFormId: 'table_d233',
@@ -844,6 +870,33 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
               </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">医疗设备归口根目录</label>
+                <input
+                  type="text"
+                  value={config.defaultDirectory || '医疗设备'}
+                  onChange={(e) => setConfig({ ...config, defaultDirectory: e.target.value })}
+                  placeholder="医疗设备"
+                  className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50/40 rounded-lg text-xs font-semibold text-emerald-950 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">草料根目录 ID (category_id)</label>
+                <input
+                  type="number"
+                  value={config.defaultCategoryId ?? 27368038}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      defaultCategoryId: Number(e.target.value) || 27368038
+                    })
+                  }
+                  placeholder="27368038"
+                  className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50/40 rounded-lg text-xs font-mono font-semibold text-emerald-950 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                />
+              </div>
             </div>
 
             {/* 通信架构模式 */}
@@ -1007,6 +1060,17 @@ export const CaoliaoSyncSettingsView: React.FC<CaoliaoSyncSettingsViewProps> = (
 
               {/* 动作按钮 */}
               <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleUnifyMedicalRoot}
+                  disabled={isUnifyingRoot}
+                  className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1 disabled:opacity-60"
+                  title="将默认生码目录及全部 22 大类映射规则一键归口至草料「医疗设备」根目录 (#27368038)"
+                >
+                  <FolderTree className={`w-3.5 h-3.5 text-emerald-700 ${isUnifyingRoot ? 'animate-pulse' : ''}`} />
+                  <span>{isUnifyingRoot ? '归口中...' : '一键归口「医疗设备」根目录'}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleResetDefaults}

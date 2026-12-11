@@ -2,7 +2,10 @@ import crypto from 'crypto';
 import type { MedicalEquipment, TerminalAssetRecord, TerminalDeviceType } from '../src/types';
 
 const CAOLIAO_V2_BASE_URL = 'https://open.cli.im/api/v2/rpc';
-const DEFAULT_MEDICAL_TEMPLATE_ID = '131886095';
+export const DEFAULT_MEDICAL_TEMPLATE_ID = '131886095';
+export const DEFAULT_MEDICAL_CAOLIAO_DIRECTORY = '医疗设备';
+export const DEFAULT_MEDICAL_CAOLIAO_CATEGORY_ID = 27368038;
+export const RADIATION_CAOLIAO_TEMPLATE_ID = '131833878';
 export const TERMINAL_CAOLIAO_TEMPLATE_ID = '362574628';
 export const TERMINAL_CAOLIAO_TEMPLATE_CODING = 'q1v6JAx';
 export const TERMINAL_CAOLIAO_TEMPLATE_NAME = '电脑及终端';
@@ -375,15 +378,18 @@ export async function prevalidateEquipmentCodes(params: {
     };
   });
 
+  const effectiveCategoryId =
+    typeof categoryId === 'number' && categoryId > 0
+      ? categoryId
+      : DEFAULT_MEDICAL_CAOLIAO_CATEGORY_ID;
+
   const payload: Record<string, any> = {
     template_id: schema.template_id,
     template_version: schema.template_version,
     save_plan: savePlan,
-    items
+    items,
+    category_id: effectiveCategoryId
   };
-  if (typeof categoryId === 'number' && categoryId > 0) {
-    payload.category_id = categoryId;
-  }
 
   const res = await callCaoliaoV2('qrcodes/prevalidate', payload, apiKey, 20000);
   const data = res.data || {};
@@ -486,12 +492,14 @@ export async function createEquipmentCodesBatch(params: {
   if (planId && typeof planId === 'string' && planId.trim()) {
     createPayload.plan_id = planId.trim();
   } else {
+    const effectiveCategoryId =
+      typeof categoryId === 'number' && categoryId > 0
+        ? categoryId
+        : DEFAULT_MEDICAL_CAOLIAO_CATEGORY_ID;
     createPayload.template_id = schema.template_id;
     createPayload.template_version = schema.template_version;
     createPayload.items = items;
-    if (typeof categoryId === 'number' && categoryId > 0) {
-      createPayload.category_id = categoryId;
-    }
+    createPayload.category_id = effectiveCategoryId;
   }
 
   const submitRes = await callCaoliaoV2('qrcodes/createBatch', createPayload, apiKey, 20000);

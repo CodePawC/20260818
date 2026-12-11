@@ -61,7 +61,7 @@ import {
 import { B32PrintWorkspace } from './B32PrintWorkspace';
 import { A4OfficePrintWorkspace } from './A4OfficePrintWorkspace';
 
-interface QrLabelModalProps {
+export interface QrLabelModalProps {
   isOpen: boolean;
   onClose: () => void;
   equipmentList: MedicalEquipment[];
@@ -69,6 +69,25 @@ interface QrLabelModalProps {
   caoliaoTemplateId?: string;
   mintEndpoint?: string;
   mintPayloadKey?: 'equipmentIds' | 'terminalIds';
+  /** 以嵌入式工作台模式渲染（用于独立「标牌打印中心」页面，无弹窗遮罩） */
+  embedded?: boolean;
+  /** 自定义标题（可选） */
+  headerTitle?: string;
+  /** 自定义副标题（可选） */
+  customSubtitle?: string;
+  /** 当前展示是否为示例预览数据（队列为空时用于模板排版与打印机调试） */
+  isSamplePreview?: boolean;
+  /** 隐藏草料未生码提示条（用于自由自定义贴纸打印） */
+  hideCaoliaoMintBanner?: boolean;
+  /** 自由自定义打印自适应模板工厂（传入时按当前纸张规格自动生成贴纸版式，不覆盖永久模板） */
+  adaptiveTemplateFactory?: (size: {
+    sizePreset: BadgeSizePresetId;
+    widthMm: number;
+    heightMm: number;
+    paperColor?: 'white' | 'yellow';
+  }) => B32LabelTemplate | null;
+  /** 当自适应模板输入变化时递增/变更此 key 以实时刷新排版预览 */
+  adaptiveTemplateKey?: string;
 }
 
 function isRealCaoliaoCode(eq: MedicalEquipment): boolean {
@@ -89,7 +108,14 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
   onEquipmentUpdated,
   caoliaoTemplateId = '131886095',
   mintEndpoint = '/api/caoliao/v2/create-codes',
-  mintPayloadKey = 'equipmentIds'
+  mintPayloadKey = 'equipmentIds',
+  embedded = false,
+  headerTitle,
+  customSubtitle,
+  isSamplePreview = false,
+  hideCaoliaoMintBanner = false,
+  adaptiveTemplateFactory,
+  adaptiveTemplateKey
 }) => {
   const [localList, setLocalList] = useState<MedicalEquipment[]>(equipmentList);
   const [styleMode, setStyleMode] = useState<BadgeStyleMode>('caoliao_mint');
@@ -173,6 +199,7 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
     fetchB32PersistentConfigFromServer().then((cfg) => {
       if (cancelled) return;
       setPersistentConfig(cfg);
+      if (adaptiveTemplateFactory) return;
       const mappedId = cfg.activeTemplateBySize?.[sizePreset];
       if (mappedId) {
         const matched = cfg.savedTemplates.find((t) => t.id === mappedId);
@@ -186,10 +213,25 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen]);
+  }, [isOpen, Boolean(adaptiveTemplateFactory)]);
 
-  // 尺寸或版式切换时，自动加载该尺寸绑定的永久模板或默认排版
+  // 尺寸、版式或自由自定义自适应模板变化时，自动刷新当前排版
   useEffect(() => {
+    if (adaptiveTemplateFactory) {
+      const preset = getBadgeSizePreset(sizePreset);
+      const generated = adaptiveTemplateFactory({
+        sizePreset,
+        widthMm: preset.widthMm,
+        heightMm: preset.heightMm,
+        paperColor: preset.paperColor
+      });
+      if (generated) {
+        setActiveTemplateId(null);
+        setB32Template(generated);
+        setHasUnsavedTemplateChanges(false);
+        return;
+      }
+    }
     const mappedId = persistentConfig.activeTemplateBySize?.[sizePreset];
     const matched = mappedId
       ? persistentConfig.savedTemplates.find((t) => t.id === mappedId)
@@ -202,7 +244,7 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
       setB32Template(loadB32Template(sizePreset, styleMode));
     }
     setHasUnsavedTemplateChanges(false);
-  }, [sizePreset, styleMode]);
+  }, [sizePreset, styleMode, Boolean(adaptiveTemplateFactory), adaptiveTemplateKey]);
 
   const persistConfigAndNotify = async (
     nextConfig: B32PersistentConfig,
@@ -740,7 +782,11 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
       const nextMap: Record<string, string> = {};
       for (const eq of localList) {
         const numericId = getRealNumericCodeId(eq);
+        const customQrPayload = String(
+          (eq as MedicalEquipment & Record<string, unknown>).customQrPayload || ''
+        ).trim();
         const qrPayload =
+          customQrPayload ||
           eq.caoliaoUrl ||
           (numericId ? `https://cli.im/code/${numericId}` : `ID:${eq.id}|SN:${eq.sn || ''}|DEPT:${eq.department || ''}`);
         try {
@@ -825,13 +871,17 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
     setIsMinting(true);
     setStatusBanner(null);
     try {
+      const mintBody: Record<string, any> = {
+        [mintPayloadKey]: uncodedDevices.map((e) => e.id),
+        templateId: caoliaoTemplateId
+      };
+      if (mintPayloadKey === 'equipmentIds') {
+        mintBody.categoryId = 27368038;
+      }
       const res = await fetch(mintEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          [mintPayloadKey]: uncodedDevices.map((e) => e.id),
-          templateId: caoliaoTemplateId
-        })
+        body: JSON.stringify(mintBody)
       });
       const json = await safeParseJsonResponse(res);
       if (!res.ok || !json.success) {
@@ -925,10 +975,17 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
     localList.map((eq) => {
       const numericId = getRealNumericCodeId(eq);
       const officialSrc = numericId ? officialPreviewMap[numericId] : undefined;
-      return buildBadgePrintItemFromEquipment(eq, {
+      const customQrPayload = String(
+        (eq as MedicalEquipment & Record<string, unknown>).customQrPayload || ''
+      ).trim();
+      const item = buildBadgePrintItemFromEquipment(eq, {
         qrDataUrl: qrDataMap[eq.id],
         officialImageUrl: officialSrc
       });
+      if (customQrPayload) {
+        item.caoliaoUrl = customQrPayload;
+      }
+      return item;
     });
 
   const activePrinterProfile = getNiimbotPrinterProfile(b32Settings.printerModel);
@@ -1122,27 +1179,35 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
   const b32WidthExceedsLimit =
     paperMode === 'niimbot_b32' && b32PrintHeadWidthMm > activePrinterProfile.maxWidthMm;
 
-  return (
-    <div className="apple-modal-backdrop" onClick={onClose}>
-      <div
-        className="apple-modal-panel apple-modal-lg !max-w-[1160px]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="apple-modal-header">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
-              <QrCode className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-semibold text-[var(--app-text)] text-[0.95rem] tracking-[-0.015em] truncate">
-                设备生码与贴码标牌打印 ({localList.length} 台)
-              </h3>
-              <p className="text-[11px] text-slate-500 truncate">
-                已绑定真实草料活码 {localList.length - uncodedDevices.length} 台 · 待生码 {uncodedDevices.length} 台
-              </p>
-            </div>
+  const panelBody = (
+    <div
+      className={
+        embedded
+          ? 'bg-white border border-slate-200 rounded-xl flex flex-col h-full min-h-0 overflow-hidden'
+          : 'apple-modal-panel apple-modal-lg !max-w-[1160px]'
+      }
+      onClick={embedded ? undefined : (e) => e.stopPropagation()}
+    >
+      {/* Header */}
+      <div className={embedded ? 'px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-white shrink-0' : 'apple-modal-header'}>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center shrink-0">
+            <QrCode className="w-4 h-4" />
           </div>
+          <div className="min-w-0">
+            <h3 className="font-semibold text-[var(--app-text)] text-[0.95rem] tracking-[-0.015em] truncate">
+              {headerTitle || `设备生码与贴码标牌打印 (${localList.length} 台)`}
+            </h3>
+            <p className="text-[11px] text-slate-500 truncate">
+              {customSubtitle
+                ? customSubtitle
+                : isSamplePreview
+                  ? '当前为模板排版与打印机调试示例 · 左侧勾选真实资产即可批量生码打印'
+                  : `已绑定真实草料活码 ${localList.length - uncodedDevices.length} 台 · 待生码 ${uncodedDevices.length} 台`}
+            </p>
+          </div>
+        </div>
+        {!embedded && (
           <button
             type="button"
             onClick={onClose}
@@ -1151,10 +1216,11 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
           >
             <X className="w-4 h-4" />
           </button>
-        </div>
+        )}
+      </div>
 
-        {/* 未生码提醒与一键生码条 */}
-        {uncodedDevices.length > 0 && (
+      {/* 未生码提醒与一键生码条 */}
+        {!isSamplePreview && !hideCaoliaoMintBanner && uncodedDevices.length > 0 && (
           <div className="px-6 py-3 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-amber-950">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -1618,7 +1684,7 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div className="text-xs text-slate-500 font-mono tabular-nums">
             {activePreset.widthMm}×{activePreset.heightMm}mm ·{' '}
             {paperMode === 'niimbot_b32'
@@ -1638,15 +1704,26 @@ export const QrLabelModal: React.FC<QrLabelModalProps> = ({
                   }`}{' '}
             · 共 {localList.length * copiesPerDevice} 张
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200 bg-slate-100 rounded-lg transition cursor-pointer"
-          >
-            关闭
-          </button>
+          {!embedded && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200 bg-slate-100 rounded-lg transition cursor-pointer"
+            >
+              关闭
+            </button>
+          )}
         </div>
       </div>
+  );
+
+  if (embedded) {
+    return panelBody;
+  }
+
+  return (
+    <div className="apple-modal-backdrop" onClick={onClose}>
+      {panelBody}
     </div>
   );
 };

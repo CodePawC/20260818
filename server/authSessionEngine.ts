@@ -40,7 +40,9 @@ export type AuthAuditAction =
   | 'screen_unlocked'
   | 'admin_reset_password'
   | 'admin_unlock_account'
-  | 'admin_audit_switch';
+  | 'admin_audit_switch'
+  | 'partner_portal_authorized'
+  | 'partner_portal_revoked';
 
 export interface AuthAuditLogEntry {
   id: string;

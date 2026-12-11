@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   PartnerOrganization, 
   MedicalEquipment, 
@@ -8,6 +8,9 @@ import {
 import { matchEquipmentToPartner } from '../utils/partnerData';
 import { getEquipmentCalibrationInfo } from '../utils/calibrationUtils';
 import { isHeadNurse, getUserDepartment } from '../utils/authUtils';
+import { canManageMasterDataByPolicy } from '../utils/rbacPolicy';
+import { RadiationPartnerDocsPanel } from './regulatory_special/radiation/RadiationPartnerDocsPanel';
+import { PartnerPortalAccessModal } from './PartnerPortalAccessModal';
 import { 
   Building2, 
   X, 
@@ -36,7 +39,8 @@ import {
   Activity,
   Tag,
   Lock,
-  Stethoscope
+  Stethoscope,
+  KeyRound
 } from 'lucide-react';
 
 interface PartnerDetailModalProps {
@@ -49,6 +53,8 @@ interface PartnerDetailModalProps {
   onViewEquipmentDetail?: (equipment: MedicalEquipment) => void;
   onAddRepairForEquipment?: (equipment?: MedicalEquipment) => void;
   onEditPartner?: (partner: PartnerOrganization) => void;
+  onPartnerUpdated?: (partner: PartnerOrganization) => void;
+  onShowToast?: (message: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
 }
 
 export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
@@ -60,12 +66,30 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
   onFilterByPartner,
   onViewEquipmentDetail,
   onAddRepairForEquipment,
-  onEditPartner
+  onEditPartner,
+  onPartnerUpdated,
+  onShowToast
 }) => {
-  const [activeTab, setActiveTab] = useState<'equipment' | 'profile' | 'history' | 'billing'>('equipment');
+  const [activeTab, setActiveTab] = useState<'equipment' | 'profile' | 'history' | 'billing' | 'radiation_docs'>('equipment');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [isPortalAccessModalOpen, setIsPortalAccessModalOpen] = useState(false);
+  const [portalAccessMode, setPortalAccessMode] = useState<'authorize' | 'revoke'>('authorize');
+  const canManagePortalAuth = canManageMasterDataByPolicy(currentUser);
+
+  const isRadiationTestingPartner = Boolean(
+    partner?.radiationServiceTags && partner.radiationServiceTags.length > 0
+  );
+
+  useEffect(() => {
+    if (!partner) return;
+    if (partner.radiationServiceTags && partner.radiationServiceTags.length > 0) {
+      setActiveTab('radiation_docs');
+    } else {
+      setActiveTab('equipment');
+    }
+  }, [partner?.id]);
 
   const isNurse = isHeadNurse(currentUser);
   const userDept = getUserDepartment(currentUser);
@@ -394,6 +418,24 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
                 <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
                   · {partner.contractStatus}
                 </span>
+                <span
+                  className={`text-xs font-medium ${
+                    partner.portalAuthorized ? 'text-emerald-700' : 'text-[var(--app-text-muted)]'
+                  }`}
+                >
+                  · {partner.portalAuthorized ? '已授权外协登录' : '未授权外协登录'}
+                </span>
+                {isRadiationTestingPartner && (
+                  <span className="text-xs font-medium text-sky-700">
+                    ·{' '}
+                    {[
+                      partner.radiationServiceTags?.includes('personal_dosimetry') && '个人剂量检测单位',
+                      partner.radiationServiceTags?.includes('site_radiation_testing') && '辐射场所检测单位'
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                )}
                 {isNurse && userDept && (
                   <span className="text-xs font-medium text-rose-600 dark:text-rose-400 flex items-center gap-1">
                     <Stethoscope className="w-3 h-3 shrink-0" />
@@ -422,10 +464,29 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {canManagePortalAuth && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPortalAccessMode(partner.portalAuthorized ? 'authorize' : 'authorize');
+                  setIsPortalAccessModalOpen(true);
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition border flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  partner.portalAuthorized
+                    ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : 'bg-slate-900 hover:bg-slate-800 text-white border-slate-900'
+                }`}
+                title="手动管理该单位的外协服务商平台登录权限"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{partner.portalAuthorized ? '登录授权管理' : '授权登录平台'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handlePrint}
-              className="px-3 py-1.5 bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text)] text-xs font-medium rounded-lg transition border border-[var(--app-border)] flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 bg-[var(--app-surface)] hover:bg-[var(--app-surface-subtle)] text-[var(--app-text)] text-xs font-medium rounded-lg transition border border-[var(--app-border)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               title="打印往来单位档案"
             >
               <Printer className="w-3.5 h-3.5 text-[var(--app-text-muted)]" />
@@ -522,7 +583,7 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
 
             <button
               onClick={() => setActiveTab('billing')}
-              className={`py-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition cursor-pointer ${
+              className={`py-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'billing'
                   ? 'border-blue-600 text-blue-600 bg-white shadow-xs rounded-t-lg'
                   : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
@@ -531,6 +592,20 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
               <DollarSign className="w-3.5 h-3.5" />
               <span>合同协议与财务结算</span>
             </button>
+
+            {isRadiationTestingPartner && (
+              <button
+                onClick={() => setActiveTab('radiation_docs')}
+                className={`py-3 px-4 text-xs font-bold border-b-2 flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'radiation_docs'
+                    ? 'border-sky-600 text-sky-700 bg-white shadow-xs rounded-t-lg'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
+                <span>辐射检测合同/发票/报告</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -824,7 +899,84 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
 
           {/* TAB 2: PROFILE & CERTIFICATIONS */}
           {activeTab === 'profile' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-4">
+              {/* Vendor Portal Manual Authorization Control Block */}
+              <div className="bg-white p-4 rounded-lg border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-slate-700 shrink-0" />
+                    <h3 className="text-sm font-semibold text-slate-900">外协服务商平台登录授权</h3>
+                    <span
+                      className={`text-xs font-medium ${
+                        partner.portalAuthorized ? 'text-emerald-700' : 'text-slate-500'
+                      }`}
+                    >
+                      · {partner.portalAuthorized ? '已授权登录' : '未授权登录（默认关闭）'}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span>登录公司正式全称：</span>
+                    <strong className="text-slate-900 font-semibold">{partner.name}</strong>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(partner.name, 'official-name')}
+                      className="text-blue-600 hover:underline text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                    >
+                      {copiedField === 'official-name' ? '已复制全称' : '复制全称'}
+                    </button>
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {partner.portalAuthorized
+                      ? `授权人：${partner.portalAuthorizedBy || '管理员'} · 授权时间：${partner.portalAuthorizedAt || '-'}`
+                      : partner.portalRevokedAt
+                      ? `最近撤销：${partner.portalRevokedBy || '管理员'} · ${partner.portalRevokedAt}`
+                      : '仅院方手动授权开通后，该单位方可使用上方公司正式全称登录外协服务商平台。'}
+                    {partner.portalAuthNote ? ` · 备注：${partner.portalAuthNote}` : ''}
+                  </div>
+                </div>
+
+                {canManagePortalAuth && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {partner.portalAuthorized ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPortalAccessMode('authorize');
+                            setIsPortalAccessModalOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          重置密码 / 备注
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPortalAccessMode('revoke');
+                            setIsPortalAccessModalOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-medium text-rose-700 transition cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          撤销授权
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPortalAccessMode('authorize');
+                          setIsPortalAccessModalOpen(true);
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        手动授权登录
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Contact and Service Station */}
               <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-xs space-y-4">
                 <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
@@ -963,6 +1115,7 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
               </div>
             </div>
           )}
@@ -1117,6 +1270,18 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
             </div>
           )}
 
+          {/* TAB 5: 辐射检测单位专属资料上传与归档 */}
+          {activeTab === 'radiation_docs' && isRadiationTestingPartner && (
+            <RadiationPartnerDocsPanel
+              mode="partner_modal"
+              partnerId={partner.id}
+              partnerName={partner.name}
+              serviceTags={partner.radiationServiceTags}
+              canManage={!isNurse}
+              canUpload={!isNurse}
+            />
+          )}
+
         </div>
 
         {/* 4. Modal Footer */}
@@ -1149,6 +1314,18 @@ export const PartnerDetailModal: React.FC<PartnerDetailModalProps> = ({
         </div>
 
       </div>
+
+      {/* Manual Portal Access Authorization Modal */}
+      <PartnerPortalAccessModal
+        isOpen={isPortalAccessModalOpen}
+        partner={partner}
+        initialMode={portalAccessMode}
+        onClose={() => setIsPortalAccessModalOpen(false)}
+        onSuccess={(updated, message) => {
+          onPartnerUpdated?.(updated);
+          onShowToast?.(message, 'success');
+        }}
+      />
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { PartnerOrganization, PartnerType } from '../types';
+import { PartnerOrganization, PartnerType, RadiationPartnerServiceTag } from '../types';
 import { Building2, X, ShieldCheck, Phone, Mail, MapPin, FileText, CheckCircle2 } from 'lucide-react';
 
 interface AddPartnerModalProps {
@@ -19,6 +19,7 @@ export const AddPartnerModal: React.FC<AddPartnerModalProps> = ({
     name: '',
     shortName: '',
     type: 'manufacturer',
+    radiationServiceTags: [],
     level: '设备生产厂家 / 原厂',
     contactPerson: '',
     contactTitle: '业务对接主管',
@@ -47,17 +48,31 @@ export const AddPartnerModal: React.FC<AddPartnerModalProps> = ({
   });
 
   const [qualInput, setQualInput] = useState<string>('');
-  const [scopeInput, setScopeInput] = useState<string>('');
+  const [formError, setFormError] = useState<string>('');
+
+  const toggleRadiationTag = (tag: RadiationPartnerServiceTag) => {
+    setFormData(prev => {
+      const current = prev.radiationServiceTags || [];
+      const exists = current.includes(tag);
+      const next = exists ? current.filter(t => t !== tag) : [...current, tag];
+      return { ...prev, radiationServiceTags: next };
+    });
+  };
 
   useEffect(() => {
+    setFormError('');
     if (initialData) {
-      setFormData(initialData);
+      setFormData({
+        ...initialData,
+        radiationServiceTags: initialData.radiationServiceTags || []
+      });
     } else {
       setFormData({
         id: `PARTNER-${Date.now()}`,
         name: '',
         shortName: '',
         type: 'manufacturer',
+        radiationServiceTags: [],
         level: '设备生产厂家 / 原厂',
         contactPerson: '',
         contactTitle: '业务对接主管',
@@ -92,7 +107,7 @@ export const AddPartnerModal: React.FC<AddPartnerModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name?.trim()) {
-      alert('请填写单位全称');
+      setFormError('请填写单位全称后再保存');
       return;
     }
 
@@ -101,6 +116,10 @@ export const AddPartnerModal: React.FC<AddPartnerModalProps> = ({
       name: formData.name.trim(),
       shortName: formData.shortName?.trim() || formData.name.trim().slice(0, 8),
       type: formData.type || 'manufacturer',
+      radiationServiceTags:
+        formData.radiationServiceTags && formData.radiationServiceTags.length > 0
+          ? formData.radiationServiceTags
+          : undefined,
       level: formData.level || '设备制造/服务商',
       contactPerson: formData.contactPerson || '业务主管',
       contactTitle: formData.contactTitle || '客户经理',
@@ -255,6 +274,42 @@ export const AddPartnerModal: React.FC<AddPartnerModalProps> = ({
                   <option value="临期需续签">临期需续签</option>
                   <option value="已到期">已到期</option>
                 </select>
+              </div>
+            </div>
+
+            {formError && (
+              <div className="mt-3 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs">
+                {formError}
+              </div>
+            )}
+
+            {/* 辐射检测专项资质标定 */}
+            <div className="mt-3 p-3.5 rounded-lg border border-slate-200 bg-slate-50/80 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
+                  <span>辐射检测专项服务标定（勾选后自动开通合同、发票与检测报告上传归档）</span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={(formData.radiationServiceTags || []).includes('personal_dosimetry')}
+                    onChange={() => toggleRadiationTag('personal_dosimetry')}
+                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  />
+                  <span>标定为个人剂量检测单位</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={(formData.radiationServiceTags || []).includes('site_radiation_testing')}
+                    onChange={() => toggleRadiationTag('site_radiation_testing')}
+                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  />
+                  <span>标定为辐射场所检测单位</span>
+                </label>
               </div>
             </div>
           </div>
@@ -498,6 +553,13 @@ export const AddPartnerModal: React.FC<AddPartnerModalProps> = ({
               className="w-full px-3 py-2 border border-slate-300 rounded-md text-xs font-medium focus:ring-2 focus:ring-blue-500 outline-none"
             />
           </div>
+
+          {/* Default-deny portal access notice */}
+          {!initialData && (
+            <div className="px-3 py-2 rounded-md border border-slate-200 bg-slate-50 text-[11px] text-slate-600 leading-relaxed">
+              新登记的往来单位默认<strong className="text-slate-800">未开通</strong>外协服务商平台登录权限；建档后如需允许对方使用公司正式名称登录，请在单位卡片或全景档案中手动授权。
+            </div>
+          )}
 
           {/* Form Actions */}
           <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">

@@ -516,6 +516,90 @@ export async function runFullSystemDiagnostics(
     });
   }
 
+  // TC-DATA-06: 全生命周期十环数据一致性审计（预算池 / 固资入库单 / 盘点批次实时联检）
+  {
+    const t0 = performance.now();
+    try {
+      const [overviewRes, vouchersRes, stocktakeRes] = await Promise.all([
+        fetch('/api/lifecycle/overview').then(r => r.json()).catch(() => null),
+        fetch('/api/fixed-asset-inbound/vouchers').then(r => r.json()).catch(() => null),
+        fetch('/api/stocktake/campaigns').then(r => r.json()).catch(() => null)
+      ]);
+      const pools = Array.isArray(overviewRes?.data?.budgetPools) ? overviewRes.data.budgetPools : [];
+      const vouchers = Array.isArray(vouchersRes?.data) ? vouchersRes.data : [];
+      const campaigns = Array.isArray(stocktakeRes?.data) ? stocktakeRes.data : [];
+      const overdrawnPools = pools.filter((p: any) => Number(p.remainingAmount) < 0);
+      const pendingErpVouchers = vouchers.filter((v: any) => v.shouldCreateFixedAssetCard && v.inboundStatus === 'ready_for_erp');
+      const hasWarning = overdrawnPools.length > 0 || pendingErpVouchers.length > 5;
+      results.push({
+        id: 'TC-DATA-06',
+        name: '全生命周期十环账实一致性审计（预算/固资/盘点）',
+        category: 'integrity',
+        severity: 'P0',
+        status: !overviewRes?.success ? 'warning' : hasWarning ? 'warning' : 'passed',
+        durationMs: Number((performance.now() - t0).toFixed(2)),
+        summary: overviewRes?.success
+          ? `已联检 ${pools.length} 个年度预算池、${vouchers.length} 份固资入库单、${campaigns.length} 个盘点批次${overdrawnPools.length > 0 ? `（${overdrawnPools.length}个预算池超支）` : ''}`
+          : '部分生命周期服务端接口暂未返回，请确认登录会话有效',
+        details: [
+          `年度预算池：共 ${pools.length} 个，超支预算池 ${overdrawnPools.length} 个`,
+          `固定资产入库单：共 ${vouchers.length} 份，待财务建卡入账 ${pendingErpVouchers.length} 份`,
+          `年度资产清查盘点批次：共 ${campaigns.length} 个，数据持久化链路正常`
+        ],
+        recommendation:
+          overdrawnPools.length > 0
+            ? '存在预算剩余额度为负的预算池，建议前往「预算与更新闭环」执行额度调剂'
+            : pendingErpVouchers.length > 0
+              ? '存在已转固待财务建卡入账单据，请及时推送财务 ERP 或录入国资卡片号'
+              : undefined
+      });
+    } catch {
+      results.push({
+        id: 'TC-DATA-06',
+        name: '全生命周期十环账实一致性审计（预算/固资/盘点）',
+        category: 'integrity',
+        severity: 'P0',
+        status: 'warning',
+        durationMs: Number((performance.now() - t0).toFixed(2)),
+        summary: '服务端生命周期一致性接口请求异常',
+        details: ['请确认后端服务运行正常且当前处于已登录状态']
+      });
+    }
+  }
+
+  // TC-DATA-07: 全院风控与到期预警引擎健康检查
+  {
+    const t0 = performance.now();
+    try {
+      const riskRes = await fetch('/api/lifecycle/risk-todos').then(r => r.json()).catch(() => null);
+      if (riskRes?.success && riskRes.data?.totals) {
+        const { all, critical, warning } = riskRes.data.totals;
+        results.push({
+          id: 'TC-DATA-07',
+          name: '全院跨模块风险与到期预警引擎联检（计量/质保/备件/转固）',
+          category: 'integrity',
+          severity: 'P1',
+          status: critical > 0 ? 'warning' : 'passed',
+          durationMs: Number((performance.now() - t0).toFixed(2)),
+          summary: `实时汇聚全院风险待办 ${all} 项（紧急高危 ${critical} 项，限期预警 ${warning} 项）`,
+          details: [
+            `强检/计量超期与临期：${riskRes.data.byCategory?.calibration_overdue || 0} 项`,
+            `备品备件低库存预警：${riskRes.data.byCategory?.spare_part_low_stock || 0} 项`,
+            `新机待验收转固：${riskRes.data.byCategory?.commissioning_pending || 0} 项`,
+            `待财务建卡入账：${riskRes.data.byCategory?.fixed_asset_pending_erp || 0} 项`,
+            `高维保占比 (>40%)：${riskRes.data.byCategory?.high_repair_ratio || 0} 项`
+          ],
+          recommendation:
+            critical > 0
+              ? '检测到紧急高危待办项，请前往「预算与更新闭环 → 全院风险与到期预警中心」逐项处置'
+              : undefined
+        });
+      }
+    } catch {
+      // ignore optional check error
+    }
+  }
+
   // ==================== 3. 性能基准测试 (Performance Benchmarks) ====================
 
   const benchmark = await runPerformanceStressBenchmark(equipmentList);

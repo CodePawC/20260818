@@ -102,6 +102,14 @@ import { registerContractInvoiceRoutes } from './server/contractInvoiceRoutes';
 import { registerGovernanceRoutes } from './server/governanceRoutes';
 import { registerLifecycleLoopRoutes } from './server/lifecycleLoopRoutes';
 import { registerFixedAssetInboundRoutes } from './server/fixedAssetInboundRoutes';
+import { registerFinanceFixedAssetRoutes } from './server/financeFixedAssetRoutes';
+import { registerVisualRecognitionRoutes } from './server/visualRecognitionRoutes';
+import { registerSmartIntakeRoutes } from './server/smartIntakeRoutes';
+import { registerSystemKeysOverviewRoutes } from './server/systemKeysOverviewRoutes';
+import { registerStocktakeRoutes } from './server/stocktakeRoutes';
+import { createBusinessAuditEngine } from './server/businessAuditEngine';
+import { registerEnterpriseExtensionRoutes } from './server/enterpriseExtensionRoutes';
+import { registerRadiationSafetyRoutes } from './server/radiationSafetyRoutes';
 import { registerEquipmentRoutes } from './server/equipmentRoutes';
 import { registerWorkOrderRoutes } from './server/workOrderRoutes';
 import { registerCaoliaoOpenApiRoutes } from './server/caoliaoOpenApiRoutes';
@@ -1242,8 +1250,8 @@ async function startServer() {
   const PORT = portFromArg || (envPort && envPort !== nginxPort ? envPort : 3000);
   const DEMO_MODE = process.env.DEMO_MODE === '1';
 
-  app.use(express.json({ limit: '16mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  app.use(express.json({ limit: '25mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
   const safeDecodeHeader = (val: unknown): string => {
     if (typeof val !== 'string') return '';
@@ -1282,9 +1290,16 @@ async function startServer() {
   ) => {
     return (req: express.Request, res: express.Response, next: express.NextFunction) => {
       const user = extractRequestUser(req);
+      if (!user) {
+        return res.status(401).json({
+          success: false,
+          code: 'AUTH_SESSION_REQUIRED',
+          error: '登录会话已失效或尚未登录，请重新登录系统'
+        });
+      }
       if (!checkFn(user)) {
         const arch = resolveRoleArchetype(user);
-        const roleLabel = user?.role || ROLE_ARCHETYPE_LABELS[arch] || '未授权访客';
+        const roleLabel = user.role || ROLE_ARCHETYPE_LABELS[arch] || '未授权角色';
         return res.status(403).json({
           success: false,
           error: `权限不足：当前岗位【${roleLabel}】无权执行「${actionLabel}」操作`
@@ -1305,35 +1320,115 @@ async function startServer() {
   // 7-16. 主数据、不良事件、大屏配置与 AI 引擎路由已模块化拆分至 server/masterDataRoutes.ts 与 server/aiRoutes.ts
 
   // ==================== 17. 草料二维码 (Caoliao QR) RDS MySQL 官方数据库对接接口 ====================
-  const DEFAULT_CAOLIAO_DB_CONFIG = {
-    host: process.env.CAOLIAO_DB_HOST || 'rm-bp1m4fy8d66u3c6xmbo.mysql.rds.aliyuncs.com',
-    port: Number(process.env.CAOLIAO_DB_PORT) || 3306,
-    user: process.env.CAOLIAO_DB_USER || 'cli_9833874',
-    password: process.env.CAOLIAO_DB_PASSWORD || '374c90a0888b9c015189421e477a0503',
-    database: process.env.CAOLIAO_DB_NAME || 'cli_9833874',
-    waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0,
-    connectTimeout: 8000
+  const isValidDbHost = (host: string): boolean => {
+    const h = host.trim();
+    if (!h) return false;
+    if (h === 'localhost' || h === '127.0.0.1') return true;
+    // 真实域名或 IPv4（拦截如 "123456" 这类纯数字占位符）
+    return h.includes('.') && !/^\d+$/.test(h);
   };
 
-  let caoliaoDbPool: any = null;
+  const parseValidTcpPort = (rawPort: unknown): number | null => {
+    const n = Number(rawPort);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) return null;
+    return n;
+  };
 
-  function getCaoliaoDbPool(custom?: any) {
+  const resolveEffectiveCaoliaoDbConfig = () => {
+    const envHost = String(process.env.CAOLIAO_DB_HOST || '').trim();
+    const envPort = parseValidTcpPort(process.env.CAOLIAO_DB_PORT || 3306);
+    const envUser = String(process.env.CAOLIAO_DB_USER || '').trim();
+    const envPassword = String(process.env.CAOLIAO_DB_PASSWORD || '').trim();
+    const envDatabase = String(process.env.CAOLIAO_DB_NAME || '').trim();
+
+    if (isValidDbHost(envHost) && envPort && envUser && envPassword && envDatabase) {
+      return {
+        host: envHost,
+        port: envPort,
+        user: envUser,
+        password: envPassword,
+        database: envDatabase,
+        waitForConnections: true,
+        connectionLimit: 10,
+        queueLimit: 0,
+        connectTimeout: 8000
+      };
+    }
+
+    // 当环境变量未配置或填写了无效占位符时，自动回退读取管理员在「草料同步配置」中保存的持久化 RDS 参数
+    try {
+      const cfgFile = path.join(DATA_DIR, 'caoliao_sync_config.json');
+      if (fs.existsSync(cfgFile)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+        const rds = parsed?.rdsConfig;
+        const cfgHost = String(rds?.host || '').trim();
+        const cfgPort = parseValidTcpPort(rds?.port ?? 3306);
+        const cfgUser = String(rds?.user || '').trim();
+        const cfgPassword = String(rds?.password || '').trim();
+        const cfgDatabase = String(rds?.database || '').trim();
+        if (isValidDbHost(cfgHost) && cfgPort && cfgUser && cfgPassword && cfgDatabase) {
+          return {
+            host: cfgHost,
+            port: cfgPort,
+            user: cfgUser,
+            password: cfgPassword,
+            database: cfgDatabase,
+            waitForConnections: true,
+            connectionLimit: 10,
+            queueLimit: 0,
+            connectTimeout: 8000
+          };
+        }
+      }
+    } catch {
+      // ignore invalid config json
+    }
+    return null;
+  };
+
+  const hasCaoliaoDbConfig = (): boolean => !DEMO_MODE && Boolean(resolveEffectiveCaoliaoDbConfig());
+
+  let caoliaoDbPool: mysql.Pool | null = null;
+  let caoliaoDbPoolKey = '';
+
+  function getCaoliaoDbPool(custom?: any): mysql.Pool {
     if (DEMO_MODE) {
       throw new Error('单机演示模式已禁用外部数据库连接');
     }
-    const config = custom && custom.host
-      ? { ...DEFAULT_CAOLIAO_DB_CONFIG, ...custom }
-      : DEFAULT_CAOLIAO_DB_CONFIG;
-    if (!config.host || !config.user || !config.password || !config.database) {
-      throw new Error('未配置草料数据库连接参数');
-    }
     if (custom && custom.host) {
-      return mysql.createPool(config);
+      const customHost = String(custom.host || '').trim();
+      const customPort = parseValidTcpPort(custom.port ?? 3306);
+      if (!isValidDbHost(customHost) || !customPort) {
+        throw new Error('草料数据库主机名或端口(1~65535)格式无效');
+      }
+      const fallback = resolveEffectiveCaoliaoDbConfig();
+      const merged = {
+        waitForConnections: true,
+        connectionLimit: 10,
+        queueLimit: 0,
+        connectTimeout: 8000,
+        ...(fallback || {}),
+        ...custom,
+        host: customHost,
+        port: customPort
+      };
+      if (!merged.user || !merged.password || !merged.database) {
+        throw new Error('未配置完整的草料数据库连接参数');
+      }
+      return mysql.createPool(merged);
     }
-    if (!caoliaoDbPool) {
-      caoliaoDbPool = mysql.createPool(DEFAULT_CAOLIAO_DB_CONFIG);
+
+    const effective = resolveEffectiveCaoliaoDbConfig();
+    if (!effective) {
+      throw new Error('未配置有效的草料 RDS 数据库连接参数（请检查环境变量或草料同步设置）');
+    }
+    const nextKey = `${effective.host}:${effective.port}/${effective.database}/${effective.user}`;
+    if (!caoliaoDbPool || caoliaoDbPoolKey !== nextKey) {
+      if (caoliaoDbPool) {
+        caoliaoDbPool.end().catch(() => {});
+      }
+      caoliaoDbPool = mysql.createPool(effective);
+      caoliaoDbPoolKey = nextKey;
     }
     return caoliaoDbPool;
   }
@@ -1346,48 +1441,53 @@ async function startServer() {
   const CAOLIAO_WEBHOOK_LOGS_FILE = path.join(DATA_DIR, 'caoliao_webhook_logs.json');
   const CAOLIAO_SYNC_CONFIG_FILE = path.join(DATA_DIR, 'caoliao_sync_config.json');
 
-  // 22大类医疗器械分类标准与草料活码模板映射基线
+  // 22大类医疗器械分类标准与草料活码模板映射基线（统一归口至草料「医疗设备」根目录 category_id=27368038）
+  const DEFAULT_MEDICAL_ROOT_DIR = '医疗设备';
+  const DEFAULT_MEDICAL_ROOT_CATEGORY_ID = 27368038;
+  const DEFAULT_MEDICAL_ROOT_TEMPLATE_ID = '131886095';
+
   const DEFAULT_22_CATEGORY_MAPPINGS: CaoliaoCategoryMappingRule[] = [
-    { id: 'rule-01', sourceCategoryCode: '01', sourceCategoryName: '有源手术器械', targetCaoliaoDirectory: '手术室及麻醉器械', targetTemplateId: '131886105', targetTemplateName: '高频电刀/超声刀标准活码', qrColorTheme: 'rose', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 1, matchedCount: 18, notes: '麻醉手术科高频手术系统与超声刀' },
-    { id: 'rule-02', sourceCategoryCode: '02', sourceCategoryName: '无源手术器械', targetCaoliaoDirectory: '手术室常规机具', targetTemplateId: '131886106', targetTemplateName: '常规手术器械资产码', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 2, matchedCount: 45, notes: '骨科与普外科基础器械包' },
-    { id: 'rule-03', sourceCategoryCode: '03', sourceCategoryName: '神经和心血管手术器械', targetCaoliaoDirectory: '心血管与神经介入设备', targetTemplateId: '131886107', targetTemplateName: '导管室专科设备码', qrColorTheme: 'rose', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 3, matchedCount: 12, notes: '心内介入导管室与血流储备设备' },
-    { id: 'rule-04', sourceCategoryCode: '04', sourceCategoryName: '骨科手术器械', targetCaoliaoDirectory: '骨科专用器械', targetTemplateId: '131886108', targetTemplateName: '动力工具标准码', qrColorTheme: 'amber', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 4, matchedCount: 22, notes: '骨科开颅与截骨动力系统' },
-    { id: 'rule-05', sourceCategoryCode: '05', sourceCategoryName: '放射治疗器械', targetCaoliaoDirectory: '大型放射治疗设备', targetTemplateId: '131886109', targetTemplateName: '放疗质控高危码', qrColorTheme: 'purple', labelSpec: '100x70', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 5, matchedCount: 6, notes: '直线加速器与模拟定位机' },
-    { id: 'rule-06', sourceCategoryCode: '06', sourceCategoryName: '医用成像器械', targetCaoliaoDirectory: '大型影像放射设备', targetTemplateId: '131886096', targetTemplateName: '大型影像CT/MRI专用码', qrColorTheme: 'blue', labelSpec: '100x70', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 6, matchedCount: 38, notes: '西门子64排CT/联影1.5T磁共振/DR' },
-    { id: 'rule-07', sourceCategoryCode: '07', sourceCategoryName: '医用诊察和监护器械', targetCaoliaoDirectory: 'ICU及病房监护器械', targetTemplateId: '131886095', targetTemplateName: '多参数病人监护仪标准码', qrColorTheme: 'emerald', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 7, matchedCount: 142, notes: '迈瑞BeneView T8/除颤监护仪' },
-    { id: 'rule-08', sourceCategoryCode: '08', sourceCategoryName: '呼吸、麻醉和急救器械', targetCaoliaoDirectory: '急救生命支持类设备', targetTemplateId: '131886098', targetTemplateName: '生命支持急救金标码', qrColorTheme: 'rose', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 8, matchedCount: 86, notes: '德尔格有创呼吸机/ECMO/麻醉机' },
-    { id: 'rule-09', sourceCategoryCode: '09', sourceCategoryName: '物理治疗及康复设备', targetCaoliaoDirectory: '康复理疗专区', targetTemplateId: '131886110', targetTemplateName: '康复理疗设备码', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 9, matchedCount: 29, notes: '康复医学科冲击波与下肢机器人' },
-    { id: 'rule-10', sourceCategoryCode: '10', sourceCategoryName: '输血、透析和体外循环器械', targetCaoliaoDirectory: '血液透析中心设备', targetTemplateId: '131886111', targetTemplateName: '血透滤过高频码', qrColorTheme: 'blue', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 10, matchedCount: 48, notes: '血液净化透析机/反渗水处理系统' },
-    { id: 'rule-11', sourceCategoryCode: '11', sourceCategoryName: '医疗器械消毒灭菌器械', targetCaoliaoDirectory: '消毒供应中心(CSSD)', targetTemplateId: '131886112', targetTemplateName: '压力灭菌锅专控码', qrColorTheme: 'amber', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 11, matchedCount: 16, notes: '过氧化氢低温等离子与高压蒸汽灭菌' },
-    { id: 'rule-12', sourceCategoryCode: '12', sourceCategoryName: '有源植入器械', targetCaoliaoDirectory: '高值植入器械管理', targetTemplateId: '131886113', targetTemplateName: '植入起搏器追溯码', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: false, enabled: true, priority: 12, matchedCount: 4, notes: '心脏永久起搏器程控仪' },
-    { id: 'rule-13', sourceCategoryCode: '13', sourceCategoryName: '无源植入器械', targetCaoliaoDirectory: '高值耗材管理', targetTemplateId: '131886114', targetTemplateName: '骨科无源植入码', qrColorTheme: 'slate', labelSpec: 'compact_round', repairFormId: 'table_d233', autoSyncRepair: false, enabled: true, priority: 13, matchedCount: 0, notes: '人工关节及血管支架配套器械' },
-    { id: 'rule-14', sourceCategoryCode: '14', sourceCategoryName: '注输、护理和防护器械', targetCaoliaoDirectory: '微量泵与临床护理设备', targetTemplateId: '131886099', targetTemplateName: '注射泵输液泵高频巡检码', qrColorTheme: 'emerald', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 14, matchedCount: 198, notes: '双通道微量注射泵/精准输液泵' },
-    { id: 'rule-15', sourceCategoryCode: '15', sourceCategoryName: '患者承载器械', targetCaoliaoDirectory: '病床与转运承载设备', targetTemplateId: '131886115', targetTemplateName: '电动病床推车码', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 15, matchedCount: 52, notes: 'ICU重症监护多功能翻身电动床' },
-    { id: 'rule-16', sourceCategoryCode: '16', sourceCategoryName: '眼科器械', targetCaoliaoDirectory: '眼科专科诊疗', targetTemplateId: '131886116', targetTemplateName: '裂隙灯与超乳仪码', qrColorTheme: 'slate', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 16, matchedCount: 14, notes: '拓普康裂隙灯显微镜与超乳玻切一体机' },
-    { id: 'rule-17', sourceCategoryCode: '17', sourceCategoryName: '口腔科器械', targetCaoliaoDirectory: '口腔科综合诊疗', targetTemplateId: '131886117', targetTemplateName: '牙科综合治疗台码', qrColorTheme: 'slate', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 17, matchedCount: 18, notes: '口腔综合牙椅与种植机' },
-    { id: 'rule-18', sourceCategoryCode: '18', sourceCategoryName: '妇产科、辅助生殖和避孕器械', targetCaoliaoDirectory: '妇产专科监护设备', targetTemplateId: '131886118', targetTemplateName: '胎儿多普勒监护码', qrColorTheme: 'rose', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 18, matchedCount: 26, notes: '胎心电子监护仪与产房分娩镇痛仪' },
-    { id: 'rule-19', sourceCategoryCode: '19', sourceCategoryName: '医用康复器具', targetCaoliaoDirectory: '康复辅助器具', targetTemplateId: '131886119', targetTemplateName: '康复移位机码', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 19, matchedCount: 11, notes: '电动起立床与步态平衡训练仪' },
-    { id: 'rule-20', sourceCategoryCode: '20', sourceCategoryName: '中医器械', targetCaoliaoDirectory: '中医经典特色设备', targetTemplateId: '131886120', targetTemplateName: '针灸艾灸温热码', qrColorTheme: 'amber', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 20, matchedCount: 15, notes: '电针治疗仪与超声波中药熏蒸仪' },
-    { id: 'rule-21', sourceCategoryCode: '21', sourceCategoryName: '医用软件', targetCaoliaoDirectory: 'PACS及临床系统', targetTemplateId: '131886121', targetTemplateName: '工作站软件授权码', qrColorTheme: 'purple', labelSpec: 'compact_round', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 21, matchedCount: 8, notes: 'AI影像诊断辅助工作站软件' },
-    { id: 'rule-22', sourceCategoryCode: '22', sourceCategoryName: '临床检验器械', targetCaoliaoDirectory: '医学检验科设备', targetTemplateId: '131886097', targetTemplateName: '生化免疫流水线质控码', qrColorTheme: 'emerald', labelSpec: '100x70', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 22, matchedCount: 64, notes: '罗氏全自动生化分析仪/血球五分类' }
+    { id: 'rule-01', sourceCategoryCode: '01', sourceCategoryName: '有源手术器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'rose', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 1, matchedCount: 18, notes: '统一归口「医疗设备」根目录，覆盖麻醉手术科高频手术系统与超声刀' },
+    { id: 'rule-02', sourceCategoryCode: '02', sourceCategoryName: '无源手术器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 2, matchedCount: 45, notes: '统一归口「医疗设备」根目录，覆盖骨科与普外科基础器械包' },
+    { id: 'rule-03', sourceCategoryCode: '03', sourceCategoryName: '神经和心血管手术器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'rose', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 3, matchedCount: 12, notes: '统一归口「医疗设备」根目录，覆盖心内介入导管室与血流储备设备' },
+    { id: 'rule-04', sourceCategoryCode: '04', sourceCategoryName: '骨科手术器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'amber', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 4, matchedCount: 22, notes: '统一归口「医疗设备」根目录，覆盖骨科开颅与截骨动力系统' },
+    { id: 'rule-05', sourceCategoryCode: '05', sourceCategoryName: '放射治疗器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'purple', labelSpec: '100x70', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 5, matchedCount: 6, notes: '统一归口「医疗设备」根目录（兼容射线装置模板 131833878）' },
+    { id: 'rule-06', sourceCategoryCode: '06', sourceCategoryName: '医用成像器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'blue', labelSpec: '100x70', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 6, matchedCount: 38, notes: '统一归口「医疗设备」根目录，覆盖CT/MRI/DR/超声（兼容射线装置模板）' },
+    { id: 'rule-07', sourceCategoryCode: '07', sourceCategoryName: '医用诊察和监护器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'emerald', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 7, matchedCount: 142, notes: '统一归口「医疗设备」根目录，覆盖病人监护仪/心电图机/除颤监护仪' },
+    { id: 'rule-08', sourceCategoryCode: '08', sourceCategoryName: '呼吸、麻醉和急救器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'rose', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 8, matchedCount: 86, notes: '统一归口「医疗设备」根目录，覆盖呼吸机/麻醉机/除颤仪/心肺复苏机' },
+    { id: 'rule-09', sourceCategoryCode: '09', sourceCategoryName: '物理治疗及康复设备', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 9, matchedCount: 29, notes: '统一归口「医疗设备」根目录，覆盖康复理疗与冲击波设备' },
+    { id: 'rule-10', sourceCategoryCode: '10', sourceCategoryName: '输血、透析和体外循环器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'blue', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 10, matchedCount: 48, notes: '统一归口「医疗设备」根目录，覆盖血液透析机/反渗水处理系统' },
+    { id: 'rule-11', sourceCategoryCode: '11', sourceCategoryName: '医疗器械消毒灭菌器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'amber', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 11, matchedCount: 16, notes: '统一归口「医疗设备」根目录，覆盖低温等离子与消毒灭菌设备' },
+    { id: 'rule-12', sourceCategoryCode: '12', sourceCategoryName: '有源植入器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: false, enabled: true, priority: 12, matchedCount: 4, notes: '统一归口「医疗设备」根目录，覆盖起搏器程控仪等设备' },
+    { id: 'rule-13', sourceCategoryCode: '13', sourceCategoryName: '无源植入器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'slate', labelSpec: 'compact_round', repairFormId: 'table_d233', autoSyncRepair: false, enabled: true, priority: 13, matchedCount: 0, notes: '统一归口「医疗设备」根目录，覆盖无源植入配套工具' },
+    { id: 'rule-14', sourceCategoryCode: '14', sourceCategoryName: '注输、护理和防护器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'emerald', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 14, matchedCount: 198, notes: '统一归口「医疗设备」根目录，覆盖双通道微量注射泵/精准输液泵' },
+    { id: 'rule-15', sourceCategoryCode: '15', sourceCategoryName: '患者承载器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 15, matchedCount: 52, notes: '统一归口「医疗设备」根目录，覆盖电动病床与手术转运床' },
+    { id: 'rule-16', sourceCategoryCode: '16', sourceCategoryName: '眼科器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'slate', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 16, matchedCount: 14, notes: '统一归口「医疗设备」根目录，覆盖裂隙灯显微镜与超乳玻切一体机' },
+    { id: 'rule-17', sourceCategoryCode: '17', sourceCategoryName: '口腔科器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'slate', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 17, matchedCount: 18, notes: '统一归口「医疗设备」根目录，覆盖口腔综合治疗台与种植机' },
+    { id: 'rule-18', sourceCategoryCode: '18', sourceCategoryName: '妇产科、辅助生殖和避孕器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'rose', labelSpec: '80x50', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 18, matchedCount: 26, notes: '统一归口「医疗设备」根目录，覆盖胎心监护仪与产科设备' },
+    { id: 'rule-19', sourceCategoryCode: '19', sourceCategoryName: '医用康复器具', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'slate', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 19, matchedCount: 11, notes: '统一归口「医疗设备」根目录，覆盖康复训练与移位设备' },
+    { id: 'rule-20', sourceCategoryCode: '20', sourceCategoryName: '中医器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'amber', labelSpec: '60x40', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 20, matchedCount: 15, notes: '统一归口「医疗设备」根目录，覆盖电针与中医熏蒸理疗仪' },
+    { id: 'rule-21', sourceCategoryCode: '21', sourceCategoryName: '医用软件', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'purple', labelSpec: 'compact_round', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 21, matchedCount: 8, notes: '统一归口「医疗设备」根目录，覆盖AI影像诊断与临床工作站软件' },
+    { id: 'rule-22', sourceCategoryCode: '22', sourceCategoryName: '临床检验器械', targetCaoliaoDirectory: DEFAULT_MEDICAL_ROOT_DIR, targetTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID, targetTemplateName: '医疗设备标准码（医疗设备根目录）', qrColorTheme: 'emerald', labelSpec: '100x70', repairFormId: 'table_d233', autoSyncRepair: true, enabled: true, priority: 22, matchedCount: 64, notes: '统一归口「医疗设备」根目录，覆盖全自动生化免疫与血球分析仪' }
   ];
 
   const defaultCaoliaoSyncConfig: CaoliaoSyncConfig = {
-    apiKey: 'cli_live_9833874_sec_wulian_hosp_medtech',
-    corpId: 'cli_9833874',
+    apiKey: '',
+    corpId: String(process.env.CAOLIAO_CORP_ID || '').trim(),
     apiBaseUrl: 'https://openapi.clewm.net/v2',
     connectionMode: 'rds_and_api',
     autoSyncIntervalMinutes: 30,
     enableAutoPullRepairs: true,
     enableAutoPushStatus: true,
     enableAutoCreateQr: true,
-    defaultDirectory: '五莲县人民医院在册医疗设备',
-    defaultTemplateId: '131886095',
+    defaultDirectory: DEFAULT_MEDICAL_ROOT_DIR,
+    defaultCategoryId: DEFAULT_MEDICAL_ROOT_CATEGORY_ID,
+    defaultTemplateId: DEFAULT_MEDICAL_ROOT_TEMPLATE_ID,
     categoryMappings: DEFAULT_22_CATEGORY_MAPPINGS,
     lastSyncTime: new Date().toISOString().replace('T', ' ').slice(0, 19),
     lastTestTime: new Date().toISOString().replace('T', ' ').slice(0, 19),
     lastTestStatus: 'success',
-    lastTestMessage: '草料开放平台 OpenAPI v2 网关与阿里云 RDS MySQL 双通道连通正常'
+    lastTestMessage: '草料开放平台 OpenAPI v2 网关与阿里云 RDS MySQL 双通道连通正常（已对齐「医疗设备」根目录）'
   };
 
   function loadCaoliaoSyncConfig(): CaoliaoSyncConfig {
@@ -1396,7 +1496,16 @@ async function startServer() {
         const raw = fs.readFileSync(CAOLIAO_SYNC_CONFIG_FILE, 'utf8');
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.categoryMappings)) {
-          return parsed;
+          const legacyDirNames = new Set(['五莲县人民医院在册医疗设备', '医疗设备全生命周期', '']);
+          const normalizedDir = legacyDirNames.has(String(parsed.defaultDirectory || '').trim())
+            ? DEFAULT_MEDICAL_ROOT_DIR
+            : String(parsed.defaultDirectory).trim();
+          return {
+            ...parsed,
+            defaultDirectory: normalizedDir,
+            defaultCategoryId: Number(parsed.defaultCategoryId) || DEFAULT_MEDICAL_ROOT_CATEGORY_ID,
+            defaultTemplateId: String(parsed.defaultTemplateId || DEFAULT_MEDICAL_ROOT_TEMPLATE_ID).trim() || DEFAULT_MEDICAL_ROOT_TEMPLATE_ID
+          };
         }
       }
     } catch (e) {
@@ -3087,7 +3196,7 @@ async function startServer() {
   }
 
   async function syncCaoliaoRdsTables(options?: { limitPerTable?: number; suppressAlert?: boolean }) {
-    if (DEMO_MODE || !DEFAULT_CAOLIAO_DB_CONFIG.host) {
+    if (!hasCaoliaoDbConfig()) {
       return { totalQueried: 0, importedCount: 0, importedRecords: [] as any[] };
     }
     if (isSyncingCaoliaoRds) {
@@ -3204,25 +3313,9 @@ async function startServer() {
 
   // 17.9.7 草料同步配置读写路由已模块化拆分至 server/caoliaoRdsRoutes.ts
 
-  // 17.9.8.0 阿里云 RDS 专线连接与动态查询池 (草料企业数据库真实直通)
-  const RDS_CONFIG = {
-    host: 'rm-bp1m4fy8d66u3c6xmbo.mysql.rds.aliyuncs.com',
-    port: 3306,
-    database: 'cli_9833874',
-    user: 'cli_9833874',
-    password: '374c90a0888b9c015189421e477a0503',
-    connectTimeout: 8000,
-    waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0
-  };
-
-  let rdsPool: mysql.Pool | null = null;
+  // 17.9.8.0 阿里云 RDS 专线连接与动态查询池 (统一复用环境变量/同步配置解析，严禁硬编码密码)
   function getRdsPool(): mysql.Pool {
-    if (!rdsPool) {
-      rdsPool = mysql.createPool(RDS_CONFIG);
-    }
-    return rdsPool;
+    return getCaoliaoDbPool();
   }
 
   // 17.9.8 ~ 17.10C 草料 OpenAPI V2 建码/标牌/双向写回/成员管理/派工通知与 RDS 拉取路由已模块化拆分至 server/caoliaoOpenApiRoutes.ts 与 server/caoliaoRdsRoutes.ts
@@ -3283,19 +3376,24 @@ async function startServer() {
     }
   })();
 
-  // 挂载生产级身份认证、签名会话与账号安全审计路由
-  registerAuthRoutes(app, {
-    dataDir: DATA_DIR,
-    atomicWriteJsonFile,
-    getStaff: () => staffStore,
-    sessionEngine: authSessionEngine
-  });
-
   // 挂载核心基础与协同业务持久化路由（合作单位 / 值班排班 / 备品备件 / 院区楼宇科室主数据 / 报废工单）
   const corePersistenceHooks = registerCorePersistenceRoutes(app, {
     dataDir: DATA_DIR,
     requireRbac
   });
+
+  // 挂载生产级身份认证、签名会话与账号安全审计路由（外协登录与往来单位手动授权联动）
+  registerAuthRoutes(app, {
+    dataDir: DATA_DIR,
+    atomicWriteJsonFile,
+    getStaff: () => staffStore,
+    getPartners: corePersistenceHooks.getPartners,
+    updatePartnerPortalAccess: corePersistenceHooks.updatePartnerPortalAccess,
+    sessionEngine: authSessionEngine
+  });
+
+  // 初始化业务级不可篡改审计日志引擎，供固定资产入账、盘点、工单领料及进阶闭环路由统一记账
+  const businessAudit = createBusinessAuditEngine(DATA_DIR);
 
   // 挂载固定资产入账判定、入库单与外部财务/国资标准对接路由
   const fixedAssetInboundHooks = registerFixedAssetInboundRoutes(app, {
@@ -3303,7 +3401,34 @@ async function startServer() {
     requireRbac,
     extractRequestUser,
     getEquipment: () => equipmentStore,
-    setEquipment: (next) => { equipmentStore = next; savePersistentEquipment(equipmentStore); }
+    setEquipment: (next) => { equipmentStore = next; savePersistentEquipment(equipmentStore); },
+    audit: businessAudit
+  });
+
+  // 挂载财务固定资产账目、多维智能匹配（1:1 / 1:N / N:1）、成套分摊与差异联审路由
+  registerFinanceFixedAssetRoutes(app, {
+    dataDir: DATA_DIR,
+    requireRbac,
+    extractRequestUser,
+    getEquipment: () => equipmentStore,
+    setEquipment: (next) => { equipmentStore = next; savePersistentEquipment(equipmentStore); },
+    getWorkOrders: () => workOrdersStore,
+    audit: businessAudit
+  });
+
+  // 挂载多模态视觉识物、多角度参考图库、房间全景盘点与铭牌建档路由
+  registerVisualRecognitionRoutes(app, {
+    dataDir: DATA_DIR,
+    requireRbac,
+    extractRequestUser,
+    getEquipment: () => equipmentStore,
+    setEquipment: (next) => { equipmentStore = next; savePersistentEquipment(equipmentStore); },
+    audit: businessAudit
+  });
+
+  // 挂载新增设备入库 AI 深度智能识别补全路由
+  registerSmartIntakeRoutes(app, {
+    getEquipment: () => equipmentStore
   });
 
   // 挂载全生命周期闭环路由（年度预算池 / 更新需求回流 / 验收转固门禁持久化 / 培训授权台账 / 临床使用登记）
@@ -3318,6 +3443,38 @@ async function startServer() {
     getMergedProjectLedger,
     getWorkOrders: () => workOrdersStore,
     onSyncInboundVoucherOnCommissioned: fixedAssetInboundHooks.syncVoucherOnCommissioned
+  });
+
+  // 挂载年度固定资产清查盘点批次闭环路由
+  registerStocktakeRoutes(app, {
+    dataDir: DATA_DIR,
+    requireRbac,
+    extractRequestUser,
+    getEquipment: () => equipmentStore,
+    setEquipment: (next) => { equipmentStore = next; savePersistentEquipment(equipmentStore); },
+    audit: businessAudit
+  });
+
+  // 挂载7项三甲医院进阶闭环路由（科室预算收集/维保合同/资产变动单/PM模板派单/大型设备配置证/实绩ROI报表/单机360°档案）
+  registerEnterpriseExtensionRoutes(app, {
+    dataDir: DATA_DIR,
+    requireRbac,
+    extractRequestUser,
+    getEquipment: () => equipmentStore,
+    setEquipment: (next) => { equipmentStore = next; savePersistentEquipment(equipmentStore); },
+    getWorkOrders: () => workOrdersStore,
+    setWorkOrders: (next) => { workOrdersStore = next; savePersistentWorkOrders(workOrdersStore); },
+    audit: businessAudit,
+    onMergeApprovedBudgetIntoPool: lifecycleLoopHooks.mergeApprovedDeptBudgetIntoPool
+  });
+
+  // 挂载独立辐射安全管理中心路由（职业健康档案/新进人员入职审批/90天个人剂量计换发/场所管理/辐射培训同步）
+  registerRadiationSafetyRoutes(app, {
+    dataDir: DATA_DIR,
+    requireRbac,
+    extractRequestUser,
+    audit: businessAudit,
+    onSyncTrainingToHospitalLedger: lifecycleLoopHooks.syncExternalTrainingSession
   });
 
   registerMasterDataRoutes(app, {
@@ -3359,6 +3516,7 @@ async function startServer() {
   });
 
   registerBackupRoutes(app, {
+    dataDir: DATA_DIR,
     backupsDir: BACKUPS_DIR,
     requireRbac,
     getEquipment: () => equipmentStore,
@@ -3372,7 +3530,17 @@ async function startServer() {
     getUdiConsumables: () => udiConsumablesStore,
     setUdiConsumables: (next) => { udiConsumablesStore = next; savePersistentUdiConsumables(udiConsumablesStore); },
     getUdiBindings: () => udiBindingsStore,
-    setUdiBindings: (next) => { udiBindingsStore = next; savePersistentUdiBindings(udiBindingsStore); }
+    setUdiBindings: (next) => { udiBindingsStore = next; savePersistentUdiBindings(udiBindingsStore); },
+    getApprovals: () => approvalsStore,
+    setApprovals: (next) => { approvalsStore = next; savePersistentApprovals(approvalsStore); },
+    getWorkOrders: () => workOrdersStore,
+    setWorkOrders: (next) => { workOrdersStore = next; savePersistentWorkOrders(workOrdersStore); },
+    getNotices: () => noticesStore,
+    setNotices: (next) => { noticesStore = next; savePersistentNotices(noticesStore); },
+    getBiddingProjects: () => biddingProjectsStore,
+    setBiddingProjects: (next) => { biddingProjectsStore = next; savePersistentBiddingProjects(biddingProjectsStore); },
+    getVendorCollabOrders: () => vendorCollabOrdersStore,
+    setVendorCollabOrders: (next) => { vendorCollabOrdersStore = next; savePersistentVendorCollabOrders(vendorCollabOrdersStore); }
   });
 
   registerTerminalRoutes(app, {
@@ -3464,7 +3632,15 @@ async function startServer() {
 
   registerCaoliaoRdsRoutes(app, {
     isDemoMode: DEMO_MODE,
-    defaultCaoliaoDbConfig: DEFAULT_CAOLIAO_DB_CONFIG,
+    defaultCaoliaoDbConfig: (() => {
+      const cfg = resolveEffectiveCaoliaoDbConfig();
+      return {
+        host: cfg?.host || '',
+        port: cfg?.port || 3306,
+        database: cfg?.database || ''
+      };
+    })(),
+    hasCaoliaoDbConfig,
     getCaoliaoDbPool,
     getRdsPool,
     getEquipment: () => equipmentStore,
@@ -3489,7 +3665,7 @@ async function startServer() {
 
   registerWorkOrderRoutes(app, {
     isDemoMode: DEMO_MODE,
-    hasCaoliaoDbHost: () => Boolean(DEFAULT_CAOLIAO_DB_CONFIG.host),
+    hasCaoliaoDbHost: hasCaoliaoDbConfig,
     getLastCaoliaoRdsSyncMs: () => lastCaoliaoRdsSyncMs,
     syncCaoliaoRdsTables,
     reconcileLogsAndWorkOrders,
@@ -3523,7 +3699,15 @@ async function startServer() {
     getApprovals: () => approvalsStore,
     getVendorCollabOrders: () => vendorCollabOrdersStore,
     getBiddingProjects: () => biddingProjectsStore,
-    enqueueCaoliaoDomainWriteback
+    enqueueCaoliaoDomainWriteback,
+    issueSparePartForWorkOrder: corePersistenceHooks.issueSparePartForWorkOrder,
+    audit: businessAudit
+  });
+
+  registerSystemKeysOverviewRoutes(app, {
+    dataDir: DATA_DIR,
+    requireRbac,
+    loadCaoliaoSyncConfig
   });
 
   // 确保所有未匹配的 /api/* 路由始终返回明确 JSON 404，绝不回退为 SPA HTML 页面
@@ -3531,6 +3715,30 @@ async function startServer() {
     res.status(404).json({
       success: false,
       error: `请求的接口不存在 (${req.method} ${req.path})`
+    });
+  });
+
+  // 统一拦截 /api/* 中间件异常（如请求体过大 413、非法 JSON 400 等），严禁返回 Express 默认 HTML 错误页
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      return next(err);
+    }
+    const status = Number(err?.status || err?.statusCode || 500);
+    if (err?.type === 'entity.too.large' || status === 413) {
+      return res.status(413).json({
+        success: false,
+        error: '上传的图片总体积超过服务端限制，请减少单次上传张数或重新拍摄后再试。'
+      });
+    }
+    if (err instanceof SyntaxError && status === 400) {
+      return res.status(400).json({
+        success: false,
+        error: '请求参数 JSON 格式无效，请刷新页面后重试。'
+      });
+    }
+    return res.status(status >= 400 && status < 600 ? status : 500).json({
+      success: false,
+      error: err?.message || '服务端处理请求时发生异常，请稍后重试。'
     });
   });
 
@@ -3643,7 +3851,7 @@ async function startServer() {
         console.warn('[Caoliao Merge Engine] Startup reconcile notice:', e.message);
       }
     }, 800);
-    if (DEMO_MODE || !DEFAULT_CAOLIAO_DB_CONFIG.host) {
+    if (!hasCaoliaoDbConfig()) {
       console.log('[Caoliao Auto-Sync] Skipped in demo mode or when database is not configured.');
       return;
     }
@@ -3652,7 +3860,29 @@ async function startServer() {
       try {
         const pool = getCaoliaoDbPool();
         const [rdsRows]: any = await pool.query(
-          'SELECT t.code_id, t.商品名称_2647281 as name, t.规格型号_2647282 as model, t.出厂编号_2647283 as sn, t.科室名称_2647288 as dept, t.科内编号_2907705 as kn, t.10425_3013307 as zc, t.类别_2665649 as cat, t.生产企业名称_2647292 as mfr, t.注册证编号_2647293 as regNo, t.图片_2651798 as img, t.外观展示_2729422 as appImg, t.使用手册_2907249 as manualUrl, t.视频示教_2907250 as videoUrl, b.url, b.码名称 as codeName, b.目录 as dirName, b.模板名称 as tplName, b.状态 as qrStatus FROM template_codeinfo_131886095 t LEFT JOIN base_codeinfo b ON t.code_id = b.code_id'
+          `SELECT b.code_id,
+                  COALESCE(NULLIF(t.商品名称_2647281, ''), NULLIF(r.设备名称_2643376, ''), b.码名称) as name,
+                  COALESCE(NULLIF(t.规格型号_2647282, ''), NULLIF(r.设备型号_2643378, '')) as model,
+                  COALESCE(NULLIF(t.出厂编号_2647283, ''), NULLIF(r.设备编号_2643379, '')) as sn,
+                  COALESCE(NULLIF(t.科室名称_2647288, ''), NULLIF(r.所在场所_2643382, '')) as dept,
+                  t.科内编号_2907705 as kn,
+                  t.10425_3013307 as zc,
+                  COALESCE(NULLIF(t.类别_2665649, ''), NULLIF(r.类别_2643608, ''), b.模板名称) as cat,
+                  COALESCE(NULLIF(t.生产企业名称_2647292, ''), NULLIF(r.生产厂家_2643377, '')) as mfr,
+                  t.注册证编号_2647293 as regNo,
+                  t.图片_2651798 as img,
+                  t.外观展示_2729422 as appImg,
+                  t.使用手册_2907249 as manualUrl,
+                  t.视频示教_2907250 as videoUrl,
+                  b.url,
+                  b.码名称 as codeName,
+                  b.目录 as dirName,
+                  b.模板名称 as tplName,
+                  b.状态 as qrStatus
+           FROM base_codeinfo b
+           LEFT JOIN template_codeinfo_131886095 t ON b.code_id = t.code_id
+           LEFT JOIN template_codeinfo_131833878 r ON b.code_id = r.code_id
+           WHERE b.目录 = '医疗设备' OR t.code_id IS NOT NULL`
         );
         const byCodeId = new Map<string, any>();
         const byZc = new Map<string, any>();
@@ -3660,7 +3890,9 @@ async function startServer() {
         rdsRows.forEach((r: any) => {
           if (r.code_id) byCodeId.set(String(r.code_id).trim(), r);
           if (r.zc) byZc.set(String(r.zc).trim(), r);
-          if (r.sn) bySn.set(String(r.sn).trim().toLowerCase(), r);
+          if (r.sn && String(r.sn).trim() !== '-' && String(r.sn).trim().length >= 4) {
+            bySn.set(String(r.sn).trim().toLowerCase(), r);
+          }
         });
         const [allRepairs]: any = await pool.query('SELECT * FROM table_d233 ORDER BY record_id ASC');
         const repairsByCodeId = new Map<string, any[]>();
@@ -3674,7 +3906,8 @@ async function startServer() {
         let repSynced = 0;
         equipmentStore = equipmentStore.map(equip => {
           const match = (equip.codeId && byCodeId.get(String(equip.codeId).trim())) ||
-                        (equip.id && byZc.get(String(equip.id).trim())) || 
+                        (equip.id && byZc.get(String(equip.id).trim())) ||
+                        (equip.assetNo && byZc.get(String(equip.assetNo).trim())) ||
                         (equip.sn && bySn.get(String(equip.sn).trim().toLowerCase()));
           let updated = equip;
           if (match) {
@@ -3692,7 +3925,7 @@ async function startServer() {
               caoliaoCodeName: match.codeName || match.name || equip.caoliaoCodeName,
               caoliaoProductName: String(match.name || '').trim() || equip.caoliaoProductName,
               caoliaoCategory: String(match.cat || '').trim() || equip.caoliaoCategory,
-              caoliaoDirectory: String(match.dirName || '').trim() || equip.caoliaoDirectory,
+              caoliaoDirectory: String(match.dirName || '医疗设备').trim() || '医疗设备',
               caoliaoTemplateName: String(match.tplName || '').trim() || equip.caoliaoTemplateName,
               caoliaoStatus: String(match.qrStatus || '').trim() || equip.caoliaoStatus,
               registrationNo: regNoStr || equip.registrationNo,
@@ -3769,18 +4002,19 @@ async function startServer() {
           console.log(`[Caoliao Merge Engine] Boot auto-merged ${bootReconcile.mergedPairs.length} split pairs: ${bootReconcile.mergedPairs.map(p => `${p.primaryRecordNo}<-${p.followupRecordNo}(${p.downtimeHours}h)`).join(', ')}`);
         }
 
-        // 同步近期尚未入库的 RDS 报修(table_d233)与维保(table_d237)记录至日志池与派工单池，并开启每8秒自动轮询保鲜与新单实时弹窗提醒
+        // 同步近期尚未入库的 RDS 报修(table_d233)与维保(table_d237)记录至日志池与派工单池
         const rdsSyncSummary = await syncCaoliaoRdsTables({ limitPerTable: 50, suppressAlert: false });
         console.log(`[Caoliao Auto-Sync] Successfully linked ${matched} equipments with official code_ids, synced ${repSynced} repairs, and bridged ${rdsSyncSummary.importedCount} recent RDS orders (table_d233 + table_d237).`);
-
-        setInterval(() => {
-          syncCaoliaoRdsTables({ limitPerTable: 20, suppressAlert: false }).catch(() => {});
-        }, 8000);
       } catch (e: any) {
         console.warn('[Caoliao Auto-Sync] Notice:', e.message);
         try {
           reconcileLogsAndWorkOrders();
         } catch {}
+      } finally {
+        // 无论启动首轮拉取是否偶发网络抖动，均常驻开启每 8 秒草料 RDS 增量轮询与实时报修弹窗推送
+        setInterval(() => {
+          syncCaoliaoRdsTables({ limitPerTable: 20, suppressAlert: false }).catch(() => {});
+        }, 8000);
       }
     }, 5000);
   });

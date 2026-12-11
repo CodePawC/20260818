@@ -32,6 +32,7 @@ import {
   exportRowsToCsv
 } from '../../utils/specialRegulatoryStore';
 import { Pagination } from '../Pagination';
+import { LargeDevicePermitsPanel } from './LargeDevicePermitsPanel';
 
 interface SpecialEquipmentViewProps {
   equipmentList: MedicalEquipment[];
@@ -39,7 +40,7 @@ interface SpecialEquipmentViewProps {
   onShowToast?: (message: string, type?: 'success' | 'warning' | 'error' | 'info') => void;
 }
 
-type SpecialSubTab = 'devices' | 'accessories' | 'operators' | 'logs';
+type SpecialSubTab = 'devices' | 'accessories' | 'operators' | 'logs' | 'large_permits';
 
 const CATEGORY_LABELS: Record<SpecialEquipmentCategory, string> = {
   sterilizer_vessel: '医用承压灭菌器',
@@ -464,6 +465,7 @@ export const SpecialEquipmentView: React.FC<SpecialEquipmentViewProps> = ({
           <div className="flex items-center gap-1 p-1 bg-[var(--app-surface-subtle)] rounded-xl overflow-x-auto no-scrollbar">
             {[
               { key: 'devices', label: `特种设备总台账 (${mergedProfiles.length})` },
+              { key: 'large_permits', label: '甲/乙类大型设备配置许可证' },
               { key: 'accessories', label: `安全阀与压力表 (${accessories.length})` },
               { key: 'operators', label: `作业人员持证 (${operators.length})` },
               { key: 'logs', label: `定检与整改记录 (${logs.length})` }
@@ -510,6 +512,10 @@ export const SpecialEquipmentView: React.FC<SpecialEquipmentViewProps> = ({
 
         {/* 独立滚动表体 */}
         <div className="flex-1 min-h-0 overflow-auto relative panoramic-scrollbar">
+          {subTab === 'large_permits' && (
+            <LargeDevicePermitsPanel equipmentList={equipmentList} onShowToast={onShowToast} />
+          )}
+
           {subTab === 'devices' && (
             <table className="w-full text-left text-xs border-collapse min-w-[1060px]">
               <thead className="sticky top-0 z-10">

@@ -166,6 +166,65 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [inlineNotice, setInlineNotice] = useState<{ text: string; type: 'pre' | 'comment' | 'error' } | null>(null);
   const [discussionInput, setDiscussionInput] = useState<string>('');
+  const [coverageContracts, setCoverageContracts] = useState<Array<{
+    id: string;
+    contractNo: string;
+    vendorName: string;
+    vendorContact: string;
+    vendorPhone: string;
+    coverageType: string;
+    endDate: string;
+    responseSlaHours: number;
+  }>>([]);
+
+  useEffect(() => {
+    if (!isOpen || !localOrder?.equipmentId) {
+      setCoverageContracts([]);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/enterprise/maintenance-contracts/coverage/${encodeURIComponent(localOrder.equipmentId)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        if (!cancelled && json?.success && Array.isArray(json.contracts)) {
+          setCoverageContracts(json.contracts);
+        } else if (!cancelled) {
+          setCoverageContracts([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCoverageContracts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, localOrder?.equipmentId]);
+
+  const handleApplyContractedVendor = (c: {
+    contractNo: string;
+    vendorName: string;
+    vendorContact: string;
+    vendorPhone: string;
+    endDate: string;
+  }) => {
+    setDispatchMode('vendor');
+    setUseCustomVendor(true);
+    setSelectedVendorId('CUSTOM');
+    setVendorName(c.vendorName);
+    setVendorShortName(c.vendorName);
+    setVendorContact(c.vendorContact || '');
+    setVendorPhone(c.vendorPhone || '');
+    setVendorContractNo(c.contractNo);
+    setOutsourceServiceMode('annual_contract');
+    setEstimatedOutsourceCost('0');
+    setHasCost(false);
+    setEstimatedCostInput('0');
+    setOutsourceReason(`维保服务合同(${c.contractNo}，有效至${c.endDate})在保覆盖，按合约要求签约商免费到场处置`);
+    setInlineNotice({
+      text: `已按在保维保合同 ${c.contractNo} 自动切换为签约商「${c.vendorName}」年度维保免费到场模式（预估费用 ¥0）`,
+      type: 'pre'
+    });
+  };
   const [dispatchedSuccessInfo, setDispatchedSuccessInfo] = useState<{
     engineer: BiomedicalEngineerProfile;
     notes: string;
@@ -1061,6 +1120,28 @@ export const DispatchAssignModal: React.FC<DispatchAssignModalProps> = ({
                   className="text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* 在保维保合同自动判保提示条（支持一键切换签约商免费到场） */}
+            {coverageContracts.length > 0 && (
+              <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-bold text-emerald-800 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>自动判保命中：该设备在有效维保合同覆盖期内，严禁重复单次付费维修</span>
+                  </div>
+                  <div className="text-[11px] text-emerald-800 font-mono tabular-nums">
+                    合同 {coverageContracts[0].contractNo} · 签约商：{coverageContracts[0].vendorName}（{coverageContracts[0].vendorContact || '服务专线'} {coverageContracts[0].vendorPhone || ''}）· 有效至 {coverageContracts[0].endDate}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleApplyContractedVendor(coverageContracts[0])}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  一键切换为签约维保商免费到场
                 </button>
               </div>
             )}

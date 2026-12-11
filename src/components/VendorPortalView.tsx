@@ -38,6 +38,7 @@ import { VendorStructuredDocsCenterView } from './vendor/VendorStructuredDocsCen
 import { VendorQualificationView } from './vendor/VendorQualificationView';
 import { VendorDossierPdfModal } from './VendorDossierPdfModal';
 import { MonthlyFrameworkAuditReportModal } from './MonthlyFrameworkAuditReportModal';
+import { RadiationPartnerDocsPanel } from './regulatory_special/radiation/RadiationPartnerDocsPanel';
 
 interface VendorPortalViewProps {
   currentVendor: VendorUserAccount;
@@ -57,7 +58,8 @@ export type VendorPortalTab =
   | 'MONTHLY_FRAMEWORK'
   | 'SPECIAL_ORDERS'
   | 'ENGINEERS_SLA'
-  | 'FINANCE_ANALYTICS';
+  | 'FINANCE_ANALYTICS'
+  | 'RADIATION_DOCS';
 
 export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
   currentVendor,
@@ -67,8 +69,22 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
   onSwitchVendor,
   isHospitalPreview = false,
 }) => {
-  // 左侧主菜单标签，默认进入主页数据简要分析
-  const [activeMainTab, setActiveMainTab] = useState<VendorPortalTab>('HOME');
+  const isRadiationTestingVendor = Boolean(
+    currentVendor.radiationServiceTags && currentVendor.radiationServiceTags.length > 0
+  );
+
+  // 左侧主菜单标签，辐射检测单位默认直达检测资料上传中心，其余默认主页概览
+  const [activeMainTab, setActiveMainTab] = useState<VendorPortalTab>(
+    isRadiationTestingVendor ? 'RADIATION_DOCS' : 'HOME'
+  );
+
+  useEffect(() => {
+    if (isRadiationTestingVendor) {
+      setActiveMainTab('RADIATION_DOCS');
+    } else if (activeMainTab === 'RADIATION_DOCS') {
+      setActiveMainTab('HOME');
+    }
+  }, [currentVendor.vendorId]);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -216,7 +232,18 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
           icon: ShieldCheck,
           badgeText: expiringQualsCount > 0 ? `${expiringQualsCount}临期` : '合规',
           badgeVariant: expiringQualsCount > 0 ? 'warning' : 'success'
-        }
+        },
+        ...(isRadiationTestingVendor
+          ? [
+              {
+                id: 'RADIATION_DOCS' as VendorPortalTab,
+                title: '辐射检测资料',
+                icon: Upload,
+                badgeText: '合同/报告',
+                badgeVariant: 'success' as const
+              }
+            ]
+          : [])
       ]
     },
     {
@@ -639,6 +666,21 @@ export const VendorPortalView: React.FC<VendorPortalViewProps> = ({
                 currentVendor={currentVendor}
                 qualifications={qualifications}
                 onAddOrUpdateQualification={handleAddOrUpdateQualification}
+                onToast={showToast}
+              />
+            </div>
+          )}
+
+          {/* 5b. 辐射检测合同/发票/报告专属上传中心 */}
+          {activeMainTab === 'RADIATION_DOCS' && isRadiationTestingVendor && (
+            <div className="w-full h-full flex-1 min-h-0">
+              <RadiationPartnerDocsPanel
+                mode="vendor_portal"
+                partnerId={currentVendor.vendorId}
+                partnerName={currentVendor.vendorName}
+                serviceTags={currentVendor.radiationServiceTags}
+                canManage={false}
+                canUpload={true}
                 onToast={showToast}
               />
             </div>

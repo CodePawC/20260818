@@ -1,6 +1,12 @@
 import { PartnerOrganization, MedicalEquipment, RepairRecord } from '../types';
 import { getEquipmentCalibrationInfo } from './calibrationUtils';
 
+export const DEFAULT_PORTAL_AUTHORIZED_PARTNER_IDS = [
+  'ISO-001',
+  'CAL-RAD-001',
+  'MFG-001'
+] as const;
+
 export const DEFAULT_PARTNERS: PartnerOrganization[] = [
   // 1. 法定计量检测机构 (Calibration Agencies)
   {
@@ -124,6 +130,54 @@ export const DEFAULT_PARTNERS: PartnerOrganization[] = [
     cooperationRating: 5.0,
     notes: '国家最高量值溯源机构，负责医院肿瘤放疗与核医学科前沿设备的量值传递。'
   },
+  {
+    id: 'CAL-RAD-001',
+    name: '山东省职业卫生与放射防护检测中心',
+    shortName: '山东放射防护检测中心',
+    type: 'calibration_agency',
+    radiationServiceTags: ['personal_dosimetry', 'site_radiation_testing'],
+    level: '省级放射卫生甲级技术服务机构',
+    contactPerson: '周正阳',
+    contactTitle: '个人剂量监测与放射防护评价部 主任',
+    contactPhone: '0531-82916688 / 13853196688',
+    hotline: '0531-82916600 (个人剂量与机房检测专线)',
+    email: 'rad-testing@sdohrp.org.cn',
+    address: '山东省济南市历下区经十路18877号放射防护检测实验大楼',
+    website: 'https://www.sdohrp.org.cn',
+    qualifications: [
+      '放射卫生技术服务机构甲级资质',
+      'CMA 检验检测资质认定（电离辐射专项）',
+      'CNAS 个人剂量监测实验室认可'
+    ],
+    certNumbers: {
+      '放射卫生甲级': '(鲁)放卫技字(2024)第0018号',
+      'CMA资质认定': '2024150298R',
+      'CNAS实验室': 'CNAS L0892'
+    },
+    contractNo: 'SD-RAD-2026-DOS01',
+    contractName: '2026年度放射工作人员个人剂量监测及放射诊疗场所年度防护检测服务协议',
+    contractPeriod: '2026-01-01 至 2026-12-31',
+    contractStatus: '履约中',
+    serviceScope: [
+      '全院放射工作人员90天按季个人剂量计（TLD胸章/双剂量计）周期监测与读数报告出具',
+      'CT/DR/DSA/口腔CBCT等放射诊疗机房防护屏蔽性能年度检测与状态评价',
+      '超调查水平（≥5 mSv）复核监测与应急剂量评估技术支持'
+    ],
+    turnaroundTime: '个人剂量计收样后 10 个工作日出具正式盖章报告，机房现场检测后 7 个工作日出报告',
+    emergencyResponse: '异常超剂量或机房屏蔽整改复检 48 小时内安排现场复测',
+    settlementTerms: '按季度凭正式检测报告及增值税发票核对结算',
+    bankAccount: {
+      bankName: '中国建设银行济南历下支行',
+      accountNo: '37001616208050129988',
+      taxNo: '12370000495572186E'
+    },
+    cooperationRating: 4.9,
+    notes: '本院签约的个人剂量检测与辐射场所检测双资质机构，支持在线上传检测合同、发票及正式检测报告。',
+    portalAuthorized: true,
+    portalAuthorizedAt: '2026-01-01 09:00',
+    portalAuthorizedBy: '系统预置授权',
+    portalAuthNote: '年度放射防护检测及个人剂量服务合作单位，已授权登录外协服务商平台。'
+  },
 
   // 2. 生产厂家 / 原厂厂商 (OEM Manufacturers)
   {
@@ -132,6 +186,10 @@ export const DEFAULT_PARTNERS: PartnerOrganization[] = [
     shortName: '迈瑞医疗 (Mindray)',
     type: 'manufacturer',
     level: '原厂核心设备制造商 (A股上市/全球Top30)',
+    portalAuthorized: true,
+    portalAuthorizedAt: '2026-01-01 09:00',
+    portalAuthorizedBy: '系统预置授权',
+    portalAuthNote: '核心生命支持类设备原厂维保服务商，已授权登录外协服务商平台。',
     contactPerson: '周伟强',
     contactTitle: '华南大区售后服务总监 / 资深医学工程师',
     contactPhone: '0755-81888998 / 13823456789',
@@ -365,6 +423,10 @@ export const DEFAULT_PARTNERS: PartnerOrganization[] = [
     shortName: '国药医工',
     type: 'third_party_repair',
     level: '国家级综合第三方医疗器械维修保障机构',
+    portalAuthorized: true,
+    portalAuthorizedAt: '2026-01-01 09:00',
+    portalAuthorizedBy: '系统预置授权',
+    portalAuthNote: '全院驻点第三方综合维保服务商，已授权登录外协服务商平台。',
     contactPerson: '吴建华',
     contactTitle: '华南区域运维中心 总经理',
     contactPhone: '020-87779988 / 13802998811',

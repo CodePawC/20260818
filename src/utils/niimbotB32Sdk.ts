@@ -11,6 +11,7 @@ import {
   isNumericCaoliaoCodeId,
   setCustomBadgeSizePresetsCache
 } from './badgePrintEngine';
+import { cloneDefaultB32PersistentConfig } from './defaultBadgePrintConfig';
 
 export const NIIMBOT_DEFAULT_WS_URL = 'ws://127.0.0.1:37989';
 export const NIIMBOT_B32_DPI_SCALE = 11.81; // 300dpi = 11.81 dots/mm (V4.0.6 Section 3.8)
@@ -676,22 +677,22 @@ export function loadB32PersistentConfigLocal(): B32PersistentConfig {
         parsed?.activeTemplateBySize && typeof parsed.activeTemplateBySize === 'object'
           ? parsed.activeTemplateBySize
           : {};
-      syncCustomPapersToEngine(customPaperPresets);
-      return {
-        savedTemplates,
-        customPaperPresets,
-        activeTemplateBySize,
-        updatedAt: parsed?.updatedAt
-      };
+      if (savedTemplates.length > 0 || customPaperPresets.length > 0) {
+        syncCustomPapersToEngine(customPaperPresets);
+        return {
+          savedTemplates,
+          customPaperPresets,
+          activeTemplateBySize,
+          updatedAt: parsed?.updatedAt
+        };
+      }
     }
   } catch {
     // ignore storage errors
   }
-  return {
-    savedTemplates: [],
-    customPaperPresets: [],
-    activeTemplateBySize: {}
-  };
+  const fallback = cloneDefaultB32PersistentConfig();
+  syncCustomPapersToEngine(fallback.customPaperPresets);
+  return fallback;
 }
 
 export function saveB32PersistentConfigLocal(config: B32PersistentConfig): void {

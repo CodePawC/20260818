@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { MedicalEquipment } from '../types';
 import { EngineeringWorkOrder } from '../types/dispatchTypes';
+import { isWorkOrderForEquipment } from '../utils/equipmentMatchUtils';
 import { INITIAL_EQUIPMENT } from '../mockData';
 import { loadStoredWorkOrders } from '../utils/dispatchData';
 
@@ -170,12 +171,8 @@ export const PeerEquipmentCostComparison: React.FC<PeerEquipmentCostComparisonPr
         const records = eq.repairRecords || [];
         const recordSum = records.reduce((s, r) => s + (r.cost || 0), 0);
         
-        // 聚合工单匹配
-        const orders = allStoredOrders.filter(o =>
-          (o.equipmentId && o.equipmentId === eq.id) ||
-          (eq.sn && o.equipmentSn === eq.sn) ||
-          (eq.internalNo && o.internalNo && o.internalNo === eq.internalNo)
-        );
+        // 严格聚合归属于该同型设备的工单
+        const orders = allStoredOrders.filter(o => isWorkOrderForEquipment(o, eq));
         const orderSum = orders.reduce((s, o) => {
           const isDupe = records.some(r => r.id === o.id);
           return isDupe ? s : s + (o.totalRepairCost || 0);

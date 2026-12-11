@@ -21,6 +21,8 @@ import type {
   CommissioningGateStatus,
   EquipmentCommissioningGate,
   HospitalTrainingSession,
+  TrainingSessionType,
+  TrainingAttendeeRecord,
   EquipmentUsageLog,
   EquipmentUsageSummaryItem,
   PersistedAcceptanceRecord,
@@ -432,6 +434,55 @@ function buildSeedAcceptanceTraining(equipment: MedicalEquipment[]): AcceptanceT
       createdBy: '孙志强',
       createdAt: '2026-11-05 15:20',
       updatedAt: now
+    },
+    {
+      id: 'TRN-2026-004',
+      sessionType: 'annual_training',
+      title: '2026年度全院生命支持类设备（呼吸机/监护仪/除颤仪）规范使用与安全复训',
+      equipmentId: 'DEPT-ANNUAL',
+      equipmentName: '全院生命支持类通用设备',
+      equipmentModel: '年度全科系列',
+      department: '重症医学科(ICU)',
+      trainingDate: '2026-11-20',
+      durationHours: 3,
+      location: '行政楼三楼学术报告厅',
+      trainerName: '崔伟（医学装备科主任工程师）',
+      trainerOrganization: '五莲县人民医院医学装备科',
+      courseSummary: '依据三甲评审年度培训计划，围绕生命支持类设备开机前核查、报警阈限设置、防电击保护及突发断电应急切换开展年度考核。',
+      attendees: [
+        {
+          id: 'ATT-8',
+          name: '范丽华',
+          employeeNo: 'EMP-2009',
+          department: '重症医学科(ICU)',
+          role: '护士长',
+          theoryScore: 96,
+          practicalScore: 98,
+          passed: true,
+          certNo: 'CERT-ANNUAL-2026-001',
+          certValidUntil: '2027-11-20'
+        },
+        {
+          id: 'ATT-9',
+          name: '赵文博',
+          employeeNo: 'EMP-2034',
+          department: '急诊医学科',
+          role: '主治医师',
+          theoryScore: 93,
+          practicalScore: 92,
+          passed: true,
+          certNo: 'CERT-ANNUAL-2026-002',
+          certValidUntil: '2027-11-20'
+        }
+      ],
+      passCount: 2,
+      totalCount: 2,
+      passRate: 100,
+      status: 'completed',
+      photoCount: 4,
+      createdBy: '崔伟',
+      createdAt: '2026-11-20 17:00',
+      updatedAt: now
     }
   ];
 
@@ -786,7 +837,7 @@ export function registerLifecycleLoopRoutes(
         count: sessions.length,
         unit: '场次',
         subText: `达标率 ${avgPassRate}%`,
-        targetTab: 'usage_training',
+        targetTab: 'training_center',
         health: expiringCertCount > 0 ? 'attention' : 'healthy'
       },
       {
@@ -1525,12 +1576,22 @@ export function registerLifecycleLoopRoutes(
         const user = extractRequestUser(req);
         const body = req.body || {};
         const title = String(body.title || '').trim();
-        const equipmentId = String(body.equipmentId || '').trim();
+        const rawSessionType = String(body.sessionType || 'annual_training').trim();
+        const validTypes = new Set([
+          'annual_training',
+          'new_equipment_onboarding',
+          'new_staff_onboarding',
+          'special_cert_assessment',
+          'refresher_training',
+          'emergency_drill'
+        ]);
+        const sessionType = (validTypes.has(rawSessionType) ? rawSessionType : 'annual_training') as HospitalTrainingSession['sessionType'];
+        const equipmentId = String(body.equipmentId || '').trim() || (sessionType === 'annual_training' || sessionType === 'emergency_drill' ? 'DEPT-ANNUAL' : '');
         if (!title || !equipmentId) {
-          return res.status(400).json({ success: false, error: '培训主题与关联设备必填' });
+          return res.status(400).json({ success: false, error: '培训主题与关联设备/范围必填' });
         }
 
-        const eq = getEquipment().find(e => e.id === equipmentId);
+        const eq = equipmentId !== 'DEPT-ANNUAL' ? getEquipment().find(e => e.id === equipmentId) : undefined;
         const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
         const attendees = Array.isArray(body.attendees) ? body.attendees : [];
         const passCount = attendees.filter((a: any) => a.passed).length;
@@ -1538,11 +1599,15 @@ export function registerLifecycleLoopRoutes(
 
         const session: HospitalTrainingSession = {
           id: `TRN-${new Date().getFullYear()}-${Date.now().toString().slice(-5)}`,
-          sessionType: body.sessionType || 'refresher_training',
+          sessionType,
           title,
           equipmentId,
-          equipmentName: String(body.equipmentName || eq?.name || '医疗设备'),
-          equipmentModel: String(body.equipmentModel || eq?.model || ''),
+          equipmentName: String(
+            body.equipmentName ||
+              eq?.name ||
+              (equipmentId === 'DEPT-ANNUAL' ? '科室在用全系列设备' : '医疗设备')
+          ),
+          equipmentModel: String(body.equipmentModel || eq?.model || (equipmentId === 'DEPT-ANNUAL' ? '全科年度计划' : '')),
           department: String(body.department || eq?.department || user?.departmentName || '临床科室'),
           trainingDate: String(body.trainingDate || new Date().toISOString().slice(0, 10)),
           durationHours: Math.max(0.5, Number(body.durationHours || 2)),
@@ -1629,8 +1694,1076 @@ export function registerLifecycleLoopRoutes(
     }
   );
 
+  // ==================== 7. 单机全生命周期十环全景档案聚合 ====================
+  app.get(
+    '/api/lifecycle/equipment/:equipmentId/dossier',
+    requireRbac(canReadLifecycleLoop, '查看单台设备全生命周期十环全景档案'),
+    (req, res) => {
+      try {
+        const equipmentId = String(req.params.equipmentId || '').trim();
+        const eq = getEquipment().find(e => e.id === equipmentId);
+        if (!eq) {
+          return res.status(404).json({ success: false, error: '未找到指定设备档案' });
+        }
+
+        const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+        const approvals = getApprovals();
+        const contracts = readContractsLive();
+        const invoices = readInvoicesLive();
+        const scrapOrders = readScrapOrdersLive();
+        const workOrders = getWorkOrders();
+        const enrichedPools = computeEnrichedBudgetPools();
+
+        // 读取固定资产入库单存储
+        const faStore = readJsonSafe<{ vouchers?: import('../src/types/fixedAssetInboundTypes').FixedAssetInboundVoucher[] }>(
+          path.join(dataDir, 'fixed_asset_inbound_store.json'),
+          { vouchers: [] }
+        );
+        const faVouchers = Array.isArray(faStore.vouchers) ? faStore.vouchers : [];
+
+        // 1) 匹配采购合同与发票
+        const matchedContract =
+          contracts.find(
+            c =>
+              (eq.contractNo && c.contractNo === eq.contractNo) ||
+              (Array.isArray(c.intakedEquipmentIds) && c.intakedEquipmentIds.includes(eq.id))
+          ) || null;
+
+        const matchedInvoices = matchedContract
+          ? invoices.filter(
+              inv =>
+                inv.contractId === matchedContract.id ||
+                (matchedContract.contractNo && inv.contractNo === matchedContract.contractNo)
+            )
+          : [];
+        const invoicedAmount = matchedInvoices.reduce((s, inv) => s + (Number(inv.totalAmount) || 0), 0);
+
+        // 2) 匹配采购立项/论证审批单
+        const matchedApproval =
+          approvals.find(a => {
+            if (a.type !== 'procurement_increase') return false;
+            if (matchedContract?.approvalDocNo && (a.id === matchedContract.approvalDocNo || a.title.includes(matchedContract.approvalDocNo))) {
+              return true;
+            }
+            if (a.equipmentId === eq.id) return true;
+            if (
+              a.applicantDepartment === eq.department &&
+              a.targetEquipmentName &&
+              (eq.name.includes(a.targetEquipmentName) || a.targetEquipmentName.includes(eq.name))
+            ) {
+              return true;
+            }
+            return false;
+          }) || null;
+
+        // 3) 匹配年度预算池
+        const matchedBudgetPool =
+          (matchedApproval?.budgetPoolId
+            ? enrichedPools.find(p => p.id === matchedApproval.budgetPoolId)
+            : null) ||
+          enrichedPools.find(
+            p =>
+              p.category === 'equipment_purchase' &&
+              (p.department === eq.department || p.department === '全院统筹')
+          ) ||
+          null;
+
+        // 4) 四步验收转固门禁
+        const persistedAcc = acceptanceTrainingStore.acceptances[eq.id];
+        const gate = persistedAcc?.gate || eq.commissioningGate || null;
+        const acceptanceNo = persistedAcc?.dossier?.acceptanceNo || eq.acceptanceDossier?.acceptanceNo || null;
+
+        // 5) 固定资产入库与财务建卡
+        const matchedFaVoucher =
+          faVouchers.find(
+            v =>
+              v.equipmentId === eq.id ||
+              (eq.fixedAssetInboundVoucherNo && v.voucherNo === eq.fixedAssetInboundVoucherNo)
+          ) || null;
+
+        // 6) 临床培训与上岗授权
+        const matchedTrainingSessions = acceptanceTrainingStore.trainingSessions.filter(
+          s =>
+            s.equipmentId === eq.id ||
+            (s.department === eq.department &&
+              (s.equipmentName === eq.name || eq.name.includes(s.equipmentName) || s.equipmentName.includes(eq.name)))
+        );
+        const totalTrainedCount = matchedTrainingSessions.reduce((s, t) => s + (t.totalCount || 0), 0);
+        const totalPassCount = matchedTrainingSessions.reduce((s, t) => s + (t.passCount || 0), 0);
+        const trainingPassRate = totalTrainedCount > 0 ? Math.round((totalPassCount / totalTrainedCount) * 100) : 0;
+        const authorizedStaffMap = new Map<string, { name: string; department: string; certNo?: string; certValidUntil?: string }>();
+        matchedTrainingSessions.forEach(s => {
+          (s.attendees || []).forEach(att => {
+            if (att.passed && att.name) {
+              authorizedStaffMap.set(`${att.name}-${att.department}`, {
+                name: att.name,
+                department: att.department,
+                certNo: att.certNo,
+                certValidUntil: att.certValidUntil
+              });
+            }
+          });
+        });
+        const authorizedStaff = Array.from(authorizedStaffMap.values());
+
+        // 7) 临床使用与开机自检
+        const matchedUsageLogs = usageLogsStore.filter(u => u.equipmentId === eq.id);
+        const totalRunHours = Number(matchedUsageLogs.reduce((s, u) => s + (Number(u.runHours) || 0), 0).toFixed(1));
+        const totalExamCount = matchedUsageLogs.reduce((s, u) => s + (Number(u.examCount) || 0), 0);
+        const totalRevenue = matchedUsageLogs.reduce((s, u) => s + (Number(u.actualRevenue) || 0), 0);
+        const preUsePassed = matchedUsageLogs.filter(u => u.preUseCheckPassed).length;
+        const preUsePassRate = matchedUsageLogs.length > 0 ? Math.round((preUsePassed / matchedUsageLogs.length) * 100) : 0;
+        const sortedUsage = [...matchedUsageLogs].sort((a, b) => b.logDate.localeCompare(a.logDate));
+
+        // 8) 预防性维护与法定计量
+        const purchasePrice = Number(eq.purchasePrice || 0);
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const isWarrantyActive = Boolean(eq.warrantyUntil && eq.warrantyUntil >= todayStr);
+        const isCalOverdue = Boolean(eq.nextCalibrationDate && eq.nextCalibrationDate < todayStr);
+
+        // 9) 维修履历与 TCO
+        const matchedWorkOrders = workOrders.filter(w => w.equipmentId === eq.id);
+        const repairRecords = eq.repairRecords || [];
+        const budgetProfile = calculateEquipmentBudgetProfile(eq);
+        const totalRepairCost = Math.round(budgetProfile.totalMaintenanceCost);
+        const repairToPriceRatioPct =
+          purchasePrice > 0 ? Number(((totalRepairCost / purchasePrice) * 100).toFixed(1)) : 0;
+        const isHighRepairWarning = repairToPriceRatioPct >= 40;
+        const isScrapThresholdExceeded = repairToPriceRatioPct >= 50;
+
+        // 10) 报废处置与下期更新预算回流
+        const SCRAP_STAGE_LABELS: Record<string, string> = {
+          draft_application: '科室报废申请',
+          technical_appraisal: '医工技术鉴定',
+          expert_committee_review: '专家联审',
+          environmental_safety_clearance: '环保安全核准',
+          fiscal_approval: '财政卫健批复',
+          disposal_auction_destruction: '残值拍卖/销毁',
+          ledger_deregistered: '台账已销账归档'
+        };
+        const matchedScrapOrder =
+          scrapOrders.find(
+            s => s.equipmentId === eq.id || (eq.assetNo && s.assetNumber && s.assetNumber === eq.assetNo)
+          ) || null;
+        const matchedReplacementDemand =
+          budgetStore.demands.find(
+            d =>
+              d.sourceEquipmentId === eq.id ||
+              (matchedScrapOrder && d.sourceScrapOrderId === matchedScrapOrder.id)
+          ) || null;
+
+        // 组装 10 环闭环矩阵
+        const stages: import('../src/types/lifecycleLoopTypes').EquipmentLifecycleDossierStage[] = [
+          {
+            stepNo: 1,
+            key: 'budget',
+            label: '年度预算归口',
+            state: matchedBudgetPool ? 'completed' : 'pending',
+            stateLabel: matchedBudgetPool ? '已归口预算池' : '历史存量/未挂接',
+            headline: matchedBudgetPool ? matchedBudgetPool.name : '未挂接年度预算池',
+            summary: matchedBudgetPool
+              ? `${matchedBudgetPool.fiscalYear}年核定 ¥${(matchedBudgetPool.allocatedAmount / 10000).toFixed(1)}万 · 执行率 ${matchedBudgetPool.executionRate}%`
+              : '历史存量设备或线下立项，未绑定线上年度预算池',
+            docRef: matchedBudgetPool?.id,
+            dateLabel: matchedBudgetPool ? `${matchedBudgetPool.fiscalYear} 年度` : undefined
+          },
+          {
+            stepNo: 2,
+            key: 'approval',
+            label: '申购论证审批',
+            state: matchedApproval
+              ? matchedApproval.status === 'approved' || matchedApproval.status === 'archived'
+                ? 'completed'
+                : matchedApproval.status === 'rejected'
+                ? 'warning'
+                : 'in_progress'
+              : eq.purchaseDate
+              ? 'completed'
+              : 'pending',
+            stateLabel: matchedApproval
+              ? matchedApproval.status === 'approved' || matchedApproval.status === 'archived'
+                ? '审批已通过'
+                : matchedApproval.status === 'rejected'
+                ? '审批已驳回'
+                : '审批论证中'
+              : eq.purchaseDate
+              ? '历史线下已批'
+              : '未关联审批单',
+            headline: matchedApproval ? matchedApproval.title : '历史立项建账设备',
+            summary: matchedApproval
+              ? `申请人 ${matchedApproval.applicantName} · 预估 ¥${(matchedApproval.estimatedBudget || purchasePrice).toLocaleString()}`
+              : `购置日期 ${eq.purchaseDate || '-'} · 原值 ¥${purchasePrice.toLocaleString()}`,
+            docRef: matchedApproval?.id || matchedContract?.approvalDocNo,
+            dateLabel: matchedApproval?.createdAt || eq.purchaseDate
+          },
+          {
+            stepNo: 3,
+            key: 'contract_invoice',
+            label: '合同与发票核销',
+            state: matchedContract
+              ? matchedInvoices.length > 0
+                ? 'completed'
+                : 'in_progress'
+              : 'pending',
+            stateLabel: matchedContract
+              ? matchedInvoices.length > 0
+                ? `已核销 ${matchedInvoices.length} 张发票`
+                : '已签合同待开票'
+              : '未关联合同',
+            headline: matchedContract ? matchedContract.contractNo : '未绑定采购合同档案',
+            summary: matchedContract
+              ? `乙方 ${matchedContract.vendorName} · 合同 ¥${matchedContract.totalAmount.toLocaleString()} · 发票 ¥${invoicedAmount.toLocaleString()}`
+              : `供应商 ${eq.supplier || eq.manufacturer || '-'} · 可在合同发票模块补录关联`,
+            docRef: matchedContract?.contractNo,
+            dateLabel: matchedContract?.signedDate || eq.purchaseDate
+          },
+          {
+            stepNo: 4,
+            key: 'acceptance_gate',
+            label: '四步验收转固',
+            state:
+              gate?.status === 'rectification_required'
+                ? 'warning'
+                : gate?.status === 'commissioned' || (!gate && Boolean(eq.enableDate))
+                ? 'completed'
+                : gate
+                ? 'in_progress'
+                : 'pending',
+            stateLabel:
+              gate?.status === 'rectification_required'
+                ? '限期整改中'
+                : gate?.status === 'commissioned'
+                ? '五方会签已转固'
+                : gate
+                ? '验收门禁进行中'
+                : eq.enableDate
+                ? '已投用（历史验收）'
+                : '待验收建档',
+            headline: acceptanceNo ? `验收单 ${acceptanceNo}` : '医疗设备安装调试综合验收',
+            summary: gate
+              ? `开箱:${gate.unboxingChecked ? '合格' : '待检'} · 技检:${gate.techTestPassed ? '合格' : '待检'} · 培训:${gate.trainingPassed ? '合格' : '待检'}`
+              : `启用日期 ${eq.enableDate || '待定'} · 点击下方可调阅/签署纸质验收档案`,
+            docRef: acceptanceNo || undefined,
+            dateLabel: gate?.commissionedAt || eq.enableDate
+          },
+          {
+            stepNo: 5,
+            key: 'fixed_asset_inbound',
+            label: '固定资产入库与财务建卡',
+            state: matchedFaVoucher
+              ? matchedFaVoucher.inboundStatus === 'accounted' || matchedFaVoucher.inboundStatus === 'not_applicable'
+                ? 'completed'
+                : matchedFaVoucher.inboundStatus === 'rejected'
+                ? 'warning'
+                : 'in_progress'
+              : eq.financeAssetCardNo
+              ? 'completed'
+              : 'pending',
+            stateLabel: matchedFaVoucher
+              ? matchedFaVoucher.inboundStatus === 'accounted'
+                ? '财务已正式建卡'
+                : matchedFaVoucher.inboundStatus === 'ready_for_erp'
+                ? '待财务建卡入账'
+                : matchedFaVoucher.inboundStatus === 'pushed'
+                ? '已推送ERP待回写'
+                : matchedFaVoucher.inboundStatus === 'rejected'
+                ? '财务退回补正'
+                : matchedFaVoucher.inboundStatus === 'not_applicable'
+                ? '非固资分流归档'
+                : '待五方验收转固'
+              : eq.financeAssetCardNo
+              ? '已回写财务卡片'
+              : '待生成固资入库单',
+            headline: matchedFaVoucher
+              ? `${matchedFaVoucher.voucherNo} · ${matchedFaVoucher.decisionLabel}`
+              : eq.financeAssetCardNo
+              ? `国资卡片 ${eq.financeAssetCardNo}`
+              : '尚未生成标准固定资产入库单',
+            summary: matchedFaVoucher
+              ? `国标 ${matchedFaVoucher.gbCategoryCode} (${matchedFaVoucher.depreciationYears}年)${
+                  matchedFaVoucher.financeAssetCardNo
+                    ? ` · 卡片号 ${matchedFaVoucher.financeAssetCardNo} · 凭证 ${matchedFaVoucher.accountingVoucherNo || '-'}`
+                    : ' · 待财务系统建卡回写'
+                }`
+              : `资产原值 ¥${purchasePrice.toLocaleString()} · 可直接一键补建固定资产入库判定单`,
+            docRef: matchedFaVoucher?.financeAssetCardNo || matchedFaVoucher?.voucherNo || eq.financeAssetCardNo,
+            dateLabel: matchedFaVoucher?.accountedAt || matchedFaVoucher?.updatedAt
+          },
+          {
+            stepNo: 6,
+            key: 'training_auth',
+            label: '临床培训与上岗授权',
+            state: matchedTrainingSessions.length > 0 ? 'completed' : 'pending',
+            stateLabel:
+              matchedTrainingSessions.length > 0
+                ? `${authorizedStaff.length} 人持证授权`
+                : '待登记培训',
+            headline:
+              matchedTrainingSessions.length > 0
+                ? `累计 ${matchedTrainingSessions.length} 场考核 · 合格率 ${trainingPassRate}%`
+                : '暂无关联临床操作培训记录',
+            summary:
+              authorizedStaff.length > 0
+                ? `已授权：${authorizedStaff
+                    .slice(0, 4)
+                    .map(s => s.name)
+                    .join('、')}${authorizedStaff.length > 4 ? ` 等 ${authorizedStaff.length} 人` : ''}`
+                : '建议在「使用运行与培训授权」补录岗前操作考核签到记录',
+            dateLabel: matchedTrainingSessions[0]?.trainingDate
+          },
+          {
+            stepNo: 7,
+            key: 'clinical_usage',
+            label: '临床使用与开机自检',
+            state:
+              matchedUsageLogs.length > 0
+                ? preUsePassRate < 90
+                  ? 'warning'
+                  : 'completed'
+                : 'pending',
+            stateLabel:
+              matchedUsageLogs.length > 0
+                ? `${matchedUsageLogs.length} 次开机登记`
+                : '暂无开机日志',
+            headline:
+              matchedUsageLogs.length > 0
+                ? `运行 ${totalRunHours} 小时 · 服务 ${totalExamCount} 人次`
+                : '尚未采集临床开机运行日志',
+            summary:
+              matchedUsageLogs.length > 0
+                ? `开机前自检合格率 ${preUsePassRate}% · 关联产出 ¥${totalRevenue.toLocaleString()}`
+                : '可通过「使用运行与培训授权」或扫码登记每日开机与自检情况',
+            dateLabel: sortedUsage[0]?.logDate
+          },
+          {
+            stepNo: 8,
+            key: 'pm_metrology',
+            label: '计量校准与预防维护',
+            state: isCalOverdue ? 'warning' : 'completed',
+            stateLabel: isCalOverdue ? '计量超期预警' : isWarrantyActive ? '质保期内正常' : '常规运维中',
+            headline: eq.nextCalibrationDate
+              ? `下次校准 ${eq.nextCalibrationDate}`
+              : '常规周期巡检与 PM 维护',
+            summary: `质保截止 ${eq.warrantyUntil || '已出保'} · 最近校准：${eq.lastCalibrationDate || '按年度周期执行'}`,
+            dateLabel: eq.lastCalibrationDate || eq.warrantyUntil
+          },
+          {
+            stepNo: 9,
+            key: 'repair_tco',
+            label: '维修工单与 TCO 占比',
+            state: isScrapThresholdExceeded
+              ? 'warning'
+              : isHighRepairWarning
+              ? 'warning'
+              : 'completed',
+            stateLabel: isScrapThresholdExceeded
+              ? `超报废红线 (${repairToPriceRatioPct}%)`
+              : isHighRepairWarning
+              ? `高耗预警 (${repairToPriceRatioPct}%)`
+              : `维保可控 (${repairToPriceRatioPct}%)`,
+            headline: `累计维修 ¥${totalRepairCost.toLocaleString()}（${Math.max(matchedWorkOrders.length, repairRecords.length)} 次）`,
+            summary: `占资产原值 ${repairToPriceRatioPct}%${
+              isHighRepairWarning ? ' · 已超 40% 换新评估阈值，建议纳入下期更新预算' : ' · 处于经济服役区间'
+            }`,
+            dateLabel: matchedWorkOrders[0]?.reportTime || repairRecords[0]?.faultDate
+          },
+          {
+            stepNo: 10,
+            key: 'scrap_loopback',
+            label: '报废处置与预算回流',
+            state: matchedReplacementDemand
+              ? 'completed'
+              : matchedScrapOrder
+              ? 'in_progress'
+              : eq.status === '停用/报废' || isScrapThresholdExceeded
+              ? 'warning'
+              : 'not_applicable',
+            stateLabel: matchedReplacementDemand
+              ? '已回流下期预算'
+              : matchedScrapOrder
+              ? `报废流程：${SCRAP_STAGE_LABELS[matchedScrapOrder.stage] || matchedScrapOrder.stage}`
+              : eq.status === '停用/报废'
+              ? '已停用待销账回流'
+              : isScrapThresholdExceeded
+              ? '建议启动换新评估'
+              : '在役服役期',
+            headline: matchedReplacementDemand
+              ? `更新需求 ${matchedReplacementDemand.id} (${matchedReplacementDemand.targetFiscalYear}年)`
+              : matchedScrapOrder
+              ? `报废鉴定单 ${matchedScrapOrder.id}`
+              : '设备仍在正常服役周期内',
+            summary: matchedReplacementDemand
+              ? `预估替换预算 ¥${matchedReplacementDemand.estimatedBudget.toLocaleString()} · ${
+                  matchedReplacementDemand.linkedApprovalId
+                    ? `已发起新申购 ${matchedReplacementDemand.linkedApprovalId}`
+                    : matchedReplacementDemand.linkedBudgetPoolName || '待挂接年度预算池'
+                }`
+              : matchedScrapOrder
+              ? `报废原因：${matchedScrapOrder.scrapReasonDetail}`
+              : '达到超期/高耗/报废条件时自动触发更新需求并回流至下期年度预算',
+            docRef: matchedReplacementDemand?.id || matchedScrapOrder?.id,
+            dateLabel: matchedReplacementDemand?.createdAt || matchedScrapOrder?.createdAt
+          }
+        ];
+
+        const applicableStages = stages.filter(s => s.state !== 'not_applicable');
+        const completedStageCount = applicableStages.filter(s => s.state === 'completed').length;
+        const closureScorePct =
+          applicableStages.length > 0
+            ? Math.round((completedStageCount / applicableStages.length) * 100)
+            : 100;
+
+        // 判定当前所处阶段与下一步建议动作
+        const nextRecommendations: import('../src/types/lifecycleLoopTypes').EquipmentLifecycleDossierPayload['nextRecommendations'] = [];
+
+        if (gate && gate.status !== 'commissioned') {
+          nextRecommendations.push({
+            id: 'rec-acceptance',
+            priority: 'high',
+            title: '完成四步验收转固门禁',
+            detail: '该设备处于待验收转固门禁状态，需依次完成开箱清点、性能检测、临床培训考核与五方签字放行。',
+            actionType: 'open_acceptance'
+          });
+        }
+        if (!matchedFaVoucher && purchasePrice > 0) {
+          nextRecommendations.push({
+            id: 'rec-fa-voucher',
+            priority: 'high',
+            title: '补建标准固定资产入库判定单',
+            detail: '系统尚未为该设备生成标准固定资产入库单，可一键执行《政府会计制度》判定并同步至财务 ERP 队列。',
+            actionType: 'create_inbound_voucher'
+          });
+        }
+        if ((isHighRepairWarning || eq.status === '停用/报废') && !matchedReplacementDemand) {
+          nextRecommendations.push({
+            id: 'rec-replacement-demand',
+            priority: isScrapThresholdExceeded ? 'high' : 'medium',
+            title: '纳入下期年度设备更新预算需求池',
+            detail: `当前维保累计占比 ${repairToPriceRatioPct}% 或已停用报废，建议直接回流生成下年度更新需求单，打通「报废/高耗 → 预算 → 再申购」闭环。`,
+            actionType: 'create_replacement_demand'
+          });
+        }
+        if (nextRecommendations.length === 0) {
+          nextRecommendations.push({
+            id: 'rec-healthy',
+            priority: 'normal',
+            title: '全生命周期核心闭环运行良好',
+            detail: '建议持续做好日常开机自检登记、周期计量校准与预防性维护记录。',
+            actionType: 'info'
+          });
+        }
+
+        const currentPhaseLabel =
+          matchedScrapOrder || eq.status === '停用/报废'
+            ? '报废处置与预算回流期'
+            : gate && gate.status !== 'commissioned'
+            ? '到货安装与五方验收转固期'
+            : matchedFaVoucher && matchedFaVoucher.inboundStatus === 'ready_for_erp'
+            ? '待财务建卡入账期'
+            : isHighRepairWarning
+            ? '高耗老旧换新评估期'
+            : '临床在役运维与质控期';
+
+        const payload: import('../src/types/lifecycleLoopTypes').EquipmentLifecycleDossierPayload = {
+          equipmentId: eq.id,
+          equipmentName: eq.name,
+          assetNo: eq.assetNo || eq.id,
+          department: eq.department,
+          purchasePrice,
+          status: eq.status,
+          generatedAt: now,
+          completedStageCount,
+          totalStageCount: applicableStages.length,
+          closureScorePct,
+          currentPhaseLabel,
+          nextRecommendations,
+          stages,
+          linkedRecords: {
+            budgetPool: matchedBudgetPool
+              ? {
+                  id: matchedBudgetPool.id,
+                  fiscalYear: matchedBudgetPool.fiscalYear,
+                  name: matchedBudgetPool.name,
+                  allocatedAmount: matchedBudgetPool.allocatedAmount,
+                  remainingAmount: matchedBudgetPool.remainingAmount,
+                  executionRate: matchedBudgetPool.executionRate
+                }
+              : null,
+            approval: matchedApproval
+              ? {
+                  id: matchedApproval.id,
+                  title: matchedApproval.title,
+                  status: matchedApproval.status,
+                  applicantName: matchedApproval.applicantName,
+                  createdAt: matchedApproval.createdAt,
+                  estimatedBudget: matchedApproval.estimatedBudget
+                }
+              : null,
+            contract: matchedContract
+              ? {
+                  id: matchedContract.id,
+                  contractNo: matchedContract.contractNo,
+                  contractName: matchedContract.contractName,
+                  vendorName: matchedContract.vendorName,
+                  totalAmount: matchedContract.totalAmount,
+                  invoiceCount: matchedInvoices.length,
+                  invoicedAmount
+                }
+              : null,
+            invoices: matchedInvoices.map(inv => ({
+              id: inv.id,
+              invoiceNumber: inv.invoiceNumber,
+              invoiceDate: inv.invoiceDate,
+              totalAmount: inv.totalAmount,
+              paymentStatus: inv.paymentStatus,
+              paymentVoucherNo: inv.paymentVoucherNo
+            })),
+            commissioningGate: gate,
+            acceptanceNo,
+            fixedAssetVoucher: matchedFaVoucher
+              ? {
+                  id: matchedFaVoucher.id,
+                  voucherNo: matchedFaVoucher.voucherNo,
+                  decision: matchedFaVoucher.decision,
+                  decisionLabel: matchedFaVoucher.decisionLabel,
+                  shouldCreateFixedAssetCard: matchedFaVoucher.shouldCreateFixedAssetCard,
+                  gbCategoryCode: matchedFaVoucher.gbCategoryCode,
+                  gbCategoryName: matchedFaVoucher.gbCategoryName,
+                  depreciationYears: matchedFaVoucher.depreciationYears,
+                  inboundStatus: matchedFaVoucher.inboundStatus,
+                  financeAssetCardNo: matchedFaVoucher.financeAssetCardNo,
+                  accountingVoucherNo: matchedFaVoucher.accountingVoucherNo,
+                  accountedAt: matchedFaVoucher.accountedAt
+                }
+              : null,
+            training: {
+              sessionCount: matchedTrainingSessions.length,
+              totalTrainedCount,
+              passCount: totalPassCount,
+              passRate: trainingPassRate,
+              authorizedStaff,
+              latestSessionDate: matchedTrainingSessions[0]?.trainingDate
+            },
+            usage: {
+              logCount: matchedUsageLogs.length,
+              totalRunHours,
+              totalExamCount,
+              totalRevenue,
+              preUsePassRate,
+              lastUsedDate: sortedUsage[0]?.logDate,
+              recentLogs: sortedUsage.slice(0, 5).map(u => ({
+                id: u.id,
+                logDate: u.logDate,
+                shift: u.shift,
+                operatorName: u.operatorName,
+                runHours: u.runHours,
+                examCount: u.examCount,
+                preUseCheckPassed: u.preUseCheckPassed
+              }))
+            },
+            repairTco: {
+              workOrderCount: matchedWorkOrders.length,
+              recordCount: repairRecords.length,
+              totalRepairCost,
+              repairToPriceRatioPct,
+              isHighRepairWarning,
+              isScrapThresholdExceeded
+            },
+            scrapOrder: matchedScrapOrder
+              ? {
+                  id: matchedScrapOrder.id,
+                  status: SCRAP_STAGE_LABELS[matchedScrapOrder.stage] || matchedScrapOrder.stage,
+                  reason: matchedScrapOrder.scrapReasonDetail,
+                  createdAt: matchedScrapOrder.createdAt,
+                  salvageValue: matchedScrapOrder.salvageAmount
+                }
+              : null,
+            replacementDemand: matchedReplacementDemand
+              ? {
+                  id: matchedReplacementDemand.id,
+                  targetFiscalYear: matchedReplacementDemand.targetFiscalYear,
+                  status: matchedReplacementDemand.status,
+                  estimatedBudget: matchedReplacementDemand.estimatedBudget,
+                  linkedBudgetPoolName: matchedReplacementDemand.linkedBudgetPoolName,
+                  linkedApprovalId: matchedReplacementDemand.linkedApprovalId
+                }
+              : null
+          }
+        };
+
+        res.json({ success: true, data: payload });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err?.message || '聚合单机全生命周期档案失败' });
+      }
+    }
+  );
+
+  // ==================== 8. 全院风险与到期预警聚合中心 ====================
+  app.get(
+    '/api/lifecycle/risk-todos',
+    requireRbac(canReadLifecycleLoop, '查询全院设备风险与到期预警待办中心'),
+    (_req, res) => {
+      try {
+        const now = new Date();
+        const nowMs = now.getTime();
+        const dayMs = 24 * 60 * 60 * 1000;
+        const parseDateDaysDelta = (dateStr?: string): number | null => {
+          if (!dateStr) return null;
+          const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr).trim());
+          if (!m) return null;
+          const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+          if (Number.isNaN(dt.getTime())) return null;
+          return Math.ceil((dt.getTime() - nowMs) / dayMs);
+        };
+
+        type RiskItem = {
+          id: string;
+          category:
+            | 'warranty_expiring'
+            | 'calibration_overdue'
+            | 'training_cert_expiring'
+            | 'commissioning_pending'
+            | 'fixed_asset_pending_erp'
+            | 'high_repair_ratio'
+            | 'spare_part_low_stock'
+            | 'maint_contract_expiring'
+            | 'large_permit_expiring'
+            | 'license_expiring';
+          categoryLabel: string;
+          severity: 'critical' | 'warning' | 'info';
+          title: string;
+          subtitle: string;
+          department: string;
+          dueDate?: string;
+          daysDelta?: number;
+          metricText?: string;
+          targetTab: string;
+          actionLabel: string;
+        };
+
+        const items: RiskItem[] = [];
+        const activeEquipment = getEquipment().filter(eq => eq.status !== '停用/报废');
+
+        // 1) 质保临期/过保 + 2) 法定计量超期/临期 + 4) 待验收转固 + 6) 高维保占比 (>40%)
+        for (const eq of activeEquipment) {
+          // 1. 质保临期 (60天内)
+          const warrantyDays = parseDateDaysDelta(eq.warrantyUntil);
+          if (warrantyDays !== null && warrantyDays >= 0 && warrantyDays <= 60) {
+            items.push({
+              id: `RISK-WARR-${eq.id}`,
+              category: 'warranty_expiring',
+              categoryLabel: '质保到期与临期',
+              severity: warrantyDays <= 15 ? 'warning' : 'info',
+              title: `${eq.name}（${eq.assetNo || eq.id}）质保即将到期`,
+              subtitle: `型号 ${eq.model || '-'} · 供应商 ${eq.supplier || eq.manufacturer || '未登记'}，建议提前评估续保方案`,
+              department: eq.department || '未分配科室',
+              dueDate: String(eq.warrantyUntil).slice(0, 10),
+              daysDelta: warrantyDays,
+              metricText: `剩余 ${warrantyDays} 天`,
+              targetTab: 'ledger',
+              actionLabel: '查看台账'
+            });
+          }
+
+          // 2. 法定计量/周期保养超期或30天内到期
+          const calDate = (eq as any).nextCalibrationDate || eq.nextMaintenanceDate;
+          const calDays = parseDateDaysDelta(calDate);
+          if (calDays !== null && calDays <= 30) {
+            const isForced =
+              eq.calibration === 'Yes' ||
+              eq.calibrationType === '强检(国家免费)' ||
+              eq.calibrationType === '强检类';
+            items.push({
+              id: `RISK-CAL-${eq.id}`,
+              category: 'calibration_overdue',
+              categoryLabel: '强检/计量超期与临期',
+              severity: calDays < 0 ? 'critical' : isForced ? 'warning' : 'info',
+              title: `${eq.name}（${eq.assetNo || eq.id}）${calDays < 0 ? '计量/保养已超期' : '即将到期检定'}`,
+              subtitle: `${isForced ? '强制检定设备' : '周期质控/保养'} · 序列号 ${eq.sn || '-'}`,
+              department: eq.department || '未分配科室',
+              dueDate: String(calDate).slice(0, 10),
+              daysDelta: calDays,
+              metricText: calDays < 0 ? `已超期 ${Math.abs(calDays)} 天` : `剩余 ${calDays} 天`,
+              targetTab: 'maintenance',
+              actionLabel: '前往检定'
+            });
+          }
+
+          // 4. 新采购到货待四步验收转固或限期整改中
+          const persistedGate = acceptanceTrainingStore.acceptances[eq.id]?.gate;
+          const commStatus = persistedGate?.status || eq.commissioningStatus;
+          if (commStatus === 'pending_acceptance' || commStatus === 'rectification_required') {
+            items.push({
+              id: `RISK-COMM-${eq.id}`,
+              category: 'commissioning_pending',
+              categoryLabel: '新机待验收转固',
+              severity: commStatus === 'rectification_required' ? 'critical' : 'warning',
+              title: `${eq.name}（${eq.assetNo || eq.id}）${commStatus === 'rectification_required' ? '验收限期整改中' : '待完成四步验收转固'}`,
+              subtitle: `合同 ${persistedGate?.contractNo || eq.contractNo || '未关联'} · 原值 ¥${(Number(eq.purchasePrice) || 0).toLocaleString()}`,
+              department: eq.department || '未分配科室',
+              dueDate: eq.purchaseDate,
+              metricText: commStatus === 'rectification_required' ? '整改阻塞' : '待转固门禁',
+              targetTab: 'ledger',
+              actionLabel: '去验收转固'
+            });
+          }
+
+          // 6. 累计维保费用占设备原值 ≥ 40%
+          const price = Number(eq.purchasePrice) || 0;
+          const totalRepairCost = (Array.isArray(eq.repairRecords) ? eq.repairRecords : []).reduce(
+            (sum, r) => sum + (Number(r.cost) || 0),
+            0
+          );
+          if (price >= 10000 && totalRepairCost > 0) {
+            const ratioPct = Math.round((totalRepairCost / price) * 1000) / 10;
+            if (ratioPct >= 40) {
+              items.push({
+                id: `RISK-TCO-${eq.id}`,
+                category: 'high_repair_ratio',
+                categoryLabel: '高维保占比(>40%)',
+                severity: ratioPct >= 60 ? 'critical' : 'warning',
+                title: `${eq.name}（${eq.assetNo || eq.id}）累计维保占比过高`,
+                subtitle: `原值 ¥${price.toLocaleString()} · 累计维修费 ¥${totalRepairCost.toLocaleString()}，建议评估更新替换或报废`,
+                department: eq.department || '未分配科室',
+                metricText: `维保占比 ${ratioPct}%`,
+                targetTab: 'scrap_workflow',
+                actionLabel: '评估更新/报废'
+              });
+            }
+          }
+        }
+
+        // 3) 操作培训授权证书 60 天内到期或已过期
+        for (const session of acceptanceTrainingStore.trainingSessions || []) {
+          for (const att of session.attendees || []) {
+            if (!att.passed || !att.certValidUntil) continue;
+            const certDays = parseDateDaysDelta(att.certValidUntil);
+            if (certDays !== null && certDays <= 60) {
+              items.push({
+                id: `RISK-CERT-${session.id}-${att.id}`,
+                category: 'training_cert_expiring',
+                categoryLabel: '培训上岗证到期',
+                severity: certDays < 0 ? 'critical' : 'warning',
+                title: `${att.name}【${session.equipmentName}】操作上岗证${certDays < 0 ? '已过期' : '即将到期'}`,
+                subtitle: `证书号 ${att.certNo || session.id} · 需组织复训考核续期`,
+                department: att.department || session.department || '临床科室',
+                dueDate: String(att.certValidUntil).slice(0, 10),
+                daysDelta: certDays,
+                metricText: certDays < 0 ? `已过期 ${Math.abs(certDays)} 天` : `剩余 ${certDays} 天`,
+                targetTab: 'training_center',
+                actionLabel: '安排复训'
+              });
+            }
+          }
+        }
+
+        // 5) 已验收转固但待财务 ERP 建卡入账单据
+        const faFile = path.join(dataDir, 'fixed_asset_inbound_store.json');
+        if (fs.existsSync(faFile)) {
+          try {
+            const faParsed = JSON.parse(fs.readFileSync(faFile, 'utf-8'));
+            const vouchers = Array.isArray(faParsed?.vouchers) ? faParsed.vouchers : [];
+            for (const v of vouchers) {
+              if (
+                v.shouldCreateFixedAssetCard &&
+                (v.inboundStatus === 'ready_for_erp' || v.inboundStatus === 'rejected')
+              ) {
+                items.push({
+                  id: `RISK-FA-${v.id}`,
+                  category: 'fixed_asset_pending_erp',
+                  categoryLabel: '待财务建卡入账',
+                  severity: v.inboundStatus === 'rejected' ? 'critical' : 'warning',
+                  title: `${v.equipmentName}（入库单 ${v.voucherNo}）${v.inboundStatus === 'rejected' ? '被财务退回补正' : '待财务 ERP 建卡'}`,
+                  subtitle: `原值 ¥${(Number(v.totalAmount) || 0).toLocaleString()} · 验收单 ${v.acceptanceNo || '已转固'}`,
+                  department: v.department || '医疗设备科',
+                  dueDate: v.acceptanceDate || v.purchaseDate,
+                  metricText: v.inboundStatus === 'rejected' ? '财务退回' : '待财务建卡',
+                  targetTab: 'budget_management',
+                  actionLabel: '去财务入库'
+                });
+              }
+            }
+          } catch {
+            // ignore corrupted optional file
+          }
+        }
+
+        // 7) 备品备件低库存/断货预警
+        const spFile = path.join(dataDir, 'spare_parts_store.json');
+        if (fs.existsSync(spFile)) {
+          try {
+            const spParsed = JSON.parse(fs.readFileSync(spFile, 'utf-8'));
+            const parts = Array.isArray(spParsed?.parts) ? spParsed.parts : [];
+            for (const p of parts) {
+              const stock = Number(p.currentStock) || 0;
+              const minSafe = Number(p.minSafeStock) || 0;
+              if (p.status !== 'suspended' && stock <= minSafe) {
+                items.push({
+                  id: `RISK-SP-${p.id}`,
+                  category: 'spare_part_low_stock',
+                  categoryLabel: '备件低库存预警',
+                  severity: stock <= 0 ? 'critical' : 'warning',
+                  title: `备件【${p.name}】（${p.partNo}）${stock <= 0 ? '已断货告急' : '低于安全库存水位'}`,
+                  subtitle: `规格 ${p.spec || '-'} · 库位 ${p.warehouseLocation || '备件主库'} · 供应商 ${p.supplierName || '-'}`,
+                  department: '医学装备科备件库',
+                  metricText: `余 ${stock}${p.unit || '件'} / 阈值 ${minSafe}`,
+                  targetTab: 'parts_inventory',
+                  actionLabel: '前往补仓'
+                });
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        // 8) 维保服务合同到期/临期 (60天内)
+        const maintContractsFile = path.join(dataDir, 'maintenance_contracts_store.json');
+        if (fs.existsSync(maintContractsFile)) {
+          try {
+            const rawMc = JSON.parse(fs.readFileSync(maintContractsFile, 'utf8'));
+            const mcList: any[] = Array.isArray(rawMc)
+              ? rawMc
+              : Array.isArray(rawMc?.contracts)
+              ? rawMc.contracts
+              : [];
+            for (const c of mcList) {
+              if (c.status === 'terminated') continue;
+              const d = parseDateDaysDelta(c.endDate);
+              if (d !== null && d <= 60) {
+                const covIds = Array.isArray(c.coveredEquipmentIds)
+                  ? c.coveredEquipmentIds
+                  : Array.isArray(c.equipmentIds)
+                  ? c.equipmentIds
+                  : [];
+                items.push({
+                  id: `RISK-MC-${c.id}`,
+                  category: 'maint_contract_expiring',
+                  categoryLabel: '维保合同临期/脱保',
+                  severity: d < 0 ? 'critical' : d <= 15 ? 'warning' : 'info',
+                  title: `${c.title || c.contractName || c.contractNo}（${c.vendorName || '维保商'}）${d < 0 ? '已过保脱保' : '维保即将到期'}`,
+                  subtitle: `覆盖 ${covIds.length} 台设备 · 合同编号 ${c.contractNo}`,
+                  department: '医学装备科',
+                  dueDate: String(c.endDate || '').slice(0, 10),
+                  daysDelta: d,
+                  metricText: d < 0 ? `已脱保 ${Math.abs(d)} 天` : `剩余 ${d} 天`,
+                  targetTab: 'contract_invoice',
+                  actionLabel: '续保管理'
+                });
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        // 9) 甲/乙类大型医用设备配置许可证到期/临期 (90天内)
+        const largePermitsFile = path.join(dataDir, 'large_device_permits_store.json');
+        if (fs.existsSync(largePermitsFile)) {
+          try {
+            const rawLp = JSON.parse(fs.readFileSync(largePermitsFile, 'utf8'));
+            const lpList: any[] = Array.isArray(rawLp)
+              ? rawLp
+              : Array.isArray(rawLp?.permits)
+              ? rawLp.permits
+              : [];
+            for (const p of lpList) {
+              const d = parseDateDaysDelta(p.validUntil);
+              if (d !== null && d <= 90) {
+                const isClassA = (p.permitLevel || p.permitClass) === 'class_a';
+                items.push({
+                  id: `RISK-LP-${p.id}`,
+                  category: 'large_permit_expiring',
+                  categoryLabel: '大型设备配置证效期',
+                  severity: d < 0 ? 'critical' : d <= 30 ? 'warning' : 'info',
+                  title: `${p.deviceCategory || '大型设备'} 配置许可证 ${p.permitNo} ${d < 0 ? '已过期' : '即将到期'}`,
+                  subtitle: `${isClassA ? '甲类' : '乙类'}配置证 · 绑定设备 ${p.equipmentName || '待装机绑定'} · 发证机关 ${p.approvalAuthority || p.issuingAuthority || '-'}`,
+                  department: p.department || '医学影像科',
+                  dueDate: String(p.validUntil || '').slice(0, 10),
+                  daysDelta: d,
+                  metricText: d < 0 ? `超期 ${Math.abs(d)} 天` : `剩余 ${d} 天`,
+                  targetTab: 'special_equipment',
+                  actionLabel: '查看配置证'
+                });
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        // 10) 首营企业资质证照 & 医疗器械注册证效期预警 (60天内)
+        const partnersFile = path.join(dataDir, 'partners_store.json');
+        if (fs.existsSync(partnersFile)) {
+          try {
+            const rawPartners = JSON.parse(fs.readFileSync(partnersFile, 'utf8'));
+            const partnerList: any[] = Array.isArray(rawPartners)
+              ? rawPartners
+              : Array.isArray(rawPartners?.partners)
+              ? rawPartners.partners
+              : [];
+            for (const p of partnerList) {
+              const certDate = p.licenseExpiry || p.qualificationExpiry || p.validUntil || p.certValidUntil;
+              const d = parseDateDaysDelta(certDate);
+              if (d !== null && d <= 60) {
+                items.push({
+                  id: `RISK-LIC-PARTNER-${p.id || p.name}`,
+                  category: 'license_expiring',
+                  categoryLabel: '首营证照/注册证效期',
+                  severity: d < 0 ? 'critical' : d <= 15 ? 'warning' : 'info',
+                  title: `合作单位 ${p.name || p.companyName || '未命名'} 首营资质证照${d < 0 ? '已过期' : '即将到期'}`,
+                  subtitle: `统一信用代码 ${p.creditCode || p.licenseNo || '-'}，过期证照需暂停新增采购与验收`,
+                  department: '医学装备科',
+                  dueDate: String(certDate).slice(0, 10),
+                  daysDelta: d,
+                  metricText: d < 0 ? `过期 ${Math.abs(d)} 天` : `剩余 ${d} 天`,
+                  targetTab: 'partners',
+                  actionLabel: '核验资质'
+                });
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        for (const eq of activeEquipment) {
+          const regExp = (eq as any).registrationExpiry || (eq as any).registrationCertExpiry;
+          const d = parseDateDaysDelta(regExp);
+          if (d !== null && d <= 60) {
+            items.push({
+              id: `RISK-LIC-EQ-${eq.id}`,
+              category: 'license_expiring',
+              categoryLabel: '首营证照/注册证效期',
+              severity: d < 0 ? 'critical' : d <= 15 ? 'warning' : 'info',
+              title: `${eq.name}（${eq.assetNo || eq.id}）注册证${d < 0 ? '已过效期' : '即将到期'}`,
+              subtitle: `注册证号 ${eq.registrationNo || '未登记'} · 请核实延续注册文件`,
+              department: eq.department || '未分配科室',
+              dueDate: String(regExp).slice(0, 10),
+              daysDelta: d,
+              metricText: d < 0 ? `超期 ${Math.abs(d)} 天` : `剩余 ${d} 天`,
+              targetTab: 'ledger',
+              actionLabel: '查看台账'
+            });
+          }
+        }
+
+        const severityOrder: Record<'critical' | 'warning' | 'info', number> = {
+          critical: 0,
+          warning: 1,
+          info: 2
+        };
+        items.sort((a, b) => {
+          if (severityOrder[a.severity] !== severityOrder[b.severity]) {
+            return severityOrder[a.severity] - severityOrder[b.severity];
+          }
+          return (a.daysDelta ?? 9999) - (b.daysDelta ?? 9999);
+        });
+
+        const byCategory = {
+          warranty_expiring: 0,
+          calibration_overdue: 0,
+          training_cert_expiring: 0,
+          commissioning_pending: 0,
+          fixed_asset_pending_erp: 0,
+          high_repair_ratio: 0,
+          spare_part_low_stock: 0,
+          maint_contract_expiring: 0,
+          large_permit_expiring: 0,
+          license_expiring: 0
+        };
+        let critical = 0;
+        let warning = 0;
+        let info = 0;
+        for (const it of items) {
+          byCategory[it.category]++;
+          if (it.severity === 'critical') critical++;
+          else if (it.severity === 'warning') warning++;
+          else info++;
+        }
+
+        res.json({
+          success: true,
+          data: {
+            generatedAt: new Date().toISOString().replace('T', ' ').slice(0, 16),
+            totals: {
+              all: items.length,
+              critical,
+              warning,
+              info
+            },
+            byCategory,
+            items
+          }
+        });
+      } catch (err: any) {
+        res.status(500).json({ success: false, error: err?.message || '聚合全院风险待办失败' });
+      }
+    }
+  );
+
   // Return helper callbacks so governanceRoutes & contractInvoiceRoutes can sync directly with lifecycle stores
   return {
+    mergeApprovedDeptBudgetIntoPool: (params: {
+      fiscalYear: number;
+      department: string;
+      category: BudgetCategory;
+      amount: number;
+      proposalId: string;
+      itemName: string;
+      operatorName: string;
+    }) => {
+      const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      const addAmt = Math.round(Number(params.amount || 0) * 100) / 100;
+      if (addAmt <= 0) return null;
+      const existingIdx = budgetStore.pools.findIndex(
+        p =>
+          p.fiscalYear === params.fiscalYear &&
+          p.department === params.department &&
+          p.category === params.category &&
+          p.status !== 'frozen'
+      );
+      if (existingIdx >= 0) {
+        const prev = budgetStore.pools[existingIdx];
+        const nextAllocated = Math.round((prev.allocatedAmount + addAmt) * 100) / 100;
+        budgetStore.pools[existingIdx] = {
+          ...prev,
+          allocatedAmount: nextAllocated,
+          status: 'approved',
+          approvedBy: params.operatorName,
+          approvedAt: now,
+          notes: `${prev.notes ? `${prev.notes}；` : ''}[${now}] 并入科室申报(${params.proposalId}:${params.itemName}) ¥${addAmt.toLocaleString('zh-CN')} (${params.operatorName})`,
+          updatedAt: now
+        };
+        saveBudgetStore();
+        return { poolId: prev.id, poolName: prev.name };
+      }
+
+      const catLabel =
+        params.category === 'equipment_purchase'
+          ? '设备购置预算'
+          : params.category === 'maintenance_repair'
+          ? '维保修缮预算'
+          : '计量质控预算';
+      const newPool: AnnualBudgetPool = {
+        id: `BGP-${params.fiscalYear}-${Date.now().toString().slice(-5)}`,
+        fiscalYear: params.fiscalYear,
+        department: params.department,
+        category: params.category,
+        name: `${params.fiscalYear}年度${params.department}${catLabel}`,
+        allocatedAmount: addAmt,
+        status: 'approved',
+        ownerName: `${params.department}负责人`,
+        approvedBy: params.operatorName,
+        approvedAt: now,
+        notes: `由科室年度预算申报单 ${params.proposalId}（${params.itemName}）批复自动建池`,
+        createdAt: now,
+        updatedAt: now
+      };
+      budgetStore.pools.unshift(newPool);
+      saveBudgetStore();
+      return { poolId: newPool.id, poolName: newPool.name };
+    },
     markReplacementDemandApplied: (demandId: string, approvalId: string) => {
       const idx = budgetStore.demands.findIndex(d => d.id === demandId);
       if (idx >= 0) {
@@ -1819,6 +2952,59 @@ export function registerLifecycleLoopRoutes(
       };
       saveAcceptanceTrainingStore();
       return { gate, dossier: initialDossier };
+    },
+    syncExternalTrainingSession: (payload: {
+      id?: string;
+      sessionType: TrainingSessionType;
+      title: string;
+      equipmentId?: string;
+      equipmentName?: string;
+      department: string;
+      trainingDate: string;
+      durationHours: number;
+      location: string;
+      trainerName: string;
+      trainerOrganization: string;
+      courseSummary: string;
+      attendees: TrainingAttendeeRecord[];
+      createdBy: string;
+    }) => {
+      const targetId = payload.id || `TRN-RAD-${Date.now().toString().slice(-6)}`;
+      const existingIdx = acceptanceTrainingStore.trainingSessions.findIndex(s => s.id === targetId);
+      const totalCount = payload.attendees.length;
+      const passCount = payload.attendees.filter(a => a.passed).length;
+      const passRate = totalCount > 0 ? Math.round((passCount / totalCount) * 100) : 100;
+      const nowTs = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      const record: HospitalTrainingSession = {
+        id: targetId,
+        sessionType: payload.sessionType,
+        title: payload.title,
+        equipmentId: payload.equipmentId || 'RADIATION-DEPT',
+        equipmentName: payload.equipmentName || '放射防护与射线装置专项',
+        equipmentModel: '辐射安全专项同步',
+        department: payload.department || '全院涉放射科室',
+        trainingDate: payload.trainingDate,
+        durationHours: Math.max(0.5, Number(payload.durationHours) || 2),
+        location: payload.location || '辐射防护示教室',
+        trainerName: payload.trainerName || '放射防护办',
+        trainerOrganization: payload.trainerOrganization || '院放射防护管理办公室',
+        courseSummary: payload.courseSummary || '',
+        attendees: payload.attendees,
+        totalCount,
+        passCount,
+        passRate,
+        status: 'completed',
+        createdBy: payload.createdBy || '系统同步',
+        createdAt: nowTs,
+        updatedAt: nowTs
+      };
+      if (existingIdx >= 0) {
+        acceptanceTrainingStore.trainingSessions[existingIdx] = record;
+      } else {
+        acceptanceTrainingStore.trainingSessions.unshift(record);
+      }
+      saveAcceptanceTrainingStore();
+      return record;
     }
   };
 }

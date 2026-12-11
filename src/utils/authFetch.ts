@@ -80,17 +80,20 @@ export function initAuthFetchInterceptor(): void {
     });
 
     if (response.status === 403) {
-      try {
-        const cloned = response.clone();
-        const data = await cloned.json();
-        const msg = data?.error || '权限不足：当前登录角色无权执行此操作';
-        window.dispatchEvent(new CustomEvent('medtech:rbac-forbidden', { detail: { message: msg, url: urlStr } }));
-      } catch {
-        window.dispatchEvent(
-          new CustomEvent('medtech:rbac-forbidden', {
-            detail: { message: '权限不足：当前登录角色无权执行此操作', url: urlStr }
-          })
-        );
+      // 仅当当前客户端确实持有已登录态时弹出岗位权限不足提示，避免未登录/会话失效期间误报
+      if (activeSessionToken || activeMemoryUser) {
+        try {
+          const cloned = response.clone();
+          const data = await cloned.json();
+          const msg = data?.error || '权限不足：当前登录角色无权执行此操作';
+          window.dispatchEvent(new CustomEvent('medtech:rbac-forbidden', { detail: { message: msg, url: urlStr } }));
+        } catch {
+          window.dispatchEvent(
+            new CustomEvent('medtech:rbac-forbidden', {
+              detail: { message: '权限不足：当前登录角色无权执行此操作', url: urlStr }
+            })
+          );
+        }
       }
     } else if (
       response.status === 401 &&
@@ -98,13 +101,13 @@ export function initAuthFetchInterceptor(): void {
       !urlStr.includes('/api/auth/me') &&
       !urlStr.includes('/api/auth/logout') &&
       !urlStr.includes('/api/auth/verify-lock') &&
-      activeSessionToken
+      (activeSessionToken || activeMemoryUser)
     ) {
       activeSessionToken = null;
       activeMemoryUser = null;
       window.dispatchEvent(
         new CustomEvent('medtech:auth-expired', {
-          detail: { message: '登录会话已失效或已被管理员下线，请重新登录', url: urlStr }
+          detail: { message: '登录会话已失效或服务已更新，请重新登录', url: urlStr }
         })
       );
     }

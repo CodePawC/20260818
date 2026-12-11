@@ -82,7 +82,7 @@ export function registerEquipmentRoutes(
     (canOperateEquipmentMaintenance(user) || canAccessTabByPolicy(user, 'repairs'));
 
   // 1. Get all equipment with stats (exact integer-fen summation for financial metrics)
-  app.get('/api/equipment', (_req, res) => {
+  app.get('/api/equipment', requireRbac(u => Boolean(u), '读取全院医疗设备台账'), (_req, res) => {
     try {
       const equipmentList = getEquipment();
       const totalCount = equipmentList.length;
@@ -194,6 +194,112 @@ export function registerEquipmentRoutes(
     }
   );
 
+  // 2.05 Atomic batch intake for same-model or multi-unit registration
+  app.post(
+    '/api/equipment/batch-intake',
+    requireRbac(canAddEquipmentByPolicy, '批量新增设备入库建档'),
+    (req, res) => {
+      try {
+        const rawItems = req.body?.items;
+        const batchNo = String(req.body?.intakeBatchNo || '').trim() || `RK-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Date.now().toString().slice(-3)}`;
+        if (!Array.isArray(rawItems) || rawItems.length === 0) {
+          return res.status(400).json({ success: false, error: '请至少提交 1 台待入库设备明细' });
+        }
+        if (rawItems.length > 200) {
+          return res.status(400).json({ success: false, error: '单次批量入库最多支持 200 台，请分批提交' });
+        }
+
+        const currentList = getEquipment();
+        const existingIds = new Set(currentList.map(e => String(e.id)));
+        const nowStamp = Date.now();
+        const nowText = new Date().toLocaleString('zh-CN', { hour12: false });
+        const todayIso = new Date().toISOString().split('T')[0];
+
+        const createdItems: MedicalEquipment[] = rawItems.map((raw: any, idx: number) => {
+          const isNonMedical =
+            raw?.assetCategoryType === 'non_medical_special' || raw?.categoryNo === '99';
+          let candidateId = String(raw?.id || '').trim();
+          if (!candidateId || existingIds.has(candidateId)) {
+            const seq = String(idx + 1).padStart(2, '0');
+            candidateId = isNonMedical
+              ? raw?.nonMedicalSubCategory === 'laminar_cleanroom'
+                ? `NMS-LAM-${String(nowStamp).slice(-4)}${seq}`
+                : `NM-${String(nowStamp).slice(-4)}${seq}`
+              : `EQ-${String(nowStamp).slice(-5)}${seq}`;
+            while (existingIds.has(candidateId)) {
+              candidateId = `${candidateId}-${Math.floor(Math.random() * 90 + 10)}`;
+            }
+          }
+          existingIds.add(candidateId);
+
+          const equip = sanitizeEquipmentItem({
+            ...raw,
+            id: candidateId,
+            intakeBatchNo: batchNo,
+            fixedAssetInboundVoucherNo: raw?.fixedAssetInboundVoucherNo || batchNo,
+            assetCategoryType: isNonMedical
+              ? 'non_medical_special'
+              : raw?.assetCategoryType || 'medical',
+            sn:
+              String(raw?.sn || '').trim() ||
+              `TMP-${todayIso.replace(/-/g, '')}-${String(idx + 1).padStart(3, '0')}`,
+            name: String(raw?.name || '').trim() || (isNonMedical ? '未命名非医设备' : '未命名医疗设备'),
+            model: String(raw?.model || '').trim() || '通用规格',
+            categoryNo: isNonMedical ? '99' : raw?.categoryNo,
+            category: isNonMedical ? '99 非医特殊设备' : raw?.category || '07 医用诊察和监护器械',
+            department: raw?.department || (isNonMedical ? '设备科' : '急诊科'),
+            manager: raw?.manager || '医工科',
+            status: raw?.status || '正常运行',
+            purchaseDate: raw?.purchaseDate || todayIso,
+            enableDate: raw?.enableDate || todayIso,
+            purchasePrice: normalizeYuanExact(raw?.purchasePrice || 0),
+            manufacturer: raw?.manufacturer || '国产设备',
+            supplier: raw?.supplier || '未录入',
+            warrantyUntil: raw?.warrantyUntil || '2027-12-31',
+            lastMaintenanceDate: raw?.lastMaintenanceDate || todayIso,
+            nextMaintenanceDate: raw?.nextMaintenanceDate || '2026-12-31',
+            location: raw?.location || raw?.usageLocation || '科室库房',
+            usageLocation: raw?.usageLocation || raw?.location || '科室库房',
+            calibration: isNonMedical ? 'No' : raw?.calibration,
+            calibrationType: isNonMedical ? '免计量' : raw?.calibrationType,
+            feePolicy: isNonMedical ? 'none' : raw?.feePolicy,
+            repairCount: 0,
+            repairRecords: [],
+            laminarFilterRecords: Array.isArray(raw?.laminarFilterRecords)
+              ? raw.laminarFilterRecords
+              : [],
+            statusLogs: [
+              {
+                id: `LOG-${nowStamp}-${idx + 1}`,
+                equipmentId: candidateId,
+                oldStatus: '正常运行',
+                newStatus: raw?.status || '正常运行',
+                reason:
+                  rawItems.length > 1
+                    ? `同型号批量入库建档（批次 ${batchNo}，第 ${idx + 1}/${rawItems.length} 台）`
+                    : `设备入库工作台建档（批次 ${batchNo}）`,
+                operator: raw?.manager || '系统管理员',
+                timestamp: nowText
+              }
+            ]
+          });
+          return equip;
+        });
+
+        const nextList = [...createdItems, ...currentList];
+        setEquipment(nextList);
+        res.json({
+          success: true,
+          count: createdItems.length,
+          intakeBatchNo: batchNo,
+          createdItems
+        });
+      } catch (err: any) {
+        res.status(400).json({ success: false, error: err?.message || '批量入库保存失败' });
+      }
+    }
+  );
+
   // 2.1 Seed or replenish preset OR laminar purification units
   app.post(
     '/api/equipment/seed-laminar-units',
@@ -226,7 +332,7 @@ export function registerEquipmentRoutes(
   );
 
   // 2.1b Get 3-tier laminar topology rooms & bindings
-  app.get('/api/laminar/topology', (_req, res) => {
+  app.get('/api/laminar/topology', requireRbac(u => Boolean(u), '读取层流净化拓扑数据'), (_req, res) => {
     res.json({ success: true, rooms: getLaminarRooms() });
   });
 

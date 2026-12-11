@@ -201,11 +201,23 @@ export const EquipmentAcceptanceModal: React.FC<EquipmentAcceptanceModalProps> =
         window.dispatchEvent(new CustomEvent('medtech:equipment-updated', { detail: { equipment: json.data } }));
       }
       setRectificationInputOpen(false);
+      const inboundVoucher = json.inboundVoucher;
+      const commissionSuccessText = inboundVoucher
+        ? `四步验收门禁全部通过！设备已正式转固启用，并同步更新固定资产入库单【${inboundVoucher.voucherNo}】（${inboundVoucher.decisionLabel} · 国标 ${inboundVoucher.gbCategoryCode}，当前状态：${
+            inboundVoucher.inboundStatus === 'ready_for_erp'
+              ? '待财务 ERP 建卡入账'
+              : inboundVoucher.inboundStatus === 'pushed'
+              ? '已自动推送至外部财务 ERP 待回写'
+              : inboundVoucher.inboundStatus === 'not_applicable'
+              ? '非固资分流归档'
+              : '已同步'
+          }）。`
+        : '四步验收门禁全部通过！设备已正式转固启用，台账状态已自动切换为「正常运行」。';
       const labelMap: Record<string, string> = {
         pass_unboxing: '已完成第 1 步：开箱清点与三证核验合格，档案已写入服务端。',
         pass_tech_test: '已完成第 2 步：安装调试与电气安全/性能检测合格。',
         pass_training: '已完成第 3 步：临床培训考核达标，并已同步写入全院《使用运行与培训授权》台账。',
-        commission: '四步验收门禁全部通过！设备已正式转固启用，台账状态已自动切换为「正常运行」。',
+        commission: commissionSuccessText,
         rectification: '已登记限期整改并标记财务暂缓付款，设备维持待验隔离状态。'
       };
       setGateFeedback({ type: 'success', text: labelMap[action] || '操作成功' });

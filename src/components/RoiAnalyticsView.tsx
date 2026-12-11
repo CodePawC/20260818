@@ -37,9 +37,12 @@ import {
   Sparkles,
   ArrowRight,
   Scale,
-  FlaskConical
+  FlaskConical,
+  Activity
 } from 'lucide-react';
 import { ActiveTab } from '../types';
+import { LiveRoiLedgerPanel } from './LiveRoiLedgerPanel';
+import { DepartmentUtilizationPanel } from './lifecycle/DepartmentUtilizationPanel';
 
 interface RoiAnalyticsViewProps {
   equipmentList: MedicalEquipment[];
@@ -49,7 +52,7 @@ interface RoiAnalyticsViewProps {
   onNavigateToTab?: (tab: ActiveTab) => void;
 }
 
-type RoiTabMode = 'overview' | 'deepdive' | 'simulation' | 'department';
+type RoiTabMode = 'overview' | 'deepdive' | 'simulation' | 'department' | 'dept_utilization' | 'live_ledger';
 
 export const RoiAnalyticsView: React.FC<RoiAnalyticsViewProps> = ({
   equipmentList,
@@ -261,7 +264,7 @@ export const RoiAnalyticsView: React.FC<RoiAnalyticsViewProps> = ({
           </button>
           <button
             onClick={() => setTabMode('department')}
-            className={`px-3 py-1.5 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3 py-1.5 rounded-md transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
               tabMode === 'department'
                 ? 'bg-white text-emerald-700 font-bold shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -269,6 +272,28 @@ export const RoiAnalyticsView: React.FC<RoiAnalyticsViewProps> = ({
           >
             <Building2 className="w-3.5 h-3.5" />
             <span>科室贡献矩阵</span>
+          </button>
+          <button
+            onClick={() => setTabMode('dept_utilization')}
+            className={`px-3 py-1.5 rounded-md transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tabMode === 'dept_utilization'
+                ? 'bg-white text-blue-700 font-bold shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5 text-blue-600" />
+            <span>科室使用与利用率</span>
+          </button>
+          <button
+            onClick={() => setTabMode('live_ledger')}
+            className={`px-3 py-1.5 rounded-md transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              tabMode === 'live_ledger'
+                ? 'bg-white text-blue-700 font-bold shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5 text-blue-600" />
+            <span>实绩核算与国资卫健报表</span>
           </button>
         </div>
       </div>
@@ -350,6 +375,15 @@ export const RoiAnalyticsView: React.FC<RoiAnalyticsViewProps> = ({
             <p className="text-[11px] text-slate-400 mt-0.5">动态现金流平衡点</p>
           </div>
         </div>
+
+        {/* ===================== 视图模式 5: 单机实绩直连折旧维保与国资卫健年报 ===================== */}
+        {tabMode === 'dept_utilization' && (
+          <DepartmentUtilizationPanel
+            equipmentList={equipmentList}
+            onViewDeviceDetail={onViewDeviceDetails}
+          />
+        )}
+        {tabMode === 'live_ledger' && <LiveRoiLedgerPanel />}
 
         {/* ===================== 视图模式 1: 全院效益大盘与象限分布 ===================== */}
         {tabMode === 'overview' && (

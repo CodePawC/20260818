@@ -84,6 +84,38 @@ export const CreateWorkOrderModal: React.FC<CreateWorkOrderModalProps> = ({
   const [sourceRefId, setSourceRefId] = useState<string>('');
   const [caoliaoRecordNo, setCaoliaoRecordNo] = useState<string>('');
   const [photoUrl, setPhotoUrl] = useState<string>('');
+  const [activeContracts, setActiveContracts] = useState<Array<{
+    id: string;
+    contractNo: string;
+    vendorName: string;
+    coverageType: string;
+    endDate: string;
+    responseSlaHours: number;
+  }>>([]);
+
+  // 自动判保：选中设备后即时核验是否存在在保维保服务合同
+  useEffect(() => {
+    if (!isOpen || !selectedEquipment?.id) {
+      setActiveContracts([]);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/enterprise/maintenance-contracts/coverage/${encodeURIComponent(selectedEquipment.id)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        if (!cancelled && json?.success && Array.isArray(json.contracts)) {
+          setActiveContracts(json.contracts);
+        } else if (!cancelled) {
+          setActiveContracts([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setActiveContracts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedEquipment?.id]);
 
   // 初始化与重置逻辑
   useEffect(() => {
@@ -519,6 +551,21 @@ export const CreateWorkOrderModal: React.FC<CreateWorkOrderModalProps> = ({
                 <span className="text-slate-400 block text-[10px]">系统智能对口工程组</span>
                 <strong className="text-indigo-700 font-bold">{inferBiomedicalGroup(selectedEquipment)}</strong>
               </div>
+            </div>
+          )}
+
+          {/* 维保合同自动判保提示 */}
+          {selectedEquipment && activeContracts.length > 0 && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-1">
+              <div className="font-bold flex items-center gap-1.5 text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>维保合同自动判保：该设备处于有效维保合约覆盖期内（严禁重复单次付费报价）</span>
+              </div>
+              {activeContracts.map(c => (
+                <div key={c.id} className="text-[11px] text-emerald-800 font-mono tabular-nums pl-5">
+                  合同号 {c.contractNo} · 签约商：{c.vendorName} · SLA {c.responseSlaHours}h 响应 · 有效期至 {c.endDate}
+                </div>
+              ))}
             </div>
           )}
 
